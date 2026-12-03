@@ -266,6 +266,19 @@ public interface MariaDbMapper {
         return statement;
     }
 
+    default String databaseTablePrimaryKeySelectRawQuery() {
+        return """
+                SELECT k.COLUMN_NAME
+                FROM information_schema.TABLES t
+                LEFT JOIN information_schema.KEY_COLUMN_USAGE k
+                  ON k.TABLE_SCHEMA = t.TABLE_SCHEMA AND k.TABLE_NAME = t.TABLE_NAME
+                  AND k.CONSTRAINT_NAME = 'PRIMARY' AND LOWER(k.COLUMN_NAME) != 'row_end'
+                WHERE t.TABLE_SCHEMA = ? AND t.TABLE_NAME = ?
+                  AND t.TABLE_TYPE IN ('SYSTEM VERSIONED', 'VIEW') AND t.TABLE_NAME != 'qs_queries'
+                ORDER BY k.ORDINAL_POSITION ASC
+                """;
+    }
+
     default String databaseTableConstraintsSelectRawQuery() {
         final String statement = "SELECT k.`ORDINAL_POSITION`, c.`CONSTRAINT_TYPE`, k.`CONSTRAINT_NAME`, k.`COLUMN_NAME`, k.`REFERENCED_TABLE_NAME`, k.`REFERENCED_COLUMN_NAME`, r.`DELETE_RULE`, r.`UPDATE_RULE` FROM information_schema.TABLE_CONSTRAINTS c JOIN information_schema.KEY_COLUMN_USAGE k ON c.`TABLE_NAME` = k.`TABLE_NAME` AND c.`CONSTRAINT_NAME` = k.`CONSTRAINT_NAME` AND c.`CONSTRAINT_SCHEMA` = k.`CONSTRAINT_SCHEMA` LEFT JOIN information_schema.REFERENTIAL_CONSTRAINTS r ON r.`CONSTRAINT_NAME` = k.`CONSTRAINT_NAME` AND r.`CONSTRAINT_SCHEMA` = c.`TABLE_SCHEMA` AND r.`TABLE_NAME` = c.`TABLE_NAME` WHERE LOWER(k.`COLUMN_NAME`) != 'row_end' AND c.`TABLE_SCHEMA` = ? AND c.`TABLE_NAME` = ? ORDER BY k.`ORDINAL_POSITION` ASC;";
         log.trace("mapped select table constraints statement: {}", statement);

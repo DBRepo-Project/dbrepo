@@ -166,4 +166,6 @@ public interface TableService {
      * @throws TableNotFoundException The table was not found in the given database.
      */
     TableDto inspect(Database database, String tableName) throws SQLException, TableNotFoundException;
+
+    List<String> getPrimaryKeyColumns(Database database, String tableName) throws SQLException, TableNotFoundException;
 }

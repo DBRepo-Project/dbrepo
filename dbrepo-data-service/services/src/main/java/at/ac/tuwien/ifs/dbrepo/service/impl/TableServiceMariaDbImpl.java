@@ -521,6 +521,31 @@ public class TableServiceMariaDbImpl extends DataConnector implements TableServi
     }
 
     @Override
+    public List<String> getPrimaryKeyColumns(Database database, String tableName) throws SQLException, TableNotFoundException {
+        final ComboPooledDataSource dataSource = getDataSource(database);
+        try (Connection connection = dataSource.getConnection();
+             PreparedStatement statement = connection.prepareStatement(mariaDbMapper.databaseTablePrimaryKeySelectRawQuery())) {
+            statement.setString(1, database.getInternalName());
+            statement.setString(2, tableName);
+            try (ResultSet resultSet = statement.executeQuery()) {
+                if (!resultSet.next()) {
+                    throw new TableNotFoundException("Failed to find table in the information schema");
+                }
+                final List<String> columns = new LinkedList<>();
+                do {
+                    final String column = resultSet.getString(1);
+                    if (column != null) {
+                        columns.add(column);
+                    }
+                } while (resultSet.next());
+                return columns;
+            }
+        } finally {
+            dataSource.close();
+        }
+    }
+
+    @Override
     public TableDto inspect(Database database, String tableName) throws SQLException, TableNotFoundException {
         log.trace("inspecting table: {}.{}", database.getInternalName(), tableName);
         final ComboPooledDataSource dataSource = getDataSource(database);
