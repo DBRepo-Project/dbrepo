@@ -278,7 +278,7 @@ export default {
       if (this.accessError) {
         return this.accessError
       }
-      if (!this.cacheUser) {
+      if (!this.cacheUser || this.cacheStore.isSystemUser) {
         return null
       }
       if (this.table && !this.table.is_public && !this.table.is_schema_public && !this.access) {
@@ -323,7 +323,7 @@ export default {
   },
   watch: {
     '$route.params': {
-      handler (newObj, oldObj) {
+      handler (newObj, oldObj, onCleanup) {
         if (import.meta.server) {
           return
         }
@@ -350,7 +350,22 @@ export default {
           }
         }
         /* load database and optional access */
-        this.cacheStore.setRouteAccess(newObj.database_id, this.cacheUser?.preferred_username)
+        const username = this.cacheUser?.preferred_username
+        if (!username || newObj.database_id !== oldObj?.database_id) {
+          this.cacheStore.setAccess(null)
+        }
+        if (username) {
+          let routeChanged = false
+          onCleanup(() => { routeChanged = true })
+          const accessService = useAccessService()
+          accessService.findOne(newObj.database_id, username)
+            .catch(() => null)
+            .then((access) => {
+              if (!routeChanged) {
+                this.cacheStore.setAccess(access)
+              }
+            })
+        }
         this.cacheStore.setRouteDatabase(newObj.database_id)
           .catch((error) => {
             this.databaseError = error

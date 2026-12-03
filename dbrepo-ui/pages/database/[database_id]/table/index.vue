@@ -55,7 +55,7 @@ export default {
       if (!this.database) {
         return false
       }
-      if (this.database.is_public || this.database.is_schema_public) {
+      if (this.cacheStore.isSystemUser || this.database.is_public || this.database.is_schema_public) {
         return true
       }
       const userService = useUserService()

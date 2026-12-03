@@ -88,7 +88,7 @@ export default {
       if (!this.view) {
         return false
       }
-      if (this.view.is_public) {
+      if (this.cacheStore.isSystemUser || this.view.is_public) {
         return true
       }
       if (!this.access) {
@@ -97,6 +97,16 @@ export default {
       const userService = useUserService()
       return userService.hasReadAccess(this.access)
     },
+  },
+  watch: {
+    canReadData: {
+      flush: 'post',
+      handler (canRead) {
+        if (canRead) {
+          this.reload()
+        }
+      }
+    }
   },
   mounted () {
     if (!this.canReadData) {
