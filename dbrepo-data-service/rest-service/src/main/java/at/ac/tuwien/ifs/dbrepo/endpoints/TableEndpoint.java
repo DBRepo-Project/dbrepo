@@ -345,7 +345,7 @@ public class TableEndpoint {
         if (sortColumn != null) {
             return List.of(validateSortColumn(table, sortColumn));
         }
-        return resolvePrimaryKeySortColumns(database, table);
+        return tableService.getPrimaryKeyColumns(database, table.getInternalName());
     }
 
     private String validateSortColumn(Table table, String sortColumn) throws ColumnNotFoundException {
@@ -355,17 +355,6 @@ public class TableEndpoint {
                 .filter(sortColumn::equals)
                 .findFirst()
                 .orElseThrow(() -> new ColumnNotFoundException("Failed to find column: " + sortColumn));
-    }
-
-    private List<String> resolvePrimaryKeySortColumns(Database database, Table table)
-            throws SQLException, TableNotFoundException {
-        final TableDto inspectedTable = tableService.inspect(database, table.getInternalName());
-        if (inspectedTable.getConstraints() == null || inspectedTable.getConstraints().getPrimaryKey() == null) {
-            return List.of();
-        }
-        return inspectedTable.getConstraints().getPrimaryKey().stream()
-                .map(primaryKey -> primaryKey.getColumn().getInternalName())
-                .toList();
     }
 
     private void validateTimestampBatch(List<TupleReplicationTimestampDto> timestamps, boolean requireRowEnd)
