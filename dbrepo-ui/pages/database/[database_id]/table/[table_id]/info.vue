@@ -212,7 +212,7 @@ export default {
       return this.cacheStore.getRoles
     },
     canRead () {
-      if (this.database && this.database.is_public) {
+      if (this.database && (this.cacheStore.isSystemUser || this.database.is_public)) {
         return true
       }
       if (!this.access) {
@@ -225,7 +225,7 @@ export default {
       if (!this.table) {
         return false
       }
-      if (this.table.is_public || this.table.is_schema_public) {
+      if (this.cacheStore.isSystemUser || this.table.is_public || this.table.is_schema_public) {
         return true
       }
       if (!this.access) {
