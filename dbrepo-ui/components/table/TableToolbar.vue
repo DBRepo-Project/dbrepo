@@ -139,7 +139,7 @@ export default {
       if (!this.table) {
         return false
       }
-      if (this.table.is_public) {
+      if (this.cacheStore.isSystemUser || this.table.is_public) {
         return true
       }
       if (!this.cacheUser) {
@@ -151,7 +151,7 @@ export default {
       if (!this.table) {
         return false
       }
-      if (this.table.is_schema_public) {
+      if (this.cacheStore.isSystemUser || this.table.is_schema_public) {
         return true
       }
       if (!this.cacheUser) {

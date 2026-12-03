@@ -236,7 +236,7 @@ export default {
       if (!this.table) {
         return false
       }
-      if (this.table.is_public) {
+      if (this.cacheStore.isSystemUser || this.table.is_public) {
         return true
       }
       if (!this.roles || !this.roles.includes('view-table-data') || !this.access) {
@@ -275,6 +275,14 @@ export default {
     }
   },
   watch: {
+    canViewTableData: {
+      flush: 'post',
+      handler (canView) {
+        if (canView) {
+          this.reload()
+        }
+      }
+    },
     version () {
       this.reload()
     }

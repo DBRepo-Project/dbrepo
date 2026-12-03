@@ -186,7 +186,7 @@ export default {
       if (!this.database || !this.subset) {
         return false
       }
-      if (this.database.is_public || this.database.is_schema_public) {
+      if (this.cacheStore.isSystemUser || this.database.is_public || this.database.is_schema_public) {
         return true
       }
       if (!this.access) {
