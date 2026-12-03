@@ -630,6 +630,18 @@ public class TableServiceIntegrationTest extends BaseTest {
     }
 
     @Test
+    public void getPrimaryKeyColumns_returnsCompositeKeyInOrder() throws SQLException, TableNotFoundException {
+        assertEquals(List.of("id", "other_id"),
+                tableService.getPrimaryKeyColumns(DATABASE_1_CACHE, "complex_primary_key"));
+    }
+
+    @Test
+    public void getPrimaryKeyColumns_missingTable_throwsTableNotFound() {
+        assertThrows(TableNotFoundException.class,
+                () -> tableService.getPrimaryKeyColumns(DATABASE_1_CACHE, "missing_table"));
+    }
+
+    @Test
     public void inspectTable_multiplePrimaryKey_succeeds() throws TableNotFoundException, SQLException {
 
         /* test */
