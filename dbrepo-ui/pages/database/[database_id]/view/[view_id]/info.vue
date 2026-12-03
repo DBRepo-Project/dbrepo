@@ -167,10 +167,10 @@ export default {
       return userService.userToFullName(this.view.creator)
     },
     canViewInfo () {
-      if (!this.view) {
+      if (!this.database || !this.view) {
         return false
       }
-      if (this.database.is_public || this.database.is_schema_public) {
+      if (this.cacheStore.isSystemUser || this.database.is_public || this.database.is_schema_public) {
         return true
       }
       if (!this.access) {

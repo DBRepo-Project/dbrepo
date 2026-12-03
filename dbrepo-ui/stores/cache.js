@@ -31,6 +31,7 @@ export const useCacheStore = defineStore('cache', {
     getMessages: (state) => state.messages,
     getUser: (state) => state.user,
     getRoles: (state) => state.roles,
+    isSystemUser: (state) => Boolean(state.user && state.roles?.includes('system')),
     getUploadProgress: (state) => state.uploadProgress,
   },
   actions: {
@@ -141,15 +142,6 @@ export const useCacheStore = defineStore('cache', {
       const tableService = useTableService()
       tableService.findOne(databaseId, tableId)
         .then(table => this.table = table)
-    },
-    setRouteAccess(databaseId, username) {
-      if (!databaseId || !username) {
-        this.access = null
-        return
-      }
-      const accessService = useAccessService()
-      accessService.findOne(databaseId, username)
-        .then(access => this.access = access)
     },
     setRouteView(databaseId, viewId) {
       if (!databaseId || !viewId) {
