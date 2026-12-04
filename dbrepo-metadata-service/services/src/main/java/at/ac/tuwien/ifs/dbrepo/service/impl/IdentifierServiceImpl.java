@@ -271,16 +271,23 @@ public class IdentifierServiceImpl implements IdentifierService {
     @Transactional
     public void delete(Identifier identifier) throws DatabaseNotFoundException, SearchServiceException,
             SearchServiceConnectionException {
-        /* delete in metadata database */
-        identifierRepository.deleteById(identifier.getId());
-        /* delete in search database */
-        identifier.getDatabase()
-                .getIdentifiers()
-                .remove(identifier);
-        /* update cache */
-        databaseCacheRepository.deleteById(identifier.getDatabase().getId());
-        /* update in search database */
-        searchServiceGateway.update(identifier.getDatabase());
+        final Database database = identifier.getDatabase();
+        final UUID id = identifier.getId();
+        switch (identifier.getType()) {
+            case DATABASE -> database.getIdentifiers().removeIf(item -> id.equals(item.getId()));
+            case SUBSET -> database.getSubsets().removeIf(item -> id.equals(item.getId()));
+            case TABLE -> database.getTables().stream()
+                    .filter(table -> table.getId().equals(identifier.getTableId()))
+                    .findFirst()
+                    .ifPresent(table -> table.getIdentifiers().removeIf(item -> id.equals(item.getId())));
+            case VIEW -> database.getViews().stream()
+                    .filter(view -> view.getId().equals(identifier.getViewId()))
+                    .findFirst()
+                    .ifPresent(view -> view.getIdentifiers().removeIf(item -> id.equals(item.getId())));
+        }
+        identifierRepository.deleteById(id);
+        databaseCacheRepository.deleteById(database.getId());
+        searchServiceGateway.update(database);
         log.atInfo()
                 .setMessage("Deleted identifier")
                 .addKeyValue("id", identifier.getId())
