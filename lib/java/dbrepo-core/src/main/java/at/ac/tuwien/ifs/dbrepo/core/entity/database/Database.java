@@ -105,6 +105,9 @@ public class Database implements Serializable {
     @Column(nullable = false, columnDefinition = "boolean default true")
     private Boolean isDashboardEnabled;
 
+    @Column(name = "replica_private", nullable = false, columnDefinition = "boolean default false")
+    private boolean replicaPrivate;
+
     @Column(name = "creation_location")
     private String creationLocation;
 

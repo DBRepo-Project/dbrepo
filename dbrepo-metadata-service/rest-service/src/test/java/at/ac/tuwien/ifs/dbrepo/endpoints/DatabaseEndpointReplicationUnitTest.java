@@ -22,6 +22,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.junit.jupiter.SpringExtension;
@@ -67,6 +68,29 @@ public class DatabaseEndpointReplicationUnitTest extends BaseTest {
 
     @Autowired
     private DatabaseEndpoint databaseEndpoint;
+
+    @Test
+    @WithMockUser(authorities = "system")
+    void systemCanRestrictOnlyASecondaryReplica() throws Exception {
+        final var actor = SecurityContextHolder.getContext().getAuthentication();
+        final var replica = DATABASE_1.toBuilder().ownedBy("other").creationLocation("https://source.example").build();
+        when(databaseService.findForUpdateById(DATABASE_1_ID)).thenReturn(replica);
+        assertEquals(HttpStatus.NO_CONTENT, databaseEndpoint.restrictReplica(DATABASE_1_ID, actor).getStatusCode());
+        verify(databaseService).restrictReplica(replica);
+        replica.setCreationLocation(null);
+        assertThrows(NotAllowedException.class, () -> databaseEndpoint.restrictReplica(DATABASE_1_ID, actor));
+    }
+
+    @Test
+    @WithMockUser(username = USER_1_USERNAME, authorities = "modify-database-visibility")
+    void replicaVisibilityRoleRequiresLocalOwnership() throws Exception {
+        final var replica = DATABASE_1.toBuilder().ownedBy("other").creationLocation("https://source.example").build();
+        when(databaseService.findForUpdateById(DATABASE_1_ID)).thenReturn(replica);
+        final var actor = SecurityContextHolder.getContext().getAuthentication();
+        assertThrows(NotAllowedException.class, () -> databaseEndpoint.restrictReplica(DATABASE_1_ID, actor));
+        replica.setOwnedBy(USER_1_USERNAME);
+        assertEquals(HttpStatus.NO_CONTENT, databaseEndpoint.restrictReplica(DATABASE_1_ID, actor).getStatusCode());
+    }
 
     @Test
     @WithMockUser(username = USER_1_USERNAME, authorities = {"create-database"})

@@ -821,6 +821,12 @@
               "text": "Transfer"
             }
           },
+          "replica": {
+            "title": "Replica visibility",
+            "hint": "Restrict this copy, its tables, views and future additions to authorized users at this site. This also disables its dashboard.",
+            "restrict": "Make this replica private",
+            "private": "This replica is private"
+          },
           "visibility": {
             "title": "Visibility",
             "subtitle": "",

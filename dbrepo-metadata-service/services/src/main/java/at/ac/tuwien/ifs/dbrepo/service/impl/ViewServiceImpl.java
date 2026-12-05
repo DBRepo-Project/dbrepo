@@ -159,8 +159,8 @@ public class ViewServiceImpl implements ViewService {
                 .identifiers(new LinkedList<>())
                 .columns(new LinkedList<>())
                 .isInitialView(Boolean.TRUE.equals(data.getIsInitialView()))
-                .isSchemaPublic(data.getIsSchemaPublic())
-                .isPublic(data.getIsPublic())
+                .isSchemaPublic(database.isReplicaPrivate() ? Boolean.FALSE : data.getIsSchemaPublic())
+                .isPublic(database.isReplicaPrivate() ? Boolean.FALSE : data.getIsPublic())
                 .creationLocation(data.getCreationLocation())
                 .archivedAt(data.getArchivedAt())
                 .build();

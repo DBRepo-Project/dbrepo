@@ -766,6 +766,8 @@ replicationservice:
     existingSecret: ""
     ## @param replicationservice.amqp.timeoutMs Maximum wait for an application receipt, not just a broker confirm.
     timeoutMs: 120000
+  ## @param replicationservice.privateReplicas Make new incoming database replicas private at this site.
+  privateReplicas: false
   ## @param replicationservice.allowedSites Trusted HTTPS site origins allowed to receive shared replication credentials.
   allowedSites: [ ]
   ## @param replicationservice.enabled Enable the Replication Service.

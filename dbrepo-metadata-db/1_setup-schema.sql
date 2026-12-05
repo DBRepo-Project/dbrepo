@@ -66,6 +66,7 @@ CREATE TABLE IF NOT EXISTS `mdb_databases`
     image                 LONGBLOB,
     owned_by              VARCHAR(255) NOT NULL,
     contact_person        VARCHAR(255) NOT NULL,
+    replica_private       BOOLEAN      NOT NULL DEFAULT FALSE,
     creation_location     VARCHAR(255),
     origin_owner_site     VARCHAR(255),
     origin_owner_issuer   VARCHAR(255),
