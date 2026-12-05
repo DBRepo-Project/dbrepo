@@ -115,6 +115,7 @@ dbrepo:
   queueName: "${BROKER_QUEUE_NAME:dbrepo}"
   connectionTimeout: "${SPARQL_CONNECTION_TIMEOUT:10000}"
   replication:
+    privateReplicas: "${REPLICATION_PRIVATE_REPLICAS:false}"
     allowedSites: "${REPLICATION_ALLOWED_SITES:}"
     username: "${REPLICATION_USERNAME:replication}"
     password: "${REPLICATION_PASSWORD:replication}"

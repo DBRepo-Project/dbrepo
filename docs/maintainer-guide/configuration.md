@@ -32,6 +32,19 @@ Use a dedicated shared replication account, never the system account, and a non-
 Only add sites whose administrators are trusted with those credentials. This allowlist does not
 provide isolation between peers sharing the same account.
 
+To make every new incoming database replica private at creation, set
+`REPLICATION_PRIVATE_REPLICAS=true` on the receiving metadata service
+(Helm: `replicationservice.privateReplicas: true`). The default is false.
+After upgrading an existing site, apply the cumulative metadata migration in
+`dbrepo-metadata-db/migration/replication/schema.sql` before starting the new metadata service.
+
+For an existing replica, open **Settings → Replica visibility → Make this replica private**
+on the receiving site as its local owner or a system administrator. This restricts the
+database, table and view data and schemas, including future replicated objects, and disables
+the managed dashboard. Existing local access grants continue to apply. The restriction
+persists if the site default changes. To protect the first copy, enable the site default
+before starting replication.
+
 After changing the Docker configuration, recreate only the affected services, preserving volumes:
 
 ```shell

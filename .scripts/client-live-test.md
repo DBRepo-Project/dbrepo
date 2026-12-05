@@ -112,7 +112,7 @@ TLS verification stays enabled. `--ca-bundle /path/company-ca.pem` supports priv
 
 ## Endpoint inventory and offline tests
 
-The integration catalog contains 160 operations across the Data, Metadata, Replication, Search and Dashboard services, OAI verbs, gateway health and PID routes. It lists 75 public RestClient methods and three explicit internal exclusions. Framework-generated OPTIONS/HEAD variants, third-party administration, UI routes and metrics are outside this HTTP catalog. The user profile further excludes privileged lifecycles and optional connections that were not configured.
+The integration catalog contains 161 operations across the Data, Metadata, Replication, Search and Dashboard services, OAI verbs, gateway health and PID routes. It lists 75 public RestClient methods and three explicit internal exclusions. Framework-generated OPTIONS/HEAD variants, third-party administration, UI routes and metrics are outside this HTTP catalog. The user profile further excludes privileged lifecycles and optional connections that were not configured.
 
 Existing client methods are called as shipped. Missing methods use the client's transport. A successful API write followed by a client DTO error stays failed; a returned new resource ID is retained so independent tests can continue. There is no client/server patch to turn a failed contract into a pass.
 
@@ -201,7 +201,7 @@ The strict comparison exits 1 for a failed candidate case and 2 for incomplete e
 
 ### Replication coverage
 
-The integration inventory contains 160 HTTP operations and 75 SDK methods. It includes the Replication Service's own routes as well as the Data and Metadata services' replication routes. Three internal operations have explicit exclusions in the catalog.
+The integration inventory contains 161 HTTP operations and 75 SDK methods. It includes the Replication Service's own routes as well as the Data and Metadata services' replication routes. Three internal operations have explicit exclusions in the catalog.
 
 A full run with system credentials reads replication health and the outbox of its newly created database. It calls the database-scoped retry only after confirming that this fixture's outbox is empty. The test expects zero retries.
 

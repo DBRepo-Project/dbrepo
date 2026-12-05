@@ -1,6 +1,7 @@
 SET SESSION system_versioning_alter_history = KEEP;
 
 ALTER TABLE mdb_databases
+    ADD COLUMN IF NOT EXISTS replica_private BOOLEAN NOT NULL DEFAULT FALSE,
     ADD COLUMN IF NOT EXISTS creation_location VARCHAR(255),
     ADD COLUMN IF NOT EXISTS origin_owner_site VARCHAR(255),
     ADD COLUMN IF NOT EXISTS origin_owner_issuer VARCHAR(255),
