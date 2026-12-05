@@ -31,18 +31,19 @@ RUN bun run build
 FROM --platform=$BUILDPLATFORM node:24-alpine AS runtime
 LABEL org.opencontainers.image.source="https://github.com/DBRepo-Project/dbrepo"
 
-ARG APP_VERSION="latest"
-ARG COMMIT=""
-
 RUN apk add --no-cache curl bash
 
 USER 1000
 
 WORKDIR /app
 
-COPY --from=build --chown=1000 /app/.output /app/.output
+# Set the mode while copying; a separate chmod would duplicate the whole .output layer.
+COPY --from=build --chown=1000 --chmod=755 /app/.output /app/.output
 
-RUN chmod -R 755 /app/.output
+# Declare per-build args last: COMMIT changes on every CI build and would otherwise
+# invalidate every RUN after its declaration.
+ARG APP_VERSION="latest"
+ARG COMMIT=""
 
 ENV NUXT_PUBLIC_VERSION="${APP_VERSION:-}"
 ENV NUXT_PUBLIC_COMMIT="${COMMIT:-}"
