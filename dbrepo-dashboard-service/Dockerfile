@@ -7,20 +7,21 @@ RUN apk add --no-cache \
     bash \
     jq
 
+RUN adduser -D dbrepo --uid 1001 && \
+    mkdir -p /var/log/app/service/dashboard && \
+    chown -R 1001:1001 /var/log/app
+
+# gunicorn is already in Pipfile.lock. A separate `pipenv install gunicorn` would also
+# install every package a second time, into a virtualenv that is never used.
 COPY Pipfile Pipfile.lock ./
 
 COPY ./lib ./lib
 
-RUN pip install pipenv && \
-    pipenv install gunicorn && \
+RUN --mount=type=cache,target=/root/.cache \
+    pip install pipenv && \
     pipenv install --system --deploy
 
-RUN adduser -D dbrepo --uid 1001
-
 WORKDIR /app
-
-RUN mkdir -p /var/log/app/service/dashboard && \
-    chown -R 1001:1001 /var/log/app
 
 USER 1001
 

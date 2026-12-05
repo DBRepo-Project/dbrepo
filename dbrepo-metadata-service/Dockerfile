@@ -2,11 +2,18 @@
 FROM --platform=$BUILDPLATFORM maven:3-amazoncorretto-21 AS build
 LABEL org.opencontainers.image.authors="martin.weise@tuwien.ac.at"
 
-COPY ./pom.xml ./
+# Resolve dependencies from the POMs and the local dbrepo-core repository in lib/
+# before copying sources, so source edits reuse the cached dependency layer.
+COPY ./pom.xml ./pom.xml
+COPY ./oai/pom.xml ./oai/pom.xml
+COPY ./report/pom.xml ./report/pom.xml
+COPY ./repositories/pom.xml ./repositories/pom.xml
+COPY ./rest-service/pom.xml ./rest-service/pom.xml
+COPY ./services/pom.xml ./services/pom.xml
+COPY ./lib ./lib
 
 RUN mvn -fn dependency:go-offline
 
-COPY ./lib ./lib
 COPY ./oai ./oai
 COPY ./report ./report
 COPY ./repositories ./repositories
