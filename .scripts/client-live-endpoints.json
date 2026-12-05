@@ -991,6 +991,13 @@
       "excluded": null
     },
     {
+      "operation": "PUT /api/v1/database/{id}/replica/privacy",
+      "sources": [
+        "dbrepo-metadata-service/rest-service/src/main/java/at/ac/tuwien/ifs/dbrepo/endpoints/DatabaseEndpoint.java"
+      ],
+      "excluded": null
+    },
+    {
       "operation": "PUT /api/v1/database/{id}/replication-access",
       "sources": [
         "dbrepo-metadata-service/rest-service/src/main/java/at/ac/tuwien/ifs/dbrepo/endpoints/DatabaseEndpoint.java"
