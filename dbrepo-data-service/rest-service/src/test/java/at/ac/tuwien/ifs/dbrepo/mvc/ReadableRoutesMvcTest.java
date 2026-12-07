@@ -22,8 +22,10 @@ import java.util.List;
 import java.util.UUID;
 
 import static org.mockito.Mockito.when;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.head;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
@@ -111,5 +113,44 @@ public class ReadableRoutesMvcTest extends BaseTest {
     @Test
     public void viewStatistic_hiddenAnonymous_forbidden() throws Exception {
         forbidden(get(view("/statistic")).accept(MediaType.APPLICATION_JSON));
+    }
+
+    private String subset(String route) {
+        return "/api/v1/database/" + DATABASE_ID + "/subset" + route;
+    }
+
+    @Test
+    public void subsetList_hiddenAnonymous_forbidden() throws Exception {
+        forbidden(get(subset("")).accept(MediaType.APPLICATION_JSON));
+    }
+
+    @Test
+    public void subsetFind_hiddenAnonymous_forbidden() throws Exception {
+        forbidden(get(subset("/" + SUBSET_ID)).accept(MediaType.APPLICATION_JSON));
+    }
+
+    /**
+     * Creating a subset is not among the routes the security filter opens to anonymous callers, so an anonymous
+     * caller is turned away with 401 before the endpoint runs. A signed-in caller without Access reaches the endpoint
+     * and is refused with 403.
+     */
+    @Test
+    public void subsetCreate_hidden_anonymousUnauthorized_noAccessForbidden() throws Exception {
+        final String body = "{\"datasource_ids\":[\"" + TABLE_ID + "\"],\"columns\":[]}";
+        mockMvc.perform(post(subset("")).contentType(MediaType.APPLICATION_JSON).accept(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isUnauthorized());
+        forbidden(post(subset("")).contentType(MediaType.APPLICATION_JSON).accept(MediaType.APPLICATION_JSON)
+                .content(body).with(user("stranger")));
+    }
+
+    @Test
+    public void subsetData_hiddenAnonymous_forbidden() throws Exception {
+        forbidden(get(subset("/" + SUBSET_ID + "/data")).accept(MediaType.APPLICATION_JSON));
+    }
+
+    @Test
+    public void subsetDataCount_hiddenAnonymous_forbidden() throws Exception {
+        forbidden(head(subset("/" + SUBSET_ID + "/data")).accept(MediaType.APPLICATION_JSON));
     }
 }

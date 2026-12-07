@@ -18,7 +18,8 @@ import at.ac.tuwien.ifs.dbrepo.service.MetadataService;
 import at.ac.tuwien.ifs.dbrepo.service.QueryResultStream;
 import at.ac.tuwien.ifs.dbrepo.service.SubsetService;
 import at.ac.tuwien.ifs.dbrepo.validation.EndpointValidator;
-import at.ac.tuwien.ifs.dbrepo.validation.SubsetAccessValidator;
+import at.ac.tuwien.ifs.dbrepo.readable.MetadataServiceDatabases;
+import at.ac.tuwien.ifs.dbrepo.readable.ReadableDatasources;
 import org.jooq.SQLDialect;
 import org.jooq.impl.DSL;
 import org.junit.jupiter.api.BeforeEach;
@@ -52,7 +53,8 @@ class SubsetAccessEndpointUnitTest extends BaseTest {
     private final MetadataService cache = mock(MetadataService.class);
     private final MetadataServiceGateway gateway = mock(MetadataServiceGateway.class);
     private final SubsetEndpoint endpoint = new SubsetEndpoint(data, mock(MariaDbMapper.class, CALLS_REAL_METHODS),
-            subsets, null, cache, new EndpointValidator(), gateway, new SubsetAccessValidator(), DSL.using(SQLDialect.MARIADB));
+            subsets, null, cache, new EndpointValidator(), gateway,
+            new ReadableDatasources(new MetadataServiceDatabases(gateway)), DSL.using(SQLDialect.MARIADB));
 
     @BeforeEach
     void prepare() throws Exception {
