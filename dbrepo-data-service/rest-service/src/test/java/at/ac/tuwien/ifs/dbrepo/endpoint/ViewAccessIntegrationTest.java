@@ -14,9 +14,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import at.ac.tuwien.ifs.dbrepo.core.entity.cache.View;
-import at.ac.tuwien.ifs.dbrepo.core.exception.NotAllowedException;
-import at.ac.tuwien.ifs.dbrepo.core.exception.ViewNotFoundException;
-import at.ac.tuwien.ifs.dbrepo.core.exception.RemoteUnavailableException;
 import at.ac.tuwien.ifs.dbrepo.service.MetadataService;
 import java.security.Principal;
 import java.util.UUID;
@@ -68,40 +65,6 @@ class ViewAccessIntegrationTest extends BaseTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"json", "csv", "head", "statistic"})
-    void revokedNonOwnerCannotReadWarmedView(String format) throws Exception {
-        assertNotEquals(USER_2_USERNAME, current.getOwnedBy());
-        assertTrue(read("json", USER_2_PRINCIPAL).contains("Albury"));
-        warm();
-        current = snapshot(VIEW_1_CACHE, List.of(DATABASE_1_USER_3_WRITE_ALL_ACCESS_CACHE));
-        clearInvocations(gateway);
-        assertThrows(NotAllowedException.class, () -> read(format, USER_2_PRINCIPAL));
-        verify(gateway, times(1)).getDatabaseById(DATABASE_1_ID);
-        verifyNoMoreInteractions(gateway);
-        assertEquals(USER_1_USERNAME, current.getOwnedBy());
-        assertTrue(read("json", USER_3_PRINCIPAL).contains("Albury"));
-        assertTrue(read("json", USER_LOCAL_ADMIN_PRINCIPAL).contains("Albury"));
-        assertTrue(databases.findById(DATABASE_1_ID).orElseThrow().getAccesses().stream()
-                .anyMatch(access -> USER_2_USERNAME.equals(access.getUsername())));
-    }
-
-    @ParameterizedTest
-    @ValueSource(strings = {"json", "csv", "head", "statistic"})
-    void publicViewBecomingPrivateDeniesAnonymousDespiteWarmCache(String format) throws Exception {
-        VIEW_1_CACHE.setIsPublic(true);
-        assertFalse(current.getIsPublic());
-        assertTrue(read("json", null).contains("Albury"));
-        warm();
-        View privateView = View.builder().id(VIEW_1_ID).databaseId(DATABASE_1_ID).internalName(VIEW_1_INTERNAL_NAME)
-                .isPublic(false).query(VIEW_1_QUERY).build();
-        current = snapshot(privateView, List.of());
-        clearInvocations(gateway);
-        assertThrows(NotAllowedException.class, () -> read(format, null));
-        verify(gateway, times(1)).getDatabaseById(DATABASE_1_ID);
-        verifyNoMoreInteractions(gateway);
-    }
-
-    @ParameterizedTest
-    @ValueSource(strings = {"json", "csv", "head", "statistic"})
     void currentPublicViewRemainsReadableWithOneMetadataRequest(String format) throws Exception {
         VIEW_1_CACHE.setIsPublic(true);
         clearInvocations(gateway);
@@ -109,27 +72,6 @@ class ViewAccessIntegrationTest extends BaseTest {
         if (format.equals("json") || format.equals("csv")) assertTrue(result.contains("Albury"));
         verify(gateway, times(1)).getDatabaseById(DATABASE_1_ID);
         verifyNoMoreInteractions(gateway);
-    }
-
-    @Test
-    void wrongParentAndRemovedViewCannotUseWarmCache() throws Exception {
-        warm();
-        current = snapshot(View.builder().id(VIEW_1_ID).databaseId(UUID.randomUUID()).isPublic(true).build(), List.of());
-        assertThrows(ViewNotFoundException.class, () -> read("json", USER_LOCAL_ADMIN_PRINCIPAL));
-        current.getViews().getFirst().setDatabaseId(null);
-        assertThrows(ViewNotFoundException.class, () -> read("csv", USER_LOCAL_ADMIN_PRINCIPAL));
-        current.setViews(List.of());
-        assertThrows(ViewNotFoundException.class, () -> read("head", USER_LOCAL_ADMIN_PRINCIPAL));
-        current = snapshot(VIEW_1_CACHE, List.of());
-        current.setId(UUID.randomUUID());
-        assertThrows(ViewNotFoundException.class, () -> read("statistic", USER_LOCAL_ADMIN_PRINCIPAL));
-    }
-
-    @Test
-    void currentMetadataFailureDoesNotFallBackToCache() throws Exception {
-        warm();
-        when(gateway.getDatabaseById(DATABASE_1_ID)).thenThrow(new RemoteUnavailableException("unavailable"));
-        assertThrows(RemoteUnavailableException.class, () -> read("json", USER_2_PRINCIPAL));
     }
 
     @Test

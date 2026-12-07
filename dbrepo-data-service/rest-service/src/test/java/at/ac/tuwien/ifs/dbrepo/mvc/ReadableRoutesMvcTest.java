@@ -93,4 +93,23 @@ public class ReadableRoutesMvcTest extends BaseTest {
     public void tableStatistic_hiddenAnonymous_forbidden() throws Exception {
         forbidden(get(table("/statistic")).accept(MediaType.APPLICATION_JSON));
     }
+
+    private String view(String route) {
+        return "/api/v1/database/" + DATABASE_ID + "/view/" + VIEW_ID + route;
+    }
+
+    @Test
+    public void viewData_hiddenAnonymous_forbidden() throws Exception {
+        forbidden(get(view("/data")).accept(MediaType.APPLICATION_JSON));
+    }
+
+    @Test
+    public void viewDataCount_hiddenAnonymous_forbidden() throws Exception {
+        forbidden(head(view("/data")).accept(MediaType.APPLICATION_JSON));
+    }
+
+    @Test
+    public void viewStatistic_hiddenAnonymous_forbidden() throws Exception {
+        forbidden(get(view("/statistic")).accept(MediaType.APPLICATION_JSON));
+    }
 }
