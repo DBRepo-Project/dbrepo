@@ -13,6 +13,8 @@ import java.util.UUID;
 
 public interface TableService {
 
+    void requireDataAvailable(Database database, Table table) throws SQLException;
+
     /**
      * Generate table statistic for a given table. Only numerical columns are calculated.
      *

@@ -152,7 +152,10 @@ public class SubsetReplicationService extends DataConnector {
     public void receive(Database database, SubsetReplicationDto incoming) throws SQLException {
         validate(database, incoming);
         final var pool = getDataSource(database);
-        try (Connection connection = pool.getConnection()) {
+        try (var guard = useInventory(database, null, null); Connection connection = pool.getConnection()) {
+            if (at.ac.tuwien.ifs.dbrepo.service.impl.TablePurgeService.databaseHasPurge(connection)) {
+                throw conflict("Incoming subset may reference permanently unavailable data");
+            }
             prepare(connection, database, incoming.senderSite());
             connection.setAutoCommit(false);
             try {

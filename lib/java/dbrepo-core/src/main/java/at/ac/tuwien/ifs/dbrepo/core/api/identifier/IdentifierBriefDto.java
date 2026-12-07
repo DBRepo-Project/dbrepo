@@ -73,6 +73,10 @@ public class IdentifierBriefDto {
     @Schema(example = "draft")
     private IdentifierStatusTypeDto status;
 
+    @JsonProperty("data_unavailable_at")
+    @Schema(description = "Time when the cited data became permanently unavailable at this repository")
+    private Instant dataUnavailableAt;
+
     @NotNull
     @JsonProperty("owned_by")
     @Schema(description = "The owner username", example = "foobar")

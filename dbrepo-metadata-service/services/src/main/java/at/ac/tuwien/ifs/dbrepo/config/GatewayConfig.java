@@ -114,6 +114,26 @@ public class GatewayConfig {
         return restTemplate;
     }
 
+    @Bean("purgeDataRestTemplate")
+    public RestTemplate purgeDataRestTemplate() {
+        return purgeRestTemplate(dataEndpoint);
+    }
+
+    @Bean("purgeReplicationRestTemplate")
+    public RestTemplate purgeReplicationRestTemplate() {
+        return purgeRestTemplate(replicationEndpoint);
+    }
+
+    private RestTemplate purgeRestTemplate(String serviceUrl) {
+        final var factory = new SimpleClientHttpRequestFactory();
+        factory.setConnectTimeout(5_000);
+        factory.setReadTimeout(60_000);
+        final var client = new RestTemplate(factory);
+        client.setUriTemplateHandler(new DefaultUriBuilderFactory(serviceUrl));
+        client.getInterceptors().add(new BasicRequestInterceptor(this));
+        return client;
+    }
+
     @Bean("analyseServiceRestTemplate")
     public RestTemplate analyseServiceRestTemplate() {
         final RestTemplate restTemplate = new RestTemplate();

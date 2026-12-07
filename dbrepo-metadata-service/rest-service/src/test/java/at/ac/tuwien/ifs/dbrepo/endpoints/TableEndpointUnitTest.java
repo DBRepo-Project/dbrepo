@@ -959,6 +959,16 @@ public class TableEndpointUnitTest extends BaseTest {
     }
 
     @Test
+    @WithMockUser(username = "service", authorities = "system")
+    public void systemMayArchiveCitedTable() throws Exception {
+        final Table cited = Table.builder().identifiers(List.of(IDENTIFIER_1)).ownedBy(USER_1_USERNAME).build();
+        final var principal = org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
+        assertEquals(HttpStatus.ACCEPTED, generic_delete(principal, cited).getStatusCode());
+        assertNotNull(cited.getArchivedAt());
+        assertEquals(List.of(IDENTIFIER_1), cited.getIdentifiers());
+    }
+
+    @Test
     @WithMockUser(username = USER_2_USERNAME, authorities = {"delete-table"})
     public void delete_hasIdentifiers_fails() {
         final Table response = Table.builder()

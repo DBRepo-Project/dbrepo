@@ -19,6 +19,8 @@ import org.springframework.core.io.InputStreamResource;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.UUID;
 
@@ -29,7 +31,7 @@ import java.util.UUID;
 public class DataCiteIdentifierServiceImpl implements IdentifierService {
 
     private final DataCiteGateway dataCiteGateway;
-    private final IdentifierService identifierService;
+    private final IdentifierServiceImpl identifierService;
     private final IdentifierRepository identifierRepository;
 
     public DataCiteIdentifierServiceImpl(DataCiteGateway dataCiteGateway, IdentifierServiceImpl identifierService,
@@ -48,6 +50,7 @@ public class DataCiteIdentifierServiceImpl implements IdentifierService {
     @Override
     @Transactional(rollbackFor = {Exception.class})
     public Identifier publish(Identifier identifier) throws MalformedException, ExternalServiceException {
+        identifierService.validateCitationTarget(identifier.getDatabase(), identifier.getType(), identifier.getTableId(), identifier.getQueryId());
         if (identifier.getDoi() == null || identifier.getDoi().isBlank()) {
             identifier.setDoi(dataCiteGateway.create());
         }
@@ -96,6 +99,11 @@ public class DataCiteIdentifierServiceImpl implements IdentifierService {
         final Identifier identifier = identifierRepository.save(entity);
         dataCiteGateway.save(identifier, null);
         return identifier;
+    }
+
+    @Override
+    public void markDataUnavailable(UUID databaseId, Collection<UUID> identifierIds, Instant at) {
+        identifierService.markDataUnavailable(databaseId, identifierIds, at);
     }
 
     @Override

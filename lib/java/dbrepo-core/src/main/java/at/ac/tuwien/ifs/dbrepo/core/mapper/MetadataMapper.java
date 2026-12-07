@@ -566,6 +566,9 @@ public interface MetadataMapper {
                 .self("/api/v1/identifier/" + data.getId())
                 .selfHtml("/pid/" + data.getId())
                 .build();
+        if (data.getDataUnavailableAt() != null) {
+            return links;
+        }
         switch (data.getType()) {
             case VIEW ->
                     links.setData("/api/v1/database/" + data.getDatabase().getId() + "/view/" + data.getViewId() + "/data");

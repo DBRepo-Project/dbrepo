@@ -123,7 +123,7 @@ public class IdentifierEndpoint extends RestEndpoint {
                 .toList());
     }
 
-    @GetMapping(value = "/{identifierId}", produces = {MediaType.APPLICATION_JSON_VALUE, "application/ld+json",
+    @GetMapping(value = "/{identifierId}", produces = {MediaType.TEXT_HTML_VALUE, MediaType.APPLICATION_JSON_VALUE, "application/ld+json",
             MediaType.TEXT_XML_VALUE, "text/bibliography", "text/bibliography; style=apa",
             "text/bibliography; style=ieee", "text/bibliography; style=bibtex"})
     @Transactional(readOnly = true)

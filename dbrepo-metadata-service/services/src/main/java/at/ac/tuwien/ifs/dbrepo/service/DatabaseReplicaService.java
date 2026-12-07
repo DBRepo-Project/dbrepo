@@ -21,9 +21,6 @@ import at.ac.tuwien.ifs.dbrepo.core.mapper.MetadataMapper;
 import at.ac.tuwien.ifs.dbrepo.core.replication.ReplicationPeers;
 import at.ac.tuwien.ifs.dbrepo.core.replication.ReplicationSites;
 import at.ac.tuwien.ifs.dbrepo.metadata.entity.ReplicationNotificationType;
-import jakarta.persistence.EntityManager;
-import jakarta.persistence.LockModeType;
-import jakarta.persistence.PersistenceContext;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpMethod;
@@ -48,8 +45,7 @@ public class DatabaseReplicaService {
     private final DatabaseCacheRepository databases;
     private final TableCacheRepository tables;
 
-    @PersistenceContext
-    private EntityManager entityManager;
+    private final ReplicaTopologyGuard topology;
 
     @Value("${dbrepo.baseUrl}")
     private String baseUrl;
@@ -59,8 +55,7 @@ public class DatabaseReplicaService {
 
     @Transactional
     public void request(Database detached, String url) {
-        final Database database = entityManager.find(Database.class, detached.getId(), LockModeType.PESSIMISTIC_READ);
-        if (database == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Database not found");
+        final Database database = topology.lock(detached.getId());
         final String target = validate(database, url);
         if (hasTarget(database, target)) return;
         orderedTables(database);
@@ -70,8 +65,7 @@ public class DatabaseReplicaService {
 
     @Transactional(rollbackFor = Exception.class)
     public void register(UUID databaseId, String url, Set<UUID> preparedTableIds) throws UserNotFoundException, NotAllowedException {
-        final Database database = entityManager.find(Database.class, databaseId, LockModeType.PESSIMISTIC_WRITE);
-        if (database == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Database not found");
+        final Database database = topology.lock(databaseId);
         final String target = validate(database, url);
         if (!preparedTableIds.containsAll(database.getTables().stream().map(Table::getId).toList())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Table inventory changed during preparation");

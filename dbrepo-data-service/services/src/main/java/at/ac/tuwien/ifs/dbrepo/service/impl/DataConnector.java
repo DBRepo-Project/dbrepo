@@ -6,6 +6,10 @@ import com.mchange.v2.c3p0.ComboPooledDataSource;
 import lombok.extern.slf4j.Slf4j;
 import org.duckdb.DuckDBConnection;
 import org.springframework.stereotype.Service;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Lazy;
+import at.ac.tuwien.ifs.dbrepo.service.ReplicationActivationService;
+import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
 
 import java.sql.Connection;
@@ -15,6 +19,25 @@ import java.sql.SQLException;
 @Slf4j
 @Service
 public abstract class DataConnector {
+
+    @Autowired
+    @Lazy
+    private ReplicationActivationService inventoryLocks;
+
+    // Data services share this database lock with irreversible schema changes. The separate
+    // connection keeps it held across the implicit commits of MariaDB DDL and query routines.
+    protected ReplicationActivationService.Mutation useInventory(
+            Database database, UUID tableId, String name) throws SQLException {
+        if (inventoryLocks == null) return null;
+        final var guard = inventoryLocks.lockInventory(database, false);
+        try {
+            if (tableId != null || name != null) guard.requireAvailable(tableId, name);
+            return guard;
+        } catch (SQLException | RuntimeException e) {
+            guard.close();
+            throw e;
+        }
+    }
 
     protected static final int MAX_LOCK_ATTEMPTS = 3;
 

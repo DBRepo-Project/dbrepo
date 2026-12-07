@@ -1,6 +1,9 @@
 <template>
+  <IdentifierSummary
+    v-if="unavailableCitation"
+    :identifier="unavailableCitation" />
   <div
-    v-if="canViewTableData">
+    v-else-if="canViewTableData">
     <TableToolbar />
     <v-toolbar
       :color="versionColor"
@@ -187,6 +190,9 @@ export default {
     }
   },
   computed: {
+    unavailableCitation () {
+      return this.table?.identifiers?.find(identifier => identifier.data_unavailable_at)
+    },
     database () {
       return this.cacheStore.getDatabase
     },
@@ -233,7 +239,7 @@ export default {
       return this.table.constraints.primary_key.map(pk => pk.column)
     },
     canViewTableData () {
-      if (!this.table) {
+      if (this.unavailableCitation || !this.table) {
         return false
       }
       if (this.cacheStore.isSystemUser || this.table.is_public) {

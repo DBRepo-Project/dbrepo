@@ -293,6 +293,7 @@ public class TableEndpoint {
             }
         }
         try {
+            tableService.requireDataAvailable(database, table);
             final HttpHeaders headers = new HttpHeaders();
             if (request.getMethod().equals("HEAD")) {
                 headers.set("Access-Control-Expose-Headers", "X-Count");
@@ -892,6 +893,7 @@ public class TableEndpoint {
             endpointValidator.validateOnlyAccess(database, principal);
         }
         try {
+            tableService.requireDataAvailable(database, table);
             final List<TableHistoryDto> dto = tableService.history(database, table, size);
             return ResponseEntity.status(HttpStatus.OK)
                     .body(dto);

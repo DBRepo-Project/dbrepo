@@ -1,6 +1,9 @@
 <template>
+  <IdentifierSummary
+    v-if="unavailableCitation"
+    :identifier="unavailableCitation" />
   <div
-    v-if="canReadData">
+    v-else-if="canReadData">
     <ViewToolbar
       v-if="view" />
     <v-toolbar
@@ -72,6 +75,9 @@ export default {
     }
   },
   computed: {
+    unavailableCitation () {
+      return this.view?.identifiers?.find(identifier => identifier.data_unavailable_at)
+    },
     database () {
       return this.cacheStore.getDatabase
     },
@@ -85,7 +91,7 @@ export default {
       return this.cacheStore.getUser
     },
     canReadData () {
-      if (!this.view) {
+      if (this.unavailableCitation || !this.view) {
         return false
       }
       if (this.cacheStore.isSystemUser || this.view.is_public) {

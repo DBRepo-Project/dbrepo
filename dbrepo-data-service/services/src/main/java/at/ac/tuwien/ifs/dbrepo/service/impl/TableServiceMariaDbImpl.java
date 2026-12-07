@@ -126,7 +126,7 @@ public class TableServiceMariaDbImpl extends DataConnector implements TableServi
         final String tableName = mariaDbMapper.nameToInternalName(data.getName());
         final ComboPooledDataSource dataSource = getDataSource(database);
         final Connection connection = dataSource.getConnection();
-        try {
+        try (var guard = useInventory(database, null, tableName)) {
             /* create table if not exists */
             final long start = System.currentTimeMillis();
             final String sql = mariaDbMapper.tableCreateDtoToCreateTableRawQuery(database.getInternalName(), data);
@@ -194,6 +194,17 @@ public class TableServiceMariaDbImpl extends DataConnector implements TableServi
             dataSource.close();
         }
         log.info("Updated table with name {}.{}", database.getInternalName(), table.getInternalName());
+    }
+
+    @Override
+    public void requireDataAvailable(Database database, Table table) throws SQLException {
+        if (table.getArchivedAt() == null) return;
+        try (var pool = getDataSource(database); var c = pool.getConnection()) {
+            if (TablePurgeService.reserved(c, table.getId(), table.getInternalName())) {
+                throw new org.springframework.web.server.ResponseStatusException(
+                        org.springframework.http.HttpStatus.GONE, "Physical table data is permanently unavailable");
+            }
+        }
     }
 
     @Override

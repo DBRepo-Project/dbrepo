@@ -144,7 +144,7 @@ public interface TableService {
             SearchServiceConnectionException, MalformedException, TableNotFoundException, DataServiceException,
             DataServiceConnectionException;
 
-    Table updateReplicationUrl(UUID tableId, TableUpdateReplicationUrlDto data) throws TableNotFoundException,
+    Table updateReplicationUrl(UUID databaseId, UUID tableId, TableUpdateReplicationUrlDto data) throws TableNotFoundException,
             SearchServiceException, SearchServiceConnectionException, DatabaseNotFoundException, MalformedException;
 
     LocalTableIdDto findLocalTableIdByReplicaTableId(UUID replicaTableId) throws TableNotFoundException;
