@@ -92,7 +92,11 @@ public class TablePurgeService extends DataConnector {
             if (saved != null && (!saved.operation().equals(operation) || !saved.name().equals(table.getInternalName()))) {
                 throw conflict("purge_receipt_identity_conflict");
             }
-            if (saved != null && saved.complete()) return;
+            if (saved != null && saved.complete()) {
+                if (coordinated && (saved.physicalId() < 0 || authorization.physicalId() == null
+                        || authorization.physicalId() != saved.physicalId())) throw conflict("participant_generation_conflict");
+                return;
+            }
             if (coordinated && authorization.committed() && saved == null)
                 throw conflict("participant_not_prepared");
             final var inventory = subsets(c, db, table, coordinated);
@@ -171,7 +175,8 @@ public class TablePurgeService extends DataConnector {
              var pool = getDataSource(db); var c = pool.getConnection()) {
             var auth = metadata.getForObject("/api/v1/database/{db}/table/{table}/purge-authorization",
                     Authorization.class, db.getId(), tableId);
-            if (auth == null || !operation.equals(auth.operationId()) || !auth.committed() || !java.util.Objects.equals(name, auth.internalName())
+            if (auth == null || !operation.equals(auth.operationId()) || !auth.committed() || auth.physicalId() != null
+                    || !java.util.Objects.equals(name, auth.internalName())
                     || auth.affectedSubsets() == null || auth.affectedSubsets().stream().anyMatch(java.util.Objects::isNull)) {
                 throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Missing committed bootstrap tombstone");
             }

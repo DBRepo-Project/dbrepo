@@ -269,6 +269,10 @@ class TablePurgeMariaDbIntegrationTest {
         UUID absent = UUID.randomUUID(), affected = UUID.randomUUID();
         when(metadata.getForObject("/api/v1/database/{db}/table/{table}/purge-authorization",
                 TablePurgeService.Authorization.class, db.getId(), absent))
+                .thenReturn(new TablePurgeService.Authorization(operation, true, List.of(affected), 123L, true, "never_materialized"));
+        assertThrows(ResponseStatusException.class, () -> service.bootstrap(db, absent, operation, "never_materialized"));
+        when(metadata.getForObject("/api/v1/database/{db}/table/{table}/purge-authorization",
+                TablePurgeService.Authorization.class, db.getId(), absent))
                 .thenReturn(new TablePurgeService.Authorization(operation, true, List.of(affected), null, false, "never_materialized"));
         assertThrows(ResponseStatusException.class, () -> service.bootstrap(db, absent, operation, "sample"));
         service.bootstrap(db, absent, operation, "never_materialized");
