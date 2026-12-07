@@ -71,7 +71,8 @@ public final class BlobHeapProbe extends BaseTest {
             final var reads = new DataServiceSparkImpl(null, null);
             final var service = new TableServiceMariaDbImpl(Mappers.getMapper(DataMapper.class), mapper, null, storage, null);
             final var endpoint = new TableEndpoint(reads, service, mapper, null, null,
-                    new EndpointValidator(), gateway, storage, null);
+                    new EndpointValidator(), gateway, storage, null,
+                    new at.ac.tuwien.ifs.dbrepo.readable.ReadableDatasources(new at.ac.tuwien.ifs.dbrepo.readable.MetadataServiceDatabases(gateway)));
             final String first = cfg.getProperty("first"), second = cfg.getProperty("second");
             var data = new LinkedHashMap<String,Object>();
             data.put("id", 1); data.put("raw", first); data.put("other", second); data.put("label", "tail,ä");
@@ -129,7 +130,8 @@ public final class BlobHeapProbe extends BaseTest {
                 };
             });
             final var failingService=new TableServiceMariaDbImpl(Mappers.getMapper(DataMapper.class),mapper,null,broken,null);
-            final var failingEndpoint=new TableEndpoint(reads,failingService,mapper,null,null,new EndpointValidator(),gateway,storage,null);
+            final var failingEndpoint=new TableEndpoint(reads,failingService,mapper,null,null,new EndpointValidator(),gateway,storage,null,
+                    new at.ac.tuwien.ifs.dbrepo.readable.ReadableDatasources(new at.ac.tuwien.ifs.dbrepo.readable.MetadataServiceDatabases(gateway)));
             try { failingEndpoint.insertRawTuple(DATABASE_3_ID,TABLE_8_ID,TupleDto.builder().data(Map.of("id",3,"raw",first)).build(),caller); throw new AssertionError("Interrupted BLOB accepted"); }
             catch (StorageUnavailableException expected) { check(closed.get()); }
             verifyRow(reads,length,cfg.getProperty("secondHash"),null);

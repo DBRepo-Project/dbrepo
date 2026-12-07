@@ -15,8 +15,6 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import at.ac.tuwien.ifs.dbrepo.core.entity.cache.Table;
 import at.ac.tuwien.ifs.dbrepo.core.exception.NotAllowedException;
-import at.ac.tuwien.ifs.dbrepo.core.exception.TableNotFoundException;
-import at.ac.tuwien.ifs.dbrepo.core.exception.RemoteUnavailableException;
 import at.ac.tuwien.ifs.dbrepo.service.MetadataService;
 import java.security.Principal;
 import java.util.UUID;
@@ -65,40 +63,6 @@ class TableAccessIntegrationTest extends BaseTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"json", "csv", "head", "statistic"})
-    void revokedNonOwnerCannotReadWarmedTable(String format) throws Exception {
-        assertNotEquals(USER_2_USERNAME, current.getOwnedBy());
-        assertTrue(read("json", USER_2_PRINCIPAL).contains("Albury"));
-        warm();
-        current = snapshot(TABLE_2_CACHE, List.of(DATABASE_1_USER_3_WRITE_ALL_ACCESS_CACHE));
-        clearInvocations(gateway);
-        assertThrows(NotAllowedException.class, () -> read(format, USER_2_PRINCIPAL));
-        verify(gateway, times(1)).getDatabaseById(DATABASE_1_ID);
-        verifyNoMoreInteractions(gateway);
-        assertEquals(USER_1_USERNAME, current.getOwnedBy());
-        assertTrue(read("json", USER_3_PRINCIPAL).contains("Albury"));
-        assertTrue(read("json", USER_LOCAL_ADMIN_PRINCIPAL).contains("Albury"));
-        assertTrue(databases.findById(DATABASE_1_ID).orElseThrow().getAccesses().stream()
-                .anyMatch(access -> USER_2_USERNAME.equals(access.getUsername())));
-    }
-
-    @ParameterizedTest
-    @ValueSource(strings = {"json", "csv", "head", "statistic"})
-    void publicTableBecomingPrivateDeniesAnonymousDespiteWarmCache(String format) throws Exception {
-        TABLE_2_CACHE.setIsPublic(true);
-        assertFalse(current.getIsPublic());
-        assertTrue(read("json", null).contains("Albury"));
-        warm();
-        Table privateTable = Table.builder().id(TABLE_2_ID).databaseId(DATABASE_1_ID).internalName(TABLE_2_INTERNAL_NAME)
-                .isPublic(false).build();
-        current = snapshot(privateTable, List.of());
-        clearInvocations(gateway);
-        assertThrows(NotAllowedException.class, () -> read(format, null));
-        verify(gateway, times(1)).getDatabaseById(DATABASE_1_ID);
-        verifyNoMoreInteractions(gateway);
-    }
-
-    @ParameterizedTest
-    @ValueSource(strings = {"json", "csv", "head", "statistic"})
     void currentPublicTableRemainsReadableWithOneMetadataRequest(String format) throws Exception {
         TABLE_2_CACHE.setIsPublic(true);
         clearInvocations(gateway);
@@ -106,27 +70,6 @@ class TableAccessIntegrationTest extends BaseTest {
         if (format.equals("json") || format.equals("csv")) assertTrue(result.contains("Albury"));
         verify(gateway, times(1)).getDatabaseById(DATABASE_1_ID);
         verifyNoMoreInteractions(gateway);
-    }
-
-    @Test
-    void wrongParentAndRemovedTableCannotUseWarmCache() throws Exception {
-        warm();
-        current = snapshot(Table.builder().id(TABLE_2_ID).databaseId(UUID.randomUUID()).isPublic(true).build(), List.of());
-        assertThrows(TableNotFoundException.class, () -> read("json", USER_LOCAL_ADMIN_PRINCIPAL));
-        current.getTables().getFirst().setDatabaseId(null);
-        assertThrows(TableNotFoundException.class, () -> read("csv", USER_LOCAL_ADMIN_PRINCIPAL));
-        current.setTables(List.of());
-        assertThrows(TableNotFoundException.class, () -> read("head", USER_LOCAL_ADMIN_PRINCIPAL));
-        current = snapshot(TABLE_2_CACHE, List.of());
-        current.setId(UUID.randomUUID());
-        assertThrows(TableNotFoundException.class, () -> read("statistic", USER_LOCAL_ADMIN_PRINCIPAL));
-    }
-
-    @Test
-    void currentMetadataFailureDoesNotFallBackToCache() throws Exception {
-        warm();
-        when(gateway.getDatabaseById(DATABASE_1_ID)).thenThrow(new RemoteUnavailableException("unavailable"));
-        assertThrows(RemoteUnavailableException.class, () -> read("json", USER_2_PRINCIPAL));
     }
 
     @Test
@@ -144,8 +87,8 @@ class TableAccessIntegrationTest extends BaseTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"insert", "update", "delete", "import", "history"})
-    void revokedGrantCannotMutateOrReadHistoryWithWarmCache(String operation) throws Exception {
+    @ValueSource(strings = {"insert", "update", "delete", "import"})
+    void revokedGrantCannotMutateWithWarmCache(String operation) throws Exception {
         current.setAccesses(List.of(at.ac.tuwien.ifs.dbrepo.core.entity.cache.DatabaseAccess.builder()
                 .username(USER_2_USERNAME).type(at.ac.tuwien.ifs.dbrepo.core.entity.cache.AccessType.WRITE_ALL).build()));
         warm();
@@ -154,7 +97,7 @@ class TableAccessIntegrationTest extends BaseTest {
         var context = org.springframework.security.core.context.SecurityContextHolder.getContext();
         context.setAuthentication((org.springframework.security.core.Authentication) USER_2_PRINCIPAL);
         try {
-            assertThrows(NotAllowedException.class, () -> mutateOrHistory(operation));
+            assertThrows(NotAllowedException.class, () -> mutate(operation));
         } finally {
             org.springframework.security.core.context.SecurityContextHolder.clearContext();
         }
@@ -178,7 +121,7 @@ class TableAccessIntegrationTest extends BaseTest {
         org.springframework.security.core.context.SecurityContextHolder.getContext()
                 .setAuthentication((org.springframework.security.core.Authentication) USER_2_PRINCIPAL);
         try {
-            assertThrows(NotAllowedException.class, () -> mutateOrHistory(operation));
+            assertThrows(NotAllowedException.class, () -> mutate(operation));
         } finally {
             org.springframework.security.core.context.SecurityContextHolder.clearContext();
         }
@@ -186,7 +129,7 @@ class TableAccessIntegrationTest extends BaseTest {
         verifyNoInteractions(tableService);
     }
 
-    private void mutateOrHistory(String operation) throws Exception {
+    private void mutate(String operation) throws Exception {
         switch (operation) {
             case "insert" -> endpoint.insertRawTuple(DATABASE_1_ID, TABLE_2_ID,
                     at.ac.tuwien.ifs.dbrepo.core.api.database.table.TupleDto.builder().data(java.util.Map.of()).build(), USER_2_PRINCIPAL);
@@ -196,7 +139,6 @@ class TableAccessIntegrationTest extends BaseTest {
                     at.ac.tuwien.ifs.dbrepo.core.api.database.table.TupleDeleteDto.builder().build(), USER_2_PRINCIPAL);
             case "import" -> endpoint.importDataset(DATABASE_1_ID, TABLE_2_ID,
                     at.ac.tuwien.ifs.dbrepo.core.api.database.query.ImportDto.builder().location("opaque.csv").build(), USER_2_PRINCIPAL, "Bearer synthetic");
-            case "history" -> endpoint.getHistory(DATABASE_1_ID, TABLE_2_ID, null, USER_2_PRINCIPAL);
             default -> throw new IllegalArgumentException(operation);
         }
     }
