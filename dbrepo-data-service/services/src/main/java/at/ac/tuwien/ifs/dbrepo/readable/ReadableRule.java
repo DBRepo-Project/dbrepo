@@ -30,9 +30,9 @@ final class ReadableRule {
             return true;
         }
         return switch (caller) {
-            case Caller.SystemUser ignored -> true;
-            case Caller.Anonymous ignored -> false;
-            case Caller.User user -> holdsAccess(database.getAccesses(), user.username());
+            case Caller.SystemUser() -> true;
+            case Caller.Anonymous() -> false;
+            case Caller.User(String username) -> holdsAccess(database.getAccesses(), username);
         };
     }
 
