@@ -4,5 +4,6 @@ public enum TupleReplicationOutboxStatus {
     PENDING,
     PROCESSING,
     SUCCEEDED,
+    FENCED,
     FAILED
 }

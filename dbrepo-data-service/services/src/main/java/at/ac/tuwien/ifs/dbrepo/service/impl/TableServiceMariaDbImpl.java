@@ -164,7 +164,7 @@ public class TableServiceMariaDbImpl extends DataConnector implements TableServi
             TableMalformedException, TableNotFoundException {
         final ComboPooledDataSource dataSource = getDataSource(database);
         final Connection connection = dataSource.getConnection();
-        try {
+        try (var guard = useInventory(database, table.getId(), table.getInternalName())) {
             /* create table if not exists */
             final long start = System.currentTimeMillis();
             final PreparedStatement statement = connection.prepareStatement(

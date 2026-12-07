@@ -51,13 +51,10 @@ public class ReplicationActivationService extends DataConnector {
     // A shared row lock spans the entire mutation, including CSV parsing and its eventual commit.
     // The exclusive activation lock uses a separate connection so ALTER TABLE cannot release it.
     public Mutation beginMutation(Database database, Table table) throws SQLException {
-        if (ReplicationSites.isReplica(database.getCreationLocation(), localSite)) {
-            return new Mutation(database, table, null);
-        }
         final Mutation mutation = lock(database, table, false);
         try {
             mutation.requireAvailable(table.getId(), table.getInternalName());
-            if (mutation.enabled && (database.getReplicaUrls() == null || database.getReplicaUrls().isEmpty()
+            if (!ReplicationSites.isReplica(database.getCreationLocation(), localSite) && mutation.enabled && (database.getReplicaUrls() == null || database.getReplicaUrls().isEmpty()
                     || table.getColumns().stream().noneMatch(c -> "replication_key".equals(c.getInternalName())))) {
                 mutation.database = metadata.refreshDatabase(database.getId());
                 mutation.table = metadata.refreshTable(database.getId(), table.getId());
@@ -66,6 +63,9 @@ public class ReplicationActivationService extends DataConnector {
                 }
             }
             return mutation;
+        } catch (ResponseStatusException e) {
+            mutation.close();
+            throw e;
         } catch (Exception e) {
             mutation.close();
             throw new SQLException("Cannot reload activated replication metadata", e);
@@ -88,15 +88,18 @@ public class ReplicationActivationService extends DataConnector {
         try (Mutation lock = lock(database, null, true)) {
             for (int attempt = 0; attempt < 3; attempt++) {
                 database = metadata.refreshDatabase(databaseId);
+                var prepared = new ArrayList<UUID>();
                 try (var pool = getDataSource(database); Connection connection = pool.getConnection()) {
                     for (Table table : database.getTables()) {
+                        if (TablePurgeService.completed(connection, table.getId(), table.getInternalName())) continue;
                         lock.requireAvailable(table.getId(), table.getInternalName());
                         prepareTable(connection, table.getInternalName());
+                        prepared.add(table.getId());
                     }
                     journal.ensureTableExists(connection);
                 }
                 final String path = UriComponentsBuilder.fromPath("/api/v1/database/" + databaseId + "/replicas/register")
-                        .queryParam("preparedTableId", database.getTables().stream().map(Table::getId).toArray())
+                        .queryParam("preparedTableId", prepared.toArray())
                         .build().toUriString();
                 try {
                     metadataRest.postForEntity(path, new AddReplicaDto(target), Void.class);
@@ -229,14 +232,14 @@ public class ReplicationActivationService extends DataConnector {
             final var container = database.getContainer();
             connection = DriverManager.getConnection(getJdbcUrl(container, database.getInternalName()),
                     container.getUsername(), container.getPassword());
-            if (repair || !initialized.contains(database.getId())) {
+            if (repair || database.getId() == null || !initialized.contains(database.getId())) {
                 try (Statement statement = connection.createStatement()) {
                     statement.execute("CREATE TABLE IF NOT EXISTS replication_activation "
                             + "(id TINYINT PRIMARY KEY, enabled BOOLEAN NOT NULL DEFAULT FALSE) ENGINE=InnoDB");
                     statement.executeUpdate("INSERT IGNORE INTO replication_activation (id, enabled) VALUES (1, "
                             + (database.getReplicaUrls() != null && !database.getReplicaUrls().isEmpty()) + ")");
                 }
-                initialized.add(database.getId());
+                if (database.getId() != null) initialized.add(database.getId());
             }
             connection.setAutoCommit(false);
             final Mutation mutation = new Mutation(database, table, connection);

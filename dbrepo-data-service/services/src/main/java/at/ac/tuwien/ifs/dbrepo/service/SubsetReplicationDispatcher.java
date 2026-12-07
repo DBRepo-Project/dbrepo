@@ -58,7 +58,7 @@ public class SubsetReplicationDispatcher extends DataConnector {
 
     public int dispatch(Database database) throws SQLException {
         final var pool = getDataSource(database);
-        try (Connection connection = pool.getConnection(); Statement statement = connection.createStatement()) {
+        try (var guard = useInventory(database, null, null); Connection connection = pool.getConnection(); Statement statement = connection.createStatement()) {
             statement.execute(mapper.queryStoreCreateSubsetOutboxRawQuery());
             // One sender per database; use per-target claims if serial delivery limits throughput.
             try (ResultSet lock = statement.executeQuery(

@@ -142,6 +142,238 @@ class TablePurgeMariaDbIntegrationTest {
     }
 
     @Test
+    void coordinatedPurgeFencesBeforeErasureAndReplaysAcrossRedactedJournalEntries() throws Exception {
+        var mapper = new com.fasterxml.jackson.databind.ObjectMapper().findAndRegisterModules();
+        var journal = new at.ac.tuwien.ifs.dbrepo.service.outbox.TupleReplicationOutboxServiceMariaDbImpl(mapper);
+        UUID originDb = UUID.randomUUID(), originTable = UUID.randomUUID(), affected = UUID.randomUUID();
+        String origin = "https://peer.example";
+        target.setReplicaUrls(java.util.Map.of(origin, originTable));
+        db.setReplicaUrls(java.util.Map.of(origin, originDb));
+        var snapshots = new at.ac.tuwien.ifs.dbrepo.service.HistorySnapshotService(journal, SITE);
+        org.springframework.test.util.ReflectionTestUtils.setField(snapshots, "inventoryLocks", gate);
+        snapshots.targetCheckpoint(db, target);
+        UUID targetSnapshot = UUID.randomUUID();
+        try (var c = sql(); var ddl = c.createStatement()) {
+            var context = new SubsetHistory.Execution(2, "source_schema", originDb, 0,
+                    java.util.Map.of("sample", new SubsetHistory.Binding(originTable, false,
+                            new SubsetHistory.Proof(0, "0".repeat(64)))), java.util.Map.of());
+            try (var q = c.prepareStatement("INSERT INTO qs_queries VALUES(?,?,?,?)")) {
+                q.setString(1, affected.toString());
+                q.setString(2, origin);
+                q.setString(3, "SELECT n FROM source_schema.sample");
+                q.setString(4, mapper.writeValueAsString(context));
+                q.executeUpdate();
+            }
+            journal.ensureTableExists(c);
+            c.setAutoCommit(false);
+            for (Table t : List.of(target, control, target)) {
+                journal.enqueue(c, db, t, org.springframework.http.HttpMethod.POST,
+                        at.ac.tuwien.ifs.dbrepo.core.api.replication.DataReplicationDto.builder().build());
+            }
+            c.commit();
+            c.setAutoCommit(true);
+            ddl.execute("UPDATE tuple_replication_notification_outbox SET last_error='retained secret'");
+            ddl.execute("CREATE TABLE tuple_replication_inbox (table_id CHAR(36), payload TEXT) ENGINE=InnoDB");
+            ddl.execute("CREATE TABLE dbrepo_replication_ddl (object_name VARCHAR(64) PRIMARY KEY, payload_hash CHAR(64)) ENGINE=InnoDB");
+            ddl.execute("INSERT INTO dbrepo_replication_ddl VALUES ('',REPEAT('0',64)),('sample',REPEAT('1',64)),('control',REPEAT('2',64))");
+            for (Table relation : List.of(target, control)) {
+                UUID snapshot = relation == target ? targetSnapshot : UUID.randomUUID();
+                ddl.execute("INSERT INTO replication_history_snapshots(snapshot_id,table_id,role,status,manifest_digest)"
+                        + " VALUES('" + snapshot + "','" + relation.getId() + "','IMPORT','STAGING',REPEAT('0',64))");
+                ddl.execute("INSERT INTO replication_history_chunks VALUES('" + snapshot + "',0,REPEAT('0',64),'history value')");
+                ddl.execute("INSERT INTO replication_history_current_keys VALUES('" + snapshot + "','current key',0,0)");
+                ddl.execute("INSERT INTO tuple_replication_inbox VALUES('" + relation.getId() + "','old inbox value')");
+            }
+            ddl.execute("INSERT INTO tuple_replication_timestamps (site_url,database_id,table_id,replication_id,row_start)"
+                    + " VALUES('" + origin + "','" + originDb + "','" + originTable + "','key',NOW(6))");
+            ddl.execute("SET SESSION system_versioning_alter_history=KEEP");
+            ddl.execute("ALTER TABLE sample ADD COLUMN replication_key VARCHAR(36) NOT NULL DEFAULT 'retained secret'");
+            TupleVersionHistory.prepareImported(c, target);
+            ddl.execute("INSERT INTO " + TupleVersionHistory.importedName(target) + " (n,replication_key) VALUES (9,'retained secret')");
+        }
+        assertEquals(Set.of(affected), service.subsets(db,target,true).affected());
+        var physical = service.blockers(db,target,true);
+        assertEquals(List.of(), physical.blockers());
+        when(metadata.getForObject("/api/v1/database/{db}/table/{table}/purge-authorization",
+                TablePurgeService.Authorization.class, db.getId(), target.getId()))
+                .thenReturn(new TablePurgeService.Authorization(operation, true, List.of(affected), physical.physicalId(), true, "sample"));
+        for (var phase : List.of(TablePurgeService.Phase.COMMIT, TablePurgeService.Phase.PREPARE)) {
+            assertEquals(HttpStatus.CONFLICT, assertThrows(ResponseStatusException.class,
+                    () -> service.purge(db,target,operation,phase)).getStatusCode());
+        }
+        when(metadata.getForObject("/api/v1/database/{db}/table/{table}/purge-authorization",
+                TablePurgeService.Authorization.class, db.getId(), target.getId()))
+                .thenReturn(new TablePurgeService.Authorization(operation, false, List.of(affected), physical.physicalId(), true, "sample"));
+        service.purge(db,target,operation,TablePurgeService.Phase.PREPARE);
+        service.purge(db,target,operation,TablePurgeService.Phase.PREPARE);
+        try (var c = sql(); var ddl = c.createStatement()) {
+            assertTrue(TablePurgeService.reserved(c, target.getId(), "sample"));
+            assertFalse(TablePurgeService.completed(c, target.getId(), "sample"));
+            assertTrue(TablePurgeService.reserved(c, originTable, null));
+            try (var staleWrite = gate.lockInventory(db, false)) {
+                assertThrows(ResponseStatusException.class, () -> staleWrite.requireAvailable(originTable, null));
+                staleWrite.requireAvailable(control.getId(), "control");
+            }
+            assertTrue(ddl.execute("SELECT n FROM sample"));
+            assertTrue(ddl.execute("SELECT replication_key FROM " + TupleVersionHistory.importedName(target)));
+        }
+        var delayedChunk = new at.ac.tuwien.ifs.dbrepo.core.api.replication.HistorySnapshotDto.Chunk(targetSnapshot, 0, "", new byte[0]);
+        assertEquals(HttpStatus.GONE, assertThrows(ResponseStatusException.class,
+                () -> snapshots.putChunk(db, targetSnapshot, delayedChunk)).getStatusCode());
+        assertEquals(HttpStatus.GONE, assertThrows(ResponseStatusException.class,
+                () -> snapshots.verifyImport(db, target, targetSnapshot)).getStatusCode());
+        assertThrows(ResponseStatusException.class, () -> service.purge(db,target,operation,TablePurgeService.Phase.COMMIT));
+        when(metadata.getForObject("/api/v1/database/{db}/table/{table}/purge-authorization",
+                TablePurgeService.Authorization.class, db.getId(), target.getId()))
+                .thenReturn(new TablePurgeService.Authorization(operation, true, List.of(affected), physical.physicalId(), true, "sample"));
+        service.purge(db,target,operation,TablePurgeService.Phase.COMMIT);
+        service.purge(db,target,operation,TablePurgeService.Phase.COMMIT);
+        try (var c = sql(); var ddl = c.createStatement()) {
+            assertTrue(TablePurgeService.completed(c, target.getId(), "sample"));
+            assertThrows(SQLException.class, () -> ddl.executeQuery("SELECT * FROM sample"));
+            assertThrows(SQLException.class, () -> ddl.executeQuery("SELECT * FROM " + TupleVersionHistory.importedName(target)));
+            for (String shared : List.of("replication_history_chunks", "replication_history_snapshots",
+                    "replication_history_current_keys", "tuple_replication_inbox")) {
+                try (var rows = ddl.executeQuery("SELECT COUNT(*) FROM " + shared)) {
+                    assertTrue(rows.next());
+                    assertEquals(1, rows.getLong(1));
+                }
+            }
+            try (var rows = ddl.executeQuery("SELECT COUNT(*) FROM tuple_replication_timestamps")) {
+                assertTrue(rows.next());
+                assertEquals(0,rows.getLong(1));
+            }
+            try (var rows = ddl.executeQuery("SELECT object_name FROM dbrepo_replication_ddl ORDER BY object_name")) {
+                assertTrue(rows.next());
+                assertEquals("", rows.getString(1));
+                assertTrue(rows.next());
+                assertEquals("control", rows.getString(1));
+                assertFalse(rows.next());
+            }
+            var entries = journal.readRange(c, 0, 3, 10);
+            assertEquals(List.of("PURGED","POST","PURGED"), entries.stream().map(e -> e.method().name()).toList());
+            var redacted = mapper.readTree(entries.getFirst().payloadJson());
+            assertEquals(4, redacted.size());
+            assertEquals(target.getId().toString(), redacted.path("table").path("id").asText());
+            assertEquals(1, redacted.path("eventSequence").asLong());
+            assertTrue(ddl.execute("SELECT n FROM control"));
+        }
+        var page = new ReplicationJournalService(journal, mapper).read(db, 0, 3L, 3);
+        assertEquals(List.of("PURGED","POST","PURGED"), page.events().stream().map(e -> e.method()).toList());
+        assertNull(page.events().getFirst().payload().getTuple());
+        assertEquals(3L, page.nextAfter());
+    }
+
+    @Test
+    void bootstrapRequiresCommittedMatchingNameAndRefusesAnExistingPhysicalTable() throws Exception {
+        UUID absent = UUID.randomUUID(), affected = UUID.randomUUID();
+        when(metadata.getForObject("/api/v1/database/{db}/table/{table}/purge-authorization",
+                TablePurgeService.Authorization.class, db.getId(), absent))
+                .thenReturn(new TablePurgeService.Authorization(operation, true, List.of(affected), null, false, "never_materialized"));
+        assertThrows(ResponseStatusException.class, () -> service.bootstrap(db, absent, operation, "sample"));
+        service.bootstrap(db, absent, operation, "never_materialized");
+        service.bootstrap(db, absent, operation, "never_materialized");
+        try (var c = sql()) {
+            assertTrue(TablePurgeService.completed(c, absent, "never_materialized"));
+            assertThrows(ResponseStatusException.class, () -> TablePurgeService.requireSubsetAvailable(c, affected));
+            assertFalse(TablePurgeService.reserved(c, control.getId(), "control"));
+        }
+    }
+
+    @Test
+    void databaseCreationInstallsVerifiedTombstonesBeforeTablesAndSubsets() throws Exception {
+        UUID originDb = UUID.randomUUID(), originTable = UUID.randomUUID(), subset = UUID.randomUUID(), container = UUID.randomUUID();
+        String origin = "https://origin.example";
+        UUID replica = at.ac.tuwien.ifs.dbrepo.core.entity.database.ReplicationCreation.localId(
+                "DATABASE", container, origin, originDb, SITE);
+        String schema = at.ac.tuwien.ifs.dbrepo.core.entity.database.ReplicationCreation.databaseName(replica);
+        var item = new at.ac.tuwien.ifs.dbrepo.core.api.replication.PurgeBootstrapStorageDto(
+                operation, originDb, originTable, replica, "sample", Set.of(subset));
+        var request = at.ac.tuwien.ifs.dbrepo.core.api.database.internal.CreateDatabaseDto.builder()
+                .containerId(container).internalName(schema).creationLocation(origin)
+                .replicaUrls(java.util.Map.of(origin, originDb)).purgeTombstones(List.of(item)).build();
+        var creation = new DatabaseServiceMariaDbImpl(null);
+        org.springframework.test.util.ReflectionTestUtils.setField(creation, "baseUrl", SITE);
+        assertEquals(replica, creation.create(db.getContainer(), request).getId());
+        creation.create(db.getContainer(), request);
+        try (var c = sql()) {
+            c.setCatalog(schema);
+            assertTrue(TablePurgeService.completed(c, originTable, "sample"));
+            assertThrows(ResponseStatusException.class, () -> TablePurgeService.requireSubsetAvailable(c, subset));
+            assertFalse(TablePurgeService.reserved(c, control.getId(), "control"));
+        }
+    }
+
+    @Test
+    void reconcilesOnlyVerifiedLegacyTechnicalGrantsOnMappedReplica() throws Exception {
+        String origin = "https://origin.example";
+        String user = "replication";
+        UUID container = UUID.randomUUID(), originDb = UUID.randomUUID();
+        UUID replica = at.ac.tuwien.ifs.dbrepo.core.entity.database.ReplicationCreation.localId(
+                "DATABASE", container, origin, originDb, SITE);
+        String schema = at.ac.tuwien.ifs.dbrepo.core.entity.database.ReplicationCreation.databaseName(replica);
+        String legacy = "SELECT, CREATE, CREATE VIEW, CREATE ROUTINE, CREATE TEMPORARY TABLES, LOCK TABLES, INDEX, TRIGGER, INSERT, UPDATE, DELETE";
+        db.getContainer().setId(container);
+        db.setId(replica);
+        db.setInternalName(schema);
+        db.setCreationLocation(origin);
+        db.setReplicaUrls(java.util.Map.of(origin, originDb));
+        db.setOwnedBy("mapped_human");
+        db.setAccesses(List.of(DatabaseAccess.builder().username(user).type(AccessType.WRITE_ALL).build()));
+        target.setDatabaseId(replica);
+        target.setCreationLocation(origin);
+        target.setReplicaUrls(java.util.Map.of(origin, UUID.randomUUID()));
+        db.setTables(List.of(target));
+        try (var c = sql(); var ddl = c.createStatement()) {
+            ReplicaDdl.createDatabase(c, schema, replica.toString());
+            c.setCatalog(schema);
+            ddl.execute("CREATE TABLE sample (n INT PRIMARY KEY) ENGINE=InnoDB WITH SYSTEM VERSIONING");
+            ddl.execute("INSERT INTO sample VALUES(42)");
+            ddl.execute("CREATE TABLE qs_queries(id CHAR(36),creation_location VARCHAR(200),query TEXT,execution_context LONGTEXT)"
+                    + " ENGINE=InnoDB WITH SYSTEM VERSIONING");
+            ddl.execute("CREATE USER replication@'%' IDENTIFIED BY '" + PASSWORD + "'");
+            try {
+                var access = new AccessServiceMariaDbImpl(org.mapstruct.factory.Mappers.getMapper(at.ac.tuwien.ifs.dbrepo.mapper.MariaDbMapper.class));
+                org.springframework.test.util.ReflectionTestUtils.setField(access, "baseUrl", SITE);
+                org.springframework.test.util.ReflectionTestUtils.setField(access, "replicationUsername", user);
+                org.springframework.test.util.ReflectionTestUtils.setField(access, "grantDefaultWrite", legacy);
+                access.create(db, User.builder().username(user).password(PASSWORD).build(),
+                        at.ac.tuwien.ifs.dbrepo.core.api.database.AccessTypeDto.WRITE_ALL);
+                assertEquals(ReplicaPurgeGrants.Grant.READER, ReplicaPurgeGrants.inspect(c, db, SITE, user));
+                ddl.execute("GRANT " + legacy + " ON `" + schema + "`.* TO replication@'%'");
+                ddl.execute("GRANT SELECT, INSERT ON `" + SCHEMA + "`.* TO replication@'%'");
+                var inventory = service.blockers(db, target, true);
+                assertEquals(List.of(ReplicaPurgeGrants.MANAGED), inventory.blockers());
+                ddl.execute("GRANT ALTER ON `" + schema + "`.* TO replication@'%'");
+                assertTrue(service.blockers(db, target, true).blockers().contains("direct_sql_writer_grants"));
+                ddl.execute("REVOKE ALTER ON `" + schema + "`.* FROM replication@'%'");
+                ddl.execute("GRANT PROCESS ON *.* TO replication@'%'");
+                assertTrue(service.blockers(db, target, true).blockers().contains("direct_sql_writer_grants"));
+                ddl.execute("REVOKE PROCESS ON *.* FROM replication@'%'");
+                when(metadata.getForObject("/api/v1/database/{db}/table/{table}/purge-authorization",
+                        TablePurgeService.Authorization.class, replica, target.getId()))
+                        .thenReturn(new TablePurgeService.Authorization(operation, false, List.of(), inventory.physicalId(), true, "sample"));
+                try (var stale = DriverManager.getConnection(SQL.getJdbcUrl(), user, PASSWORD)) {
+                    assertThrows(SQLException.class, () -> service.purge(db,target,operation,TablePurgeService.Phase.PREPARE));
+                    assertEquals(ReplicaPurgeGrants.Grant.LEGACY_WRITER, ReplicaPurgeGrants.inspect(c, db, SITE, user));
+                    stale.setCatalog(schema);
+                    assertThrows(ResponseStatusException.class, () -> service.purge(db,target,UUID.randomUUID(),TablePurgeService.Phase.PREPARE));
+                    try (var write = stale.createStatement()) { write.execute("INSERT INTO sample VALUES(99)"); }
+                    service.purge(db,target,operation,TablePurgeService.Phase.PREPARE);
+                    assertThrows(SQLException.class, () -> stale.createStatement().execute("SELECT 1"));
+                }
+                try (var fresh = DriverManager.getConnection(SQL.getJdbcUrl(), user, PASSWORD); var sql = fresh.createStatement()) {
+                    sql.execute("INSERT INTO control VALUES(99)");
+                    fresh.setCatalog(schema);
+                    assertTrue(sql.execute("SELECT n FROM sample"));
+                    assertThrows(SQLException.class, () -> sql.execute("INSERT INTO sample VALUES(100)"));
+                }
+                assertEquals(List.of(), service.blockers(db, target, true).blockers());
+            } finally { ddl.execute("DROP USER replication@'%'"); }
+        }
+    }
+
+    @Test
     void refusesReplacementBetweenAuthorizationAndFirstAttempt() throws Exception {
         try (var c = sql(); var ddl = c.createStatement()) {
             ddl.execute("DROP TABLE sample");

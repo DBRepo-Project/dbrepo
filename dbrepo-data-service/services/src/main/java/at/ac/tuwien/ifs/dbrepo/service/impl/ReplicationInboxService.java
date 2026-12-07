@@ -140,7 +140,8 @@ public class ReplicationInboxService extends DataConnector {
 
     public HistorySnapshotDto.Receipt reconcile(Database database, Table table, UUID snapshotId,
                                                 HistorySnapshotService snapshots) throws SQLException, IOException {
-        try (var pool = getDataSource(database); Connection connection = pool.getConnection()) {
+        try (var guard = useInventory(database, table.getId(), table.getInternalName());
+             var pool = getDataSource(database); Connection connection = pool.getConnection()) {
             prepare(connection);
             TupleVersionHistory.prepare(connection, table);
             TupleVersionHistory.prepareImported(connection, table);
@@ -218,7 +219,8 @@ public class ReplicationInboxService extends DataConnector {
     public HistorySnapshotDto.Checkpoint checkpoint(Database database, Table table, HistorySnapshotService snapshots)
             throws SQLException {
         final var baseline = snapshots.targetCheckpoint(database, table);
-        try (var pool = getDataSource(database); Connection connection = pool.getConnection()) {
+        try (var guard = useInventory(database, table.getId(), table.getInternalName());
+             var pool = getDataSource(database); Connection connection = pool.getConnection()) {
             prepare(connection);
             try (var statement = connection.prepareStatement("""
                     SELECT i.event_sequence, i.event_id FROM tuple_replication_inbox i

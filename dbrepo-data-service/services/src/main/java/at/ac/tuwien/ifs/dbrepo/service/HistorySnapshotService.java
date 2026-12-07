@@ -133,18 +133,20 @@ public class HistorySnapshotService extends DataConnector {
     }
 
     public Envelope manifest(Database database, UUID snapshotId) throws SQLException, IOException {
-        try (var pool = getDataSource(database); Connection c = pool.getConnection()) {
+        try (var guard = useInventory(database, null, null); var pool = getDataSource(database); Connection c = pool.getConnection()) {
             prepare(c);
             final Stored stored = required(c, snapshotId, false);
+            if (guard != null) guard.requireAvailable(stored.tableId(), null);
             require(!stored.status().equals("BUILDING"), HttpStatus.SERVICE_UNAVAILABLE, "Snapshot export is incomplete; retry the same create request");
             return storedEnvelope(stored);
         }
     }
 
     public Chunk readChunk(Database database, UUID snapshotId, long index) throws SQLException, IOException {
-        try (var pool = getDataSource(database); Connection c = pool.getConnection()) {
+        try (var guard = useInventory(database, null, null); var pool = getDataSource(database); Connection c = pool.getConnection()) {
             prepare(c);
             final Stored stored = required(c, snapshotId, false);
+            if (guard != null) guard.requireAvailable(stored.tableId(), null);
             require(!stored.status().equals("BUILDING"), HttpStatus.SERVICE_UNAVAILABLE, "Snapshot export is incomplete; retry the same create request");
             final Manifest manifest = storedEnvelope(stored).manifest();
             require(index >= 0 && index < manifest.chunks(), HttpStatus.NOT_FOUND, "Chunk not in manifest");
@@ -190,15 +192,17 @@ public class HistorySnapshotService extends DataConnector {
 
     public Receipt putChunk(Database database, UUID snapshotId, Chunk chunk) throws SQLException, IOException {
         require(chunk != null && snapshotId.equals(chunk.snapshotId()), HttpStatus.BAD_REQUEST, "Chunk snapshot binding mismatch");
-        try (var pool = getDataSource(database); Connection c = pool.getConnection()) {
+        try (var guard = useInventory(database, null, null); var pool = getDataSource(database); Connection c = pool.getConnection()) {
             prepare(c);
             c.setAutoCommit(false);
             try {
                 final Stored stored = required(c, snapshotId, true);
+                if (guard != null) guard.requireAvailable(stored.tableId(), null);
                 require(stored.role().equals("IMPORT"), HttpStatus.CONFLICT, "Source artifacts are immutable");
                 final Manifest manifest = storedEnvelope(stored).manifest();
                 require(chunk.index() >= 0 && chunk.index() < manifest.chunks(), HttpStatus.BAD_REQUEST, "Chunk index outside manifest");
-                rows(chunk, manifest.columns());
+                var decoded = rows(chunk, manifest.columns());
+                requireVisibilityAvailable(guard, decoded);
                 final Chunk existing = findChunk(c, snapshotId, chunk.index());
                 if (existing != null) {
                     require(existing.sha256().equals(chunk.sha256()) && Arrays.equals(existing.payload(), chunk.payload()),
@@ -211,6 +215,15 @@ public class HistorySnapshotService extends DataConnector {
                 return receipt(stored);
             } catch (SQLException | IOException | RuntimeException e) { c.rollback(); throw e; }
         }
+    }
+
+    private static void requireVisibilityAvailable(ReplicationActivationService.Mutation guard, List<Row> rows) throws SQLException {
+        if (guard == null) return;
+        Set<UUID> identities = new HashSet<>();
+        for (Row row : rows) {
+            if (row.visibility() != null) row.visibility().forEach(interval -> identities.add(interval.getTableId()));
+        }
+        for (UUID id : identities) guard.requireAvailable(id, null);
     }
 
     public Receipt verifyImport(Database database, Table table, UUID snapshotId) throws SQLException, IOException {
@@ -230,7 +243,7 @@ public class HistorySnapshotService extends DataConnector {
 
     private Receipt finishImport(Database database, Table table, UUID snapshotId, SnapshotReconciler callback)
             throws SQLException, IOException {
-        try (var pool = getDataSource(database); Connection c = pool.getConnection()) {
+        try (var guard = useInventory(database, table.getId(), table.getInternalName()); var pool = getDataSource(database); Connection c = pool.getConnection()) {
             prepare(c);
             c.setAutoCommit(false);
             try {
@@ -271,7 +284,9 @@ public class HistorySnapshotService extends DataConnector {
                         HttpStatus.UNPROCESSABLE_ENTITY, "Staged history does not match the saved source manifest");
                 if (manifest.format() >= 2) {
                     for (long index = 0; index < manifest.chunks(); index++) {
-                        for (Row row : rows(readChunk(c, snapshotId, index), manifest.columns())) {
+                        var decoded = rows(readChunk(c, snapshotId, index), manifest.columns());
+                        requireVisibilityAvailable(guard, decoded);
+                        for (Row row : decoded) {
                             require(row.masterSiteTs() != null, HttpStatus.CONFLICT, "History version identity is missing");
                             TupleVersionHistory.retain(c, table, row.masterSiteTs(), data(manifest, row));
                             if (row.visibility() != null) {

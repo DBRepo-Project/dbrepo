@@ -60,7 +60,7 @@ public class TupleReplicationOutboxServiceMariaDbImpl extends DataConnector impl
     public TupleReplicationOutboxEntry enqueue(Database database, Table table, HttpMethod method,
                                                DataReplicationDto payload) throws SQLException {
         final ComboPooledDataSource dataSource = getDataSource(database);
-        try (Connection connection = dataSource.getConnection()) {
+        try (var guard = useInventory(database, table.getId(), table.getInternalName()); Connection connection = dataSource.getConnection()) {
             ensureTableExists(connection);
             connection.setAutoCommit(false);
             try {
@@ -79,6 +79,7 @@ public class TupleReplicationOutboxServiceMariaDbImpl extends DataConnector impl
     @Override
     public TupleReplicationOutboxEntry enqueue(Connection connection, Database database, Table table, HttpMethod method,
                                                DataReplicationDto payload) throws SQLException {
+        if ("PURGED".equals(method.name())) throw new SQLException("Reserved journal method");
         if (connection.getAutoCommit()) {
             throw new SQLException("Tuple replication must be enqueued inside the data transaction");
         }
@@ -213,7 +214,7 @@ public class TupleReplicationOutboxServiceMariaDbImpl extends DataConnector impl
             throws SQLException {
         final long leaseMicros = leaseMicros(processingTimeout);
         final ComboPooledDataSource dataSource = getDataSource(database);
-        try (Connection connection = dataSource.getConnection()) {
+        try (var guard = useInventory(database, null, null); Connection connection = dataSource.getConnection()) {
             ensureTableExists(connection);
             connection.setAutoCommit(false);
             try {
@@ -237,7 +238,7 @@ public class TupleReplicationOutboxServiceMariaDbImpl extends DataConnector impl
             throw new IllegalArgumentException("Claim limit must be positive");
         }
         final ComboPooledDataSource dataSource = getDataSource(database);
-        try (Connection connection = dataSource.getConnection()) {
+        try (var guard = useInventory(database, null, null); Connection connection = dataSource.getConnection()) {
             ensureTableExists(connection);
             connection.setAutoCommit(false);
             try {
@@ -331,7 +332,7 @@ public class TupleReplicationOutboxServiceMariaDbImpl extends DataConnector impl
         final String statement = """
                 SELECT %s
                 FROM tuple_replication_notification_outbox
-                WHERE status <> 'SUCCEEDED'
+                WHERE status NOT IN ('SUCCEEDED','FENCED')
                 ORDER BY event_sequence ASC
                 """.formatted(SELECT_COLUMNS);
         final List<TupleReplicationOutboxEntry> entries = new ArrayList<>();

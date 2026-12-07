@@ -38,8 +38,11 @@ class TablePurgeEndpointUnitTest {
             UUID db = UUID.randomUUID(), table = UUID.randomUUID(), operation = UUID.randomUUID();
             for (String authority : List.of("delete-table", "delete-foreign-table", "replication")) {
                 authenticate(authority);
-                assertThrows(AccessDeniedException.class, () -> endpoint.blockers(db, table));
-                assertThrows(AccessDeniedException.class, () -> endpoint.subsets(db, table));
+                assertThrows(AccessDeniedException.class, () -> endpoint.blockers(db, table, true));
+                assertThrows(AccessDeniedException.class, () -> endpoint.subsets(db, table, true));
+                assertThrows(AccessDeniedException.class, () -> endpoint.prepare(db, table, operation));
+                assertThrows(AccessDeniedException.class, () -> endpoint.commit(db, table, operation));
+                assertThrows(AccessDeniedException.class, () -> endpoint.bootstrap(db, table, operation, "sample"));
                 assertThrows(AccessDeniedException.class, () -> endpoint.execute(db, table, operation));
             }
             verifyNoInteractions(service);

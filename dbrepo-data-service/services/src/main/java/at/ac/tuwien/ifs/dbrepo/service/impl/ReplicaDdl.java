@@ -15,6 +15,16 @@ final class ReplicaDdl {
     }
 
     static void createDatabase(Connection connection, String schema, String identity) throws SQLException {
+        createDatabase(connection, schema, identity, () -> {});
+    }
+
+    @FunctionalInterface
+    interface AfterReservation {
+        void run() throws SQLException;
+    }
+
+    static void createDatabase(Connection connection, String schema, String identity,
+                               AfterReservation afterReservation) throws SQLException {
         if (!schema.matches("replica_[a-f0-9]{32}")) {
             throw new SQLException("Replicated database creation requires a fixed replication name");
         }
@@ -35,6 +45,7 @@ final class ReplicaDdl {
             execute(connection, "CREATE DATABASE IF NOT EXISTS " + quote(schema));
             prepare(connection, schema);
             reserve(connection, schema, "", identity);
+            afterReservation.run();
         } finally {
             unlock(connection, schema);
         }

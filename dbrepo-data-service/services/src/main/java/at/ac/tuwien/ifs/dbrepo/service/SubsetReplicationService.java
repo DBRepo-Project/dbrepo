@@ -5,6 +5,7 @@ import at.ac.tuwien.ifs.dbrepo.core.entity.cache.Database;
 import at.ac.tuwien.ifs.dbrepo.core.replication.ReplicationPeers;
 import at.ac.tuwien.ifs.dbrepo.mapper.MariaDbMapper;
 import at.ac.tuwien.ifs.dbrepo.service.impl.DataConnector;
+import at.ac.tuwien.ifs.dbrepo.service.impl.TablePurgeService;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.validation.Validator;
@@ -84,16 +85,16 @@ public class SubsetReplicationService extends DataConnector {
     public void backfill(Database database, String targetSite) throws SQLException {
         final String target = requireBackfillTarget(database, targetSite);
         final var pool = getDataSource(database);
-        try (Connection connection = pool.getConnection(); Statement ddl = connection.createStatement()) {
+        try (var guard = useInventory(database, null, null); Connection connection = pool.getConnection(); Statement ddl = connection.createStatement()) {
             ddl.execute(mapper.queryStoreCreateSubsetOutboxRawQuery());
             try (PreparedStatement statement = connection.prepareStatement("""
                     INSERT INTO qs_subset_outbox (query_id, target_site, revision)
                     SELECT id, ?, replication_revision FROM qs_queries
-                    WHERE creation_location IS NOT NULL AND replication_revision > 0
+                    WHERE creation_location IS NOT NULL AND replication_revision > 0 AND %s
                     ON DUPLICATE KEY UPDATE
                         next_attempt = IF(VALUES(revision) > revision, UTC_TIMESTAMP(6), next_attempt),
                         revision = GREATEST(revision, VALUES(revision))
-                    """)) {
+                    """.formatted(TablePurgeService.availableSubsetPredicate(connection)))) {
                 statement.setString(1, target);
                 statement.executeUpdate();
             }
@@ -126,6 +127,7 @@ public class SubsetReplicationService extends DataConnector {
     }
 
     public SubsetReplicationDto read(Connection connection, Database database, UUID queryId) throws SQLException {
+        TablePurgeService.requireSubsetAvailable(connection, queryId);
         final SubsetReplicationDto value = find(connection, database, queryId, false);
         if (value == null) throw new SQLException("Subset outbox references a missing query");
         return value;
@@ -153,9 +155,7 @@ public class SubsetReplicationService extends DataConnector {
         validate(database, incoming);
         final var pool = getDataSource(database);
         try (var guard = useInventory(database, null, null); Connection connection = pool.getConnection()) {
-            if (at.ac.tuwien.ifs.dbrepo.service.impl.TablePurgeService.databaseHasPurge(connection)) {
-                throw conflict("Incoming subset may reference permanently unavailable data");
-            }
+            TablePurgeService.requireIncomingSubsetAvailable(connection, database, localSite, incoming);
             prepare(connection, database, incoming.senderSite());
             connection.setAutoCommit(false);
             try {
