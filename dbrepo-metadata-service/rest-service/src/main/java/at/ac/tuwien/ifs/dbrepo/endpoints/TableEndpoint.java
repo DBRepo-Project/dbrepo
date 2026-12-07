@@ -335,6 +335,7 @@ public class TableEndpoint extends RestEndpoint {
         final Database database = databaseService.findForUpdateById(databaseId);
         final Table existing = findExistingReplicatedTable(database, notification.getCreationId());
         if (existing != null) {
+            tableService.requireReplicatedTableAvailable(databaseId, notification.getCreationId(), existing.getInternalName());
             return ResponseEntity.status(HttpStatus.OK)
                     .body(metadataMapper.tableToTableBriefDto(existing));
         }

@@ -22,9 +22,12 @@ public class TablePurgeWorker {
     private final RestTemplate data;
     private final IdentifierService identifierService;
 
+    private final DistributedPurgeWorker distributed;
+
     public TablePurgeWorker(TablePurgeJobRepository jobs, TablePurgePreflightService preflight,
                             @Qualifier("purgeDataRestTemplate") RestTemplate data,
-                            IdentifierService identifierService) {
+                            IdentifierService identifierService, DistributedPurgeWorker distributed) {
+        this.distributed = distributed;
         this.jobs = jobs;
         this.preflight = preflight;
         this.data = data;
@@ -38,6 +41,10 @@ public class TablePurgeWorker {
             return;
         }
         job.attempted();
+        if (job.getCoordinatorSite() != null) {
+            distributed.advance(job);
+            return;
+        }
         if (job.getStatus() == Status.QUEUED) {
             final var report = preflight.inspect(job.getDatabaseId(), tableId);
             if (!report.blockers().isEmpty()) {

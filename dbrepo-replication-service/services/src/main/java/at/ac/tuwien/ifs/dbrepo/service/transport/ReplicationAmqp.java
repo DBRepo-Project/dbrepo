@@ -44,6 +44,8 @@ public final class ReplicationAmqp implements AutoCloseable {
         settings.outbound().values().forEach(p -> { validateUri(p.uri()); validateQueue(p.queue()); });
     }
 
+    public boolean hasBrokerQueues() { return !settings.inbound().isEmpty() || !settings.outbound().isEmpty(); }
+
     public Set<String> peers() { return settings.outbound().keySet(); }
 
     public Reply send(String site, Request request) throws IOException {

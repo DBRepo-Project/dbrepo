@@ -14,6 +14,11 @@ import java.util.UUID;
 
 public interface ReplicationService {
 
+    /** Drain in-process deliveries and prevent any new one during the fence transition. */
+    void withDeliveryBarrier(Runnable transition);
+
+    <T> T duringDelivery(java.util.function.Supplier<T> action);
+
     UUID prepareDatabase(UUID databaseId, String targetSite);
 
     List<UUID> bootstrapDatabase(DatabaseBootstrapDto request);

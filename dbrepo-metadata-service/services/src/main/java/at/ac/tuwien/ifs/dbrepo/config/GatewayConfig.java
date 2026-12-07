@@ -10,10 +10,14 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.http.client.support.BasicAuthenticationInterceptor;
 import org.springframework.web.client.RestTemplate;
 import org.springframework.web.util.DefaultUriBuilderFactory;
+
+import java.net.http.HttpClient;
+import java.time.Duration;
 
 @Slf4j
 @Getter
@@ -112,6 +116,26 @@ public class GatewayConfig {
         restTemplate.getInterceptors()
                 .add(new BasicRequestInterceptor(this));
         return restTemplate;
+    }
+
+    @Bean("purgePeerRestTemplate")
+    public RestTemplate purgePeerRestTemplate(ReplicationPeers peers) {
+        final HttpClient transport = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5))
+                .followRedirects(HttpClient.Redirect.NEVER).build();
+        final var factory = new JdkClientHttpRequestFactory(transport);
+        factory.setReadTimeout(Duration.ofSeconds(15));
+        final var client = new RestTemplate(factory);
+        client.getInterceptors().add((request, body, execution) -> {
+            peers.requireAllowedRequest(request.getURI());
+            request.getHeaders().setBasicAuth(replicationUsername, replicationPassword);
+            final var response = execution.execute(request, body);
+            if (response.getStatusCode().is3xxRedirection()) {
+                response.close();
+                throw new java.io.IOException("Purge peer returned a redirect");
+            }
+            return response;
+        });
+        return client;
     }
 
     @Bean("purgeDataRestTemplate")

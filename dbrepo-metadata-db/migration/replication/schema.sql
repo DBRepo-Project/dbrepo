@@ -122,3 +122,23 @@ CREATE TABLE IF NOT EXISTS mdb_table_purge_identifiers (
     PRIMARY KEY (table_id, identifier_id),
     FOREIGN KEY (table_id) REFERENCES mdb_table_purge_jobs (table_id)
 ) ENGINE=InnoDB;
+
+ALTER TABLE mdb_table_purge_jobs
+    ADD COLUMN IF NOT EXISTS coordinator_site VARCHAR(512),
+    ADD COLUMN IF NOT EXISTS physical_name VARCHAR(64),
+    ADD COLUMN IF NOT EXISTS origin_database_id VARCHAR(36),
+    ADD COLUMN IF NOT EXISTS origin_table_id VARCHAR(36);
+
+CREATE TABLE IF NOT EXISTS mdb_table_purge_sites (
+    table_id         VARCHAR(36) NOT NULL,
+    position_no      INT NOT NULL,
+    site_url         VARCHAR(512) NOT NULL,
+    site_database_id VARCHAR(36) NOT NULL,
+    site_table_id    VARCHAR(36) NOT NULL,
+    phase            VARCHAR(32) NOT NULL,
+    acknowledged_at  TIMESTAMP(6) NULL,
+    detail           VARCHAR(255),
+    PRIMARY KEY (table_id, position_no),
+    UNIQUE KEY uq_table_purge_site (table_id, site_url),
+    FOREIGN KEY (table_id) REFERENCES mdb_table_purge_jobs (table_id)
+) ENGINE=InnoDB;

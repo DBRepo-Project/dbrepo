@@ -78,6 +78,48 @@ class DatabaseBootstrapUnitTest {
     }
 
     @Test
+    void tombstoneMustBeInstalledAtExactDestinationBeforeLiveHistoryCanStart() throws Exception {
+        var gone = new DatabaseBootstrapDto.Tombstone(UUID.randomUUID(), databaseId, UUID.randomUUID(), "gone");
+        var targetDb = UUID.randomUUID();
+        var request = new DatabaseBootstrapDto(DatabaseBootstrapDto.idFor(databaseId, TARGET), TARGET,
+                DatabaseNotificationDto.builder().creationId(databaseId).build(),
+                List.of(TableNotificationDto.builder().databaseId(databaseId).creationId(tableId).build()),
+                List.of(), List.of(gone));
+        when(metadata.exchange(eq("/api/v1/database/" + databaseId), eq(HttpMethod.GET), eq(HttpEntity.EMPTY), eq(DatabaseDto.class)))
+                .thenReturn(ResponseEntity.ok(DatabaseDto.builder().id(databaseId).creationLocation(ORIGIN)
+                        .replicaUrls(Map.of(TARGET, targetDb)).build()));
+        when(external.getForEntity(endsWith("/purge-bootstrap-capability"), eq(Integer.class)))
+                .thenReturn(ResponseEntity.ok(0), ResponseEntity.ok(1));
+        try (var outbox = new FileReplicationOutboxService(json, directory.resolve("outbox.json").toString())) {
+            var service = service(outbox);
+            outbox.preparePurge(databaseId, gone.sourceTableId(), gone.operationId(), Set.of(), gone.internalName());
+            outbox.commitPurge(databaseId, gone.sourceTableId(), gone.operationId());
+            var stale = new DatabaseBootstrapDto(request.requestId(), TARGET, request.database(), request.tables(), List.of());
+            assertThrows(IllegalStateException.class, () -> service.bootstrapDatabase(stale));
+            assertTrue(outbox.findAll().isEmpty());
+            var ids = service.bootstrapDatabase(request);
+            assertEquals(List.of(ReplicationOutboxOperationType.DATABASE_CREATE, ReplicationOutboxOperationType.TOMBSTONE_INSTALL,
+                    ReplicationOutboxOperationType.TABLE_CREATE, ReplicationOutboxOperationType.HISTORY_SYNC,
+                    ReplicationOutboxOperationType.SUBSET_BACKFILL), ids.stream().map(id -> outbox.findById(id).orElseThrow().getOperationType()).toList());
+            for (int i = 1; i < ids.size(); i++) {
+                assertEquals(List.of(ids.get(i - 1)), outbox.findById(ids.get(i)).orElseThrow().getDependencies());
+            }
+            var preparation = service.prepareDatabase(databaseId, TARGET);
+            outbox.markSucceeded(preparation);
+            assertFalse(service.retryOutboxEntry(ids.getFirst()));
+            verify(external, never()).exchange(endsWith("/database/replicate"), eq(HttpMethod.POST), any(), eq(DatabaseBriefDto.class));
+            outbox.markSucceeded(ids.getFirst());
+            var correct = new PurgeBootstrapReceiptDto(gone.operationId(), databaseId, gone.sourceTableId(), TARGET, targetDb);
+            var wrong = new PurgeBootstrapReceiptDto(gone.operationId(), databaseId, gone.sourceTableId(), TARGET, UUID.randomUUID());
+            when(external.postForEntity(contains("purge-bootstrap"), eq(gone), eq(PurgeBootstrapReceiptDto.class),
+                    eq(targetDb), eq(gone.sourceTableId()))).thenReturn(ResponseEntity.ok(wrong), ResponseEntity.ok(correct));
+            assertFalse(service.retryOutboxEntry(ids.get(1)));
+            assertFalse(service.retryOutboxEntry(ids.get(2)));
+            assertTrue(service.retryOutboxEntry(ids.get(1)));
+        }
+    }
+
+    @Test
     void untrustedSelfAndSecondaryTargetsAreRejectedBeforeWritingJobs() throws Exception {
         try (var outbox = new FileReplicationOutboxService(json, directory.resolve("outbox.json").toString())) {
             final var service = service(outbox);

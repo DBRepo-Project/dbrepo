@@ -33,6 +33,12 @@ public class ReplicationOutboxEntry {
 
     private UUID remoteTableId;
 
+    // A table mapping update between two other peers still belongs to the source table.
+    private UUID sourceDatabaseId;
+    private UUID sourceTableId;
+
+    private UUID purgeOperationId;
+
     private String payloadJson;
 
     private List<UUID> dependencies;

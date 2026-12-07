@@ -24,7 +24,8 @@ class TransportEndpointTest {
         var metadata = mock(RestTemplate.class);
         var rabbit = new ReplicationAmqp(mapper, new ReplicationAmqp.Settings(null, Map.of(), Map.of(), false), r -> null, 1000);
         var endpoint = new TransportEndpoint(routes, rabbit, metadata, mock(RestTemplate.class),
-                "https://b.example", "https://a.example");
+                "https://b.example", "https://a.example", mock(at.ac.tuwien.ifs.dbrepo.service.outbox.ReplicationOutboxService.class), mapper,
+                mock(at.ac.tuwien.ifs.dbrepo.service.ReplicationService.class));
         UUID local = UUID.randomUUID(), remote = UUID.randomUUID();
         when(metadata.getForEntity("/api/v1/database/" + local, DatabaseDto.class))
                 .thenReturn(ResponseEntity.ok(DatabaseDto.builder().id(local).replicaUrls(Map.of("https://b.example/", remote)).build()));

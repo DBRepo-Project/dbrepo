@@ -15,6 +15,8 @@ import java.util.UUID;
 
 public interface TableService {
 
+    void requireReplicatedTableAvailable(UUID databaseId, UUID sourceTableId, String internalName);
+
     /**
      * Find a table in the metadata database by database and table id.
      *

@@ -129,6 +129,92 @@ public class FileReplicationOutboxServiceUnitTest {
         assertEquals(2, failed.getAttempts());
     }
 
+    @Test
+    void purgeFenceQuarantinesAtPrepareThenScrubsAtCommitAcrossRestarts() throws Exception {
+        var before = service();
+        var database = UUID.randomUUID();
+        var table = UUID.randomUUID();
+        var other = UUID.randomUUID();
+        var operation = UUID.randomUUID();
+        var subsets = java.util.Set.of(UUID.randomUUID());
+        var subject = before.enqueue(ReplicationOutboxOperationType.DATA_UPDATE, "https://peer", HttpMethod.PUT,
+                Map.of("database", Map.of("id", database), "table", Map.of("id", table), "tuple", "sensitive-row"),
+                database, table, null, null, "sensitive-response");
+        before.markSucceeded(subject.getId());
+        var pending = before.enqueue(ReplicationOutboxOperationType.TABLE_CREATE, "https://peer", HttpMethod.POST,
+                Map.of("databaseId", database, "creationId", table), database, table, null, null, null);
+        var unrelated = before.enqueue(ReplicationOutboxOperationType.DATA_CREATE, "https://peer", HttpMethod.POST,
+                Map.of("database", Map.of("id", database, "tables", java.util.List.of("old-catalog")), "table", Map.of("id", other), "tuple", "another-row"),
+                database, other, null, null, null);
+        assertThrows(IllegalStateException.class, () -> before.commitPurge(database, table, operation));
+        before.preparePurge(database, table, operation, subsets, "archived");
+        assertTrue(before.findById(subject.getId()).orElseThrow().getPayloadJson().contains("sensitive-row"));
+        assertTrue(before.findDue(Instant.now(), 10).stream().noneMatch(e -> e.getId().equals(pending.getId())));
+        before.close();
+
+        var prepared = service();
+        assertTrue(prepared.hasPreparedPurge(database));
+        assertEquals(operation, prepared.findById(pending.getId()).orElseThrow().getPurgeOperationId());
+        prepared.markFailed(pending.getId(), "stale", Duration.ZERO, 1);
+        assertThrows(IllegalStateException.class, () -> prepared.preparePurge(database, table, UUID.randomUUID(), subsets, "archived"));
+        assertThrows(IllegalStateException.class, () -> prepared.enqueue(ReplicationOutboxOperationType.HISTORY_SYNC,
+                "https://peer", HttpMethod.POST, Map.of("snapshotId", UUID.randomUUID(), "pageSize", 2),
+                database, table, null, null, null));
+        prepared.commitPurge(database, table, operation);
+        prepared.close();
+
+        var completed = service();
+        completed.commitPurge(database, table, operation);
+        completed.preparePurge(database, table, operation, subsets, "archived");
+        assertTrue(completed.isPurgeCommitted(database, table));
+        assertFalse(completed.hasPreparedPurge(database));
+        assertEquals(ReplicationOutboxStatus.CANCELLED, completed.findById(subject.getId()).orElseThrow().getStatus());
+        var saved = Files.readString(tempDir.resolve("outbox.json"));
+        assertFalse(saved.contains("sensitive"));
+        assertFalse(saved.contains("old-catalog"));
+        assertTrue(completed.findById(unrelated.getId()).orElseThrow().getPayloadJson().contains("another-row"));
+        assertEquals(java.util.List.of(unrelated.getId()), completed.findDue(Instant.now(), 10).stream().map(ReplicationOutboxEntry::getId).toList());
+    }
+
+    @Test
+    void unprovableOwnershipOrBootstrapDependencyBlocksPreparationWithoutDiscardingJobs() {
+        var store = service();
+        var database = UUID.randomUUID();
+        var table = UUID.randomUUID();
+        var entry = store.enqueue(ReplicationOutboxOperationType.TABLE_CREATE, "https://peer", HttpMethod.POST,
+                Map.of("creationId", table, "databaseId", database), database, table, null, null, null);
+        var dependent = ReplicationOutboxEntry.builder().id(UUID.randomUUID()).operationType(ReplicationOutboxOperationType.SUBSET_BACKFILL)
+                .status(ReplicationOutboxStatus.PENDING).localDatabaseId(database).targetSiteUrl("https://peer")
+                .dependencies(java.util.List.of(entry.getId())).build();
+        store.enqueueAll(java.util.List.of(dependent));
+        var ambiguous = store.enqueue(ReplicationOutboxOperationType.DATA_CREATE, "https://peer", HttpMethod.POST,
+                Map.of("database", Map.of("id", database), "table", Map.of("id", table)), database, UUID.randomUUID(), null, null, null);
+        assertTrue(store.purgeBlockers(database, table, "archived").contains("unresolved_outbox_scope:" + ambiguous.getId()));
+        assertTrue(store.purgeBlockers(database, table, "archived").contains("active_dependency_on_fenced_outbox_job:" + dependent.getId()));
+        assertThrows(IllegalStateException.class, () -> store.preparePurge(database, table, UUID.randomUUID(), java.util.Set.of(), "archived"));
+        assertTrue(store.purgeFences().isEmpty());
+    }
+
+    @Test
+    void queuedForeignKeyNamesAreCheckedBeforeAndAfterPreparation() {
+        var store = service();
+        var database = UUID.randomUUID();
+        var table = UUID.randomUUID();
+        var other = UUID.randomUUID();
+        var payload = Map.of("databaseId", database, "creationId", other, "createTableDto",
+                Map.of("constraints", Map.of("foreign_keys", java.util.List.of(Map.of("referenced_table", "sensors")))));
+        store.enqueue(ReplicationOutboxOperationType.TABLE_CREATE, "https://peer", HttpMethod.POST, payload,
+                database, other, null, null, null);
+        assertFalse(store.purgeBlockers(database, table, "SENSORS").isEmpty());
+        assertFalse(store.purgeBlockers(database, table, null).isEmpty());
+        assertTrue(store.purgeBlockers(database, table, "archived").isEmpty());
+        store.preparePurge(database, table, UUID.randomUUID(), java.util.Set.of(), "archived");
+        var late = Map.of("databaseId", database, "creationId", other, "createTableDto",
+                Map.of("constraints", Map.of("foreign_keys", java.util.List.of(Map.of("referenced_table", "ARCHIVED")))));
+        assertThrows(IllegalStateException.class, () -> store.enqueue(ReplicationOutboxOperationType.TABLE_CREATE,
+                "https://peer", HttpMethod.POST, late, database, other, null, null, null));
+    }
+
     private FileReplicationOutboxService service() {
         final var service = new FileReplicationOutboxService(new ObjectMapper().findAndRegisterModules(),
                 tempDir.resolve("outbox.json").toString());

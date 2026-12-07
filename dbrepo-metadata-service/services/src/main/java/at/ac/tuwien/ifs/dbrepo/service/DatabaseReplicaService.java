@@ -58,7 +58,7 @@ public class DatabaseReplicaService {
         final Database database = topology.lock(detached.getId());
         final String target = validate(database, url);
         if (hasTarget(database, target)) return;
-        orderedTables(database);
+        orderedTables(database, topology.tombstones(database));
         queue(ReplicationNotificationType.DATABASE_PREPARE,
                 "/api/replication/database/" + database.getId() + "/prepare", new AddReplicaDto(target), database.getId());
     }
@@ -67,12 +67,13 @@ public class DatabaseReplicaService {
     public void register(UUID databaseId, String url, Set<UUID> preparedTableIds) throws UserNotFoundException, NotAllowedException {
         final Database database = topology.lock(databaseId);
         final String target = validate(database, url);
-        if (!preparedTableIds.containsAll(database.getTables().stream().map(Table::getId).toList())) {
+        final var tombstones = topology.tombstones(database);
+        final var ordered = orderedTables(database, tombstones);
+        if (!preparedTableIds.containsAll(ordered.stream().map(Table::getId).toList())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Table inventory changed during preparation");
         }
         if (hasTarget(database, target)) return;
         final var owner = users.findByUsername(database.getOwnedBy());
-        final List<Table> ordered = orderedTables(database);
         final ReplicaLocation location = ReplicaLocation.builder().url(target).build();
         database.getReplicaUrls().add(location);
         database.setCreationLocation(baseUrl);
@@ -96,7 +97,7 @@ public class DatabaseReplicaService {
                 .map(view -> ViewNotificationDto.builder().databaseId(databaseId).creationId(view.getId())
                         .viewDto(mapper.viewToViewDto(view)).replicas(List.of(location)).build()).toList();
         final var bootstrap = new DatabaseBootstrapDto(DatabaseBootstrapDto.idFor(databaseId, target), target,
-                notification, tableNotifications, views);
+                notification, tableNotifications, views, tombstones);
         afterCommit(() -> {
             databases.deleteById(databaseId);
             ordered.forEach(table -> tables.deleteById(table.getId()));
@@ -136,8 +137,13 @@ public class DatabaseReplicaService {
     }
 
     // Foreign-key parents must exist before the ordinary table-create endpoint can create their children.
-    private List<Table> orderedTables(Database database) {
-        final List<Table> remaining = new ArrayList<>(database.getTables());
+    private List<Table> orderedTables(Database database, List<DatabaseBootstrapDto.Tombstone> tombstones) {
+        if (!tombstones.isEmpty() && !database.getViews().isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Cannot verify view dependencies for purged tables");
+        }
+        final var purged = tombstones.stream().map(DatabaseBootstrapDto.Tombstone::sourceTableId).collect(Collectors.toSet());
+        final List<Table> remaining = new ArrayList<>(database.getTables().stream()
+                .filter(t -> !purged.contains(t.getId())).toList());
         final List<Table> ordered = new ArrayList<>();
         final Set<UUID> ready = new HashSet<>();
         while (!remaining.isEmpty()) {

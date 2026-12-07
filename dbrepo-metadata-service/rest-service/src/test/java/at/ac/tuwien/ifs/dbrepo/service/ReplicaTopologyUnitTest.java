@@ -26,6 +26,23 @@ class ReplicaTopologyUnitTest {
     private static final String ORIGIN = "https://source.example", TARGET = "https://new.example";
 
     @Test
+    void delayedReplicaTableCreateCannotReserveAnErasedSourceOrPhysicalName() {
+        var databases = mock(DatabaseRepository.class);
+        var jobs = mock(TablePurgeJobRepository.class);
+        var db = new Database();
+        db.setId(UUID.randomUUID());
+        var table = UUID.randomUUID();
+        when(databases.findForUpdateById(db.getId())).thenReturn(Optional.of(db));
+        when(jobs.reservesReplicaTable(db.getId(), table, "target")).thenReturn(true);
+        var guard = new ReplicaTopologyGuard(databases, jobs);
+        assertEquals(410, assertThrows(ResponseStatusException.class,
+                () -> guard.requireTableCreateAllowed(db.getId(), table, "target")).getStatusCode().value());
+        var ordered = inOrder(databases, jobs);
+        ordered.verify(databases).findForUpdateById(db.getId());
+        ordered.verify(jobs).reservesReplicaTable(db.getId(), table, "target");
+    }
+
+    @Test
     void existingSecondaryLearnsNewPeerIdsWithoutLosingThePrimaryAndRejectsUnknownSites() throws Exception {
         final var databases = mock(DatabaseRepository.class);
         final var tables = mock(TableRepository.class);
@@ -68,6 +85,10 @@ class ReplicaTopologyUnitTest {
         tableService.updateReplicationUrl(database.getId(), table.getId(), tableUpdate);
         assertEquals(2, database.getReplicaUrls().size());
         assertEquals(2, table.getReplicaUrls().size());
+        assertThrows(MalformedException.class, () -> dbService.updateReplicationUrl(database.getId(),
+                DatabaseUpdateReplicationUrlDto.builder().replicaUrl(ORIGIN).replicaDatabaseId(remoteDatabase).build()));
+        assertThrows(MalformedException.class, () -> tableService.updateReplicationUrl(database.getId(), table.getId(),
+                TableUpdateReplicationUrlDto.builder().replicaUrl(ORIGIN).replicaTableId(remoteTable).build()));
         assertEquals(sourceId, database.getReplicaUrls().getFirst().getReplicaDatabaseId());
         assertEquals(sourceTable, table.getReplicaUrls().getFirst().getReplicaTableId());
         assertEquals(remoteDatabase, database.getReplicaUrls().getLast().getReplicaDatabaseId());
@@ -78,5 +99,10 @@ class ReplicaTopologyUnitTest {
                 TableUpdateReplicationUrlDto.builder().replicaUrl("https://evil.example").replicaTableId(UUID.randomUUID()).build()));
         assertEquals(2, database.getReplicaUrls().size());
         assertEquals(2, table.getReplicaUrls().size());
+        database.setCreationLocation(null); // The primary enrolls a site before accepting its first ID.
+        database.getReplicaUrls().removeLast();
+        table.getReplicaUrls().removeLast();
+        assertThrows(MalformedException.class, () -> dbService.updateReplicationUrl(database.getId(), dbUpdate));
+        assertThrows(MalformedException.class, () -> tableService.updateReplicationUrl(database.getId(), table.getId(), tableUpdate));
     }
 }

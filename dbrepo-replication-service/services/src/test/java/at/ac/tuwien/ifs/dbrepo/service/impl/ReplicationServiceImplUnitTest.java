@@ -41,6 +41,57 @@ import static org.mockito.Mockito.when;
 
 public class ReplicationServiceImplUnitTest {
 
+    @Test
+    void prepareDrainsInFlightDeliveryAndHoldsLateNotifications(@org.junit.jupiter.api.io.TempDir java.nio.file.Path temp)
+            throws Exception {
+        var remote = mock(RestTemplate.class);
+        var mapper = new ObjectMapper().findAndRegisterModules();
+        UUID database = UUID.randomUUID(), table = UUID.randomUUID(), operation = UUID.randomUUID();
+        UUID remoteDb = UUID.randomUUID(), remoteTable = UUID.randomUUID();
+        var note = TableDeleteNotificationDto.builder().databaseId(database).tableId(table)
+                .databaseReplicaIds(Map.of("https://peer", remoteDb)).tableReplicaIds(Map.of("https://peer", remoteTable)).build();
+        var entered = new java.util.concurrent.CountDownLatch(1);
+        var release = new java.util.concurrent.CountDownLatch(1);
+        var preparing = new java.util.concurrent.CountDownLatch(1);
+        var unit = java.util.concurrent.TimeUnit.SECONDS;
+        when(remote.exchange(eq("https://peer/api/v1/database/" + remoteDb + "/table/" + remoteTable + "/replicate"),
+                eq(HttpMethod.DELETE), any(), eq(Void.class))).thenAnswer(request -> {
+            entered.countDown();
+            org.junit.jupiter.api.Assertions.assertTrue(release.await(5, unit));
+            return ResponseEntity.noContent().build();
+        });
+        try (var store = new at.ac.tuwien.ifs.dbrepo.service.outbox.FileReplicationOutboxService(mapper, temp.resolve("outbox").toString());
+             var threads = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+            var service = new ReplicationServiceImpl(mock(RestTemplate.class), mock(RestTemplate.class), remote, mapper, store);
+            var delivery = threads.submit(() -> service.replicateTableDelete(note));
+            try {
+                org.junit.jupiter.api.Assertions.assertTrue(entered.await(5, unit));
+                UUID other = UUID.randomUUID(), otherRemote = UUID.randomUUID();
+                var independent = TableDeleteNotificationDto.builder().databaseId(database).tableId(other)
+                        .databaseReplicaIds(Map.of("https://peer", remoteDb))
+                        .tableReplicaIds(Map.of("https://peer", otherRemote)).build();
+                assertEquals(1, threads.submit(() -> service.replicateTableDelete(independent)).get(2, unit));
+                var prepare = threads.submit(() -> {
+                    preparing.countDown();
+                    service.withDeliveryBarrier(() -> store.preparePurge(database, table, operation, java.util.Set.of(), "archived"));
+                });
+                org.junit.jupiter.api.Assertions.assertTrue(preparing.await(5, unit));
+                assertThrows(java.util.concurrent.TimeoutException.class,
+                        () -> prepare.get(100, java.util.concurrent.TimeUnit.MILLISECONDS));
+                release.countDown();
+                assertEquals(1, delivery.get(5, unit));
+                prepare.get(5, unit);
+                assertEquals(0, service.replicateTableDelete(note));
+                store.commitPurge(database, table, operation);
+                assertEquals(0, service.replicateTableDelete(note));
+                verify(remote).exchange(eq("https://peer/api/v1/database/" + remoteDb + "/table/" + remoteTable + "/replicate"),
+                        eq(HttpMethod.DELETE), any(), eq(Void.class));
+            } finally {
+                release.countDown();
+            }
+        }
+    }
+
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(strings = {"online", "offline", "unmapped"})
     void partialDeliveryStillDistributesOtherPeersTimestampEvidence(String targetState) {

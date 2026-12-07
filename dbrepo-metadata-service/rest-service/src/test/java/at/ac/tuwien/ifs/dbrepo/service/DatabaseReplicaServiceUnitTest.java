@@ -172,14 +172,31 @@ class DatabaseReplicaServiceUnitTest {
         var locks = inOrder(databases, purgeJobs);
         locks.verify(databases).findForUpdateById(database.getId());
         locks.verify(purgeJobs).hasActiveInDatabase(database.getId());
-        when(purgeJobs.hasActiveInDatabase(database.getId())).thenReturn(false);
-        when(purgeJobs.existsByDatabaseIdAndStatus(database.getId(), TablePurgeJob.Status.COMPLETED)).thenReturn(true);
-        assertEquals(409, assertThrows(ResponseStatusException.class,
-                () -> service.request(database, TARGET)).getStatusCode().value());
-        assertEquals(409, assertThrows(ResponseStatusException.class,
-                () -> service.register(database.getId(), TARGET, Set.of())).getStatusCode().value());
         assertTrue(database.getReplicaUrls().isEmpty());
         verifyNoInteractions(outbox, dispatcher);
+    }
+
+    @Test
+    void completedPurgeTravelsWithoutTableCreationOrPreparation() throws Exception {
+        var gone = table("gone");
+        gone.setArchivedAt(java.time.Instant.now());
+        var live = table("live");
+        database.getTables().addAll(List.of(gone, live));
+        var job = new TablePurgeJob(database.getId(), gone.getId(), "operator", "approved removal");
+        job.authorize(17, Set.of(), Set.of());
+        job.complete(java.time.Instant.now());
+        when(purgeJobs.findByDatabaseIdAndStatusOrderByTableId(database.getId(), TablePurgeJob.Status.COMPLETED))
+                .thenReturn(List.of(job));
+        service.register(database.getId(), TARGET, Set.of(live.getId()));
+        var payload = org.mockito.ArgumentCaptor.forClass(DatabaseBootstrapDto.class);
+        verify(outbox).enqueue(eq(ReplicationNotificationType.DATABASE_BOOTSTRAP), eq(HttpMethod.POST),
+                anyString(), payload.capture(), eq(database.getId()));
+        assertEquals(List.of(live.getId()), payload.getValue().tables().stream().map(t -> t.getCreationId()).toList());
+        assertEquals(List.of(new DatabaseBootstrapDto.Tombstone(job.getOperationId(), database.getId(),
+                gone.getId(), "gone")), payload.getValue().tombstones());
+        assertTrue(gone.getReplicaUrls().isEmpty());
+        gone.setArchivedAt(null);
+        assertThrows(ResponseStatusException.class, () -> service.register(database.getId(), TARGET, Set.of(live.getId())));
     }
 
     private Table table(String name) {

@@ -33,6 +33,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import at.ac.tuwien.ifs.dbrepo.core.replication.ReplicationPeers;
+import at.ac.tuwien.ifs.dbrepo.core.replication.ReplicationSites;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
@@ -192,6 +193,7 @@ public class TableServiceImpl implements TableService {
             }
         }
         if (creationId != null) {
+            replicaTopology.requireTableCreateAllowed(database.getId(), creationId, table.getInternalName());
             final UUID localId = replicationService.reserveCreation("TABLE", database.getId(), data.getCreationLocation(),
                     creationId, table.getInternalName(), data);
             final Table existing = replicationService.findCreated(Table.class, localId);
@@ -220,6 +222,11 @@ public class TableServiceImpl implements TableService {
         searchServiceGateway.update(entity);
         log.info("Created table with id {}", optional.get().getId());
         return optional.get();
+    }
+
+    @Override
+    public void requireReplicatedTableAvailable(UUID databaseId, UUID sourceTableId, String internalName) {
+        replicaTopology.requireTableCreateAllowed(databaseId, sourceTableId, internalName);
     }
 
     private List<ReplicaTableLocation> replicaTableLocations(Database database, CreateTableDto data, UUID creationId) {
@@ -370,20 +377,27 @@ public class TableServiceImpl implements TableService {
             MalformedException {
         final Database database = replicaTopology.lock(databaseId);
         final Table table = findById(database, tableId);
+        final String site;
+        try {
+            site = new ReplicationPeers(allowedSites).requireAllowedSite(data.getReplicaUrl());
+        } catch (IllegalArgumentException e) {
+            throw new MalformedException("Untrusted replica URL", e);
+        }
         final Optional<ReplicaTableLocation> replicaLocation = table.getReplicaUrls()
                 .stream()
-                .filter(location -> location.getUrl().equals(data.getReplicaUrl()))
+                .filter(location -> location.getUrl().equals(site))
                 .findFirst();
         final ReplicaTableLocation location;
         if (replicaLocation.isPresent()) {
             location = replicaLocation.get();
-        } else {
-            try {
-                location = ReplicaTableLocation.builder().url(new ReplicationPeers(allowedSites)
-                        .requireAllowedSite(data.getReplicaUrl())).build();
-            } catch (IllegalArgumentException e) {
-                throw new MalformedException("Untrusted replica URL", e);
+            if (location.getReplicaTableId() != null && !location.getReplicaTableId().equals(data.getReplicaTableId())) {
+                throw new MalformedException("Cannot replace an established replica table identity");
             }
+        } else {
+            if (!ReplicationSites.isReplica(database.getCreationLocation(), baseUrl)) {
+                throw new MalformedException("Replica site must be registered on the primary before mapping its identity");
+            }
+            location = ReplicaTableLocation.builder().url(site).build();
             table.getReplicaUrls().add(location);
         }
         location.setReplicaTableId(data.getReplicaTableId());

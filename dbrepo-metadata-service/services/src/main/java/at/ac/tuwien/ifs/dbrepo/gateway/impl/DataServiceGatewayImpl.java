@@ -146,6 +146,10 @@ public class DataServiceGatewayImpl implements DataServiceGateway {
         } catch (HttpClientErrorException e) {
             throw new DataServiceException("Data Service rejected database creation with HTTP " + e.getStatusCode().value(), e);
         }
+        if (data.getPurgeTombstones() != null && !data.getPurgeTombstones().isEmpty()
+                && !"1".equals(response.getHeaders().getFirst("X-DBRepo-Purge-Bootstrap"))) {
+            throw new DataServiceException("Data Service did not acknowledge the bootstrap purge receipts");
+        }
         if (!response.getStatusCode().equals(HttpStatus.CREATED)) {
             log.error("Failed to create database: wrong http code: {}", response.getStatusCode());
             throw new DataServiceException("Failed to create database: wrong http code: " + response.getStatusCode());
