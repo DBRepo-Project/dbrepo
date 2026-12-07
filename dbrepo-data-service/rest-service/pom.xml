@@ -19,6 +19,13 @@
             <artifactId>services</artifactId>
             <version>1.14.1</version>
         </dependency>
+        <dependency>
+            <groupId>at.ac.tuwien.ifs.dbrepo</groupId>
+            <artifactId>services</artifactId>
+            <version>1.14.1</version>
+            <type>test-jar</type>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
 
     <build>
