@@ -45,10 +45,14 @@ public class AccessServiceMariaDbImpl extends DataConnector implements AccessSer
     @Override
     public void create(Database database, User user, AccessTypeDto access)
             throws SQLException, DatabaseMalformedException {
+        if (TablePurgeService.isPrivateSchema(database.getInternalName())) {
+            throw new DatabaseMalformedException("Cannot grant research access to the private purge schema");
+        }
         final String grants = grants(database, user, access);
         final ComboPooledDataSource dataSource = getDataSource(database);
         final Connection connection = dataSource.getConnection();
-        try {
+        try (var guard = useInventory(database, null, null)) {
+            TablePurgeService.protectPrivateSchemaGrant(connection, database.getInternalName());
             /* create user if not exists */
             long start = System.currentTimeMillis();
             final PreparedStatement statement;
@@ -103,10 +107,14 @@ public class AccessServiceMariaDbImpl extends DataConnector implements AccessSer
     @Override
     public void update(Database database, User user, AccessTypeDto access) throws DatabaseMalformedException,
             SQLException {
+        if (TablePurgeService.isPrivateSchema(database.getInternalName())) {
+            throw new DatabaseMalformedException("Cannot grant research access to the private purge schema");
+        }
         final String grants = grants(database, user, access);
         final ComboPooledDataSource dataSource = getDataSource(database);
         final Connection connection = dataSource.getConnection();
-        try {
+        try (var guard = useInventory(database, null, null)) {
+            TablePurgeService.protectPrivateSchemaGrant(connection, database.getInternalName());
             // GRANT is additive; a downgrade must revoke the previous database privileges first.
             revokeDatabaseAccess(connection, database, user);
             revokeQueryStoreAccess(connection, database, user);

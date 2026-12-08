@@ -54,7 +54,12 @@ public class ReplicationTimestampServiceMariaDbImpl extends DataConnector implem
             }
             requireCanonicalOrigin(timestamp.getSiteUrl());
         }
-        try (var pool = getDataSource(database)) {
+        try (var guard = useInventory(database, null, null); var pool = getDataSource(database)) {
+            if (guard != null) {
+                for (var tableId : timestamps.stream().map(TupleReplicationTimestampDto::getTableId).distinct().toList()) {
+                    guard.requireAvailable(tableId, null);
+                }
+            }
             for (int attempt = 1; ; attempt++) {
                 try (Connection connection = pool.getConnection()) {
                     // MariaDB DDL commits implicitly, so finish schema preparation before the transaction.

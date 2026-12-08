@@ -130,6 +130,10 @@ public class IdentifierDto {
     @Schema(example = "draft")
     private IdentifierStatusTypeDto status;
 
+    @JsonProperty("data_unavailable_at")
+    @Schema(description = "Time when the cited data became permanently unavailable at this repository")
+    private Instant dataUnavailableAt;
+
     @EqualsAndHashCode.Exclude
     @LastModifiedDate
     @Column(columnDefinition = "TIMESTAMP")

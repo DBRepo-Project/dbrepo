@@ -27,6 +27,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 
 import java.sql.Connection;
 import java.sql.PreparedStatement;
+import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.io.PrintWriter;
 import java.io.StringWriter;
@@ -86,6 +87,9 @@ class CredentialLoggingUnitTest extends BaseTest {
         var statement = mock(PreparedStatement.class);
         when(pool.getConnection()).thenReturn(connection);
         when(connection.prepareStatement(anyString())).thenReturn(statement);
+        final var schemaCheck = mock(PreparedStatement.class);
+        when(connection.prepareStatement("SELECT 1 WHERE LOWER(?) LIKE LOWER(?)")).thenReturn(schemaCheck);
+        when(schemaCheck.executeQuery()).thenReturn(mock(ResultSet.class));
         var service = spy(new AccessServiceMariaDbImpl(Mappers.getMapper(MariaDbMapper.class)));
         doReturn(pool).when(service).getDataSource(DATABASE_1_CACHE);
         ReflectionTestUtils.setField(service, "grantDefaultRead", "SELECT");

@@ -1,6 +1,9 @@
 <template>
+  <IdentifierSummary
+    v-if="unavailableCitation"
+    :identifier="unavailableCitation" />
   <div
-    v-if="canViewSubsetData">
+    v-else-if="canViewSubsetData">
     <SubsetToolbar />
     <v-toolbar
       color="secondary"
@@ -92,6 +95,9 @@ export default {
     }
   },
   computed: {
+    unavailableCitation () {
+      return this.subset?.identifiers?.find(identifier => identifier.data_unavailable_at)
+    },
     database () {
       return this.cacheStore.getDatabase
     },
@@ -108,7 +114,7 @@ export default {
       return formatTimestampUTCLabel(this.subset.created)
     },
     canViewSubsetData () {
-      if (!this.database || !this.subset) {
+      if (this.unavailableCitation || !this.database || !this.subset) {
         return false
       }
       if (this.cacheStore.isSystemUser || this.database.is_public) {

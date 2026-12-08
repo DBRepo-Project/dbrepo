@@ -6,6 +6,7 @@ import at.ac.tuwien.ifs.dbrepo.core.entity.cache.Table;
 import at.ac.tuwien.ifs.dbrepo.core.replication.ReplicationPeers;
 import at.ac.tuwien.ifs.dbrepo.core.replication.ReplicationSites;
 import at.ac.tuwien.ifs.dbrepo.service.impl.DataConnector;
+import at.ac.tuwien.ifs.dbrepo.service.impl.TablePurgeService;
 import at.ac.tuwien.ifs.dbrepo.service.outbox.TupleReplicationOutboxService;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
@@ -28,6 +29,8 @@ import java.util.concurrent.ConcurrentHashMap;
 
 @Service
 public class ReplicationActivationService extends DataConnector {
+    private static final String NO_ACTIVATION_ROW = "02000";
+
     private final MetadataService metadata;
     private final RestTemplate metadataRest;
     private final TupleReplicationOutboxService journal;
@@ -55,6 +58,7 @@ public class ReplicationActivationService extends DataConnector {
         }
         final Mutation mutation = lock(database, table, false);
         try {
+            mutation.requireAvailable(table.getId(), table.getInternalName());
             if (mutation.enabled && (database.getReplicaUrls() == null || database.getReplicaUrls().isEmpty()
                     || table.getColumns().stream().noneMatch(c -> "replication_key".equals(c.getInternalName())))) {
                 mutation.database = metadata.refreshDatabase(database.getId());
@@ -68,6 +72,10 @@ public class ReplicationActivationService extends DataConnector {
             mutation.close();
             throw new SQLException("Cannot reload activated replication metadata", e);
         }
+    }
+
+    public Mutation lockInventory(Database db, boolean exclusive) throws SQLException {
+        return lock(db, null, exclusive);
     }
 
     public void activate(UUID databaseId, String targetSite) throws Exception {
@@ -84,6 +92,7 @@ public class ReplicationActivationService extends DataConnector {
                 database = metadata.refreshDatabase(databaseId);
                 try (var pool = getDataSource(database); Connection connection = pool.getConnection()) {
                     for (Table table : database.getTables()) {
+                        lock.requireAvailable(table.getId(), table.getInternalName());
                         prepareTable(connection, table.getInternalName());
                     }
                     journal.ensureTableExists(connection);
@@ -205,7 +214,8 @@ public class ReplicationActivationService extends DataConnector {
         try {
             return lockOnce(database, table, exclusive, false);
         } catch (SQLException e) {
-            if (e.getErrorCode() != 1146 || !"42S02".equals(e.getSQLState())) throw e;
+            final boolean missingTable = e.getErrorCode() == 1146 && "42S02".equals(e.getSQLState());
+            if (!missingTable && !NO_ACTIVATION_ROW.equals(e.getSQLState())) throw e;
             final Database refreshed;
             try {
                 refreshed = metadata.refreshDatabase(database.getId());
@@ -236,7 +246,7 @@ public class ReplicationActivationService extends DataConnector {
             try (Statement statement = connection.createStatement(); ResultSet row = statement.executeQuery(
                     "SELECT enabled FROM replication_activation WHERE id = 1 "
                             + (exclusive ? "FOR UPDATE" : "LOCK IN SHARE MODE"))) {
-                if (!row.next()) throw new SQLException("Missing replication activation lock");
+                if (!row.next()) throw new SQLException("Missing replication activation lock", NO_ACTIVATION_ROW);
                 mutation.enabled = row.getBoolean(1);
             }
             return mutation;
@@ -256,6 +266,16 @@ public class ReplicationActivationService extends DataConnector {
             this.database = database;
             this.table = table;
             this.connection = connection;
+        }
+
+        public boolean reserved(UUID tableId, String name) throws SQLException {
+            return connection != null && TablePurgeService.reserved(connection, tableId, name);
+        }
+
+        public void requireAvailable(UUID tableId, String name) throws SQLException {
+            if (reserved(tableId, name)) {
+                throw new ResponseStatusException(HttpStatus.GONE, "Physical table data is permanently unavailable");
+            }
         }
 
         public Database database() { return database; }
