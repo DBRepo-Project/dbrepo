@@ -29,6 +29,8 @@ import java.util.concurrent.ConcurrentHashMap;
 
 @Service
 public class ReplicationActivationService extends DataConnector {
+    private static final String NO_ACTIVATION_ROW = "02000";
+
     private final MetadataService metadata;
     private final RestTemplate metadataRest;
     private final TupleReplicationOutboxService journal;
@@ -212,7 +214,8 @@ public class ReplicationActivationService extends DataConnector {
         try {
             return lockOnce(database, table, exclusive, false);
         } catch (SQLException e) {
-            if (e.getErrorCode() != 1146 || !"42S02".equals(e.getSQLState())) throw e;
+            final boolean missingTable = e.getErrorCode() == 1146 && "42S02".equals(e.getSQLState());
+            if (!missingTable && !NO_ACTIVATION_ROW.equals(e.getSQLState())) throw e;
             final Database refreshed;
             try {
                 refreshed = metadata.refreshDatabase(database.getId());
@@ -243,7 +246,7 @@ public class ReplicationActivationService extends DataConnector {
             try (Statement statement = connection.createStatement(); ResultSet row = statement.executeQuery(
                     "SELECT enabled FROM replication_activation WHERE id = 1 "
                             + (exclusive ? "FOR UPDATE" : "LOCK IN SHARE MODE"))) {
-                if (!row.next()) throw new SQLException("Missing replication activation lock");
+                if (!row.next()) throw new SQLException("Missing replication activation lock", NO_ACTIVATION_ROW);
                 mutation.enabled = row.getBoolean(1);
             }
             return mutation;

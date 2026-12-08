@@ -40,6 +40,9 @@ class ReplicaAccessServiceUnitTest {
         when(source.getConnection()).thenReturn(connection);
         when(connection.prepareStatement(anyString())).thenReturn(statement);
         when(statement.executeQuery()).thenReturn(result);
+        final var schemaCheck = mock(PreparedStatement.class);
+        when(connection.prepareStatement("SELECT 1 WHERE LOWER(?) LIKE LOWER(?)")).thenReturn(schemaCheck);
+        when(schemaCheck.executeQuery()).thenReturn(mock(ResultSet.class));
     }
 
     @Test
