@@ -7,6 +7,7 @@ import at.ac.tuwien.ifs.dbrepo.core.exception.RemoteUnavailableException;
 import at.ac.tuwien.ifs.dbrepo.core.exception.TableNotFoundException;
 import at.ac.tuwien.ifs.dbrepo.gateway.DataServiceGateway;
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
@@ -125,7 +126,10 @@ public class RabbitConfig {
             final TupleDto payload;
             final UUID databaseId, tableId;
             try {
-                payload = TupleDto.builder().data(objectMapper.readValue(message.getBody(), typeRef)).build();
+                /* exact numbers: a DECIMAL value must reach the Data Service with every digit */
+                payload = TupleDto.builder().data(objectMapper.readerFor(typeRef)
+                        .with(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
+                        .<HashMap<String, Object>>readValue(message.getBody())).build();
                 if (payload.getData() == null) {
                     throw new IllegalArgumentException("Tuple must be a JSON object");
                 }
