@@ -5,8 +5,6 @@ import at.ac.tuwien.ifs.dbrepo.core.api.database.table.*;
 import at.ac.tuwien.ifs.dbrepo.core.api.database.table.columns.ColumnStatisticDto;
 import at.ac.tuwien.ifs.dbrepo.core.api.database.table.columns.ColumnTypeDto;
 import at.ac.tuwien.ifs.dbrepo.core.api.database.table.constraints.unique.UniqueDto;
-import at.ac.tuwien.ifs.dbrepo.core.entity.cache.Column;
-import at.ac.tuwien.ifs.dbrepo.core.entity.cache.ColumnType;
 import at.ac.tuwien.ifs.dbrepo.core.entity.cache.Database;
 import at.ac.tuwien.ifs.dbrepo.core.entity.cache.Table;
 import at.ac.tuwien.ifs.dbrepo.core.exception.*;
@@ -18,6 +16,7 @@ import at.ac.tuwien.ifs.dbrepo.service.BlobParameters;
 import at.ac.tuwien.ifs.dbrepo.service.StorageService;
 import at.ac.tuwien.ifs.dbrepo.service.SubsetService;
 import at.ac.tuwien.ifs.dbrepo.service.TableService;
+import at.ac.tuwien.ifs.dbrepo.tuple.TupleStatement;
 import at.ac.tuwien.ifs.dbrepo.utils.MariaDbUtil;
 import com.mchange.v2.c3p0.ComboPooledDataSource;
 import io.micrometer.core.annotation.Timed;
@@ -362,122 +361,56 @@ public class TableServiceMariaDbImpl extends DataConnector implements TableServi
 
     @Override
     @Timed(value = "dbrepo_data_delete_tuple", description = "Time spent deleting a table tuple", histogram = true)
-    public void deleteTuple(Database database, Table table, TupleDeleteDto data) throws SQLException,
-            TableMalformedException, QueryMalformedException, StorageUnavailableException, StorageNotFoundException {
-        /* prepare the statement */
-        final ComboPooledDataSource dataSource = getDataSource(database);
-        final Connection connection = dataSource.getConnection();
-        final var blobs = new BlobParameters(storageService);
-        try (blobs; PreparedStatement statement = connection.prepareStatement(mariaDbMapper.tupleToRawDeleteQuery(
-                database.getInternalName(), table, data))) {
-            /* import tuple */
-            final int[] idx = new int[]{1};
-            for (String column : data.getKeys().keySet()) {
-                final ColumnType type = getColumnType(table.getColumns(), column);
-                if (data.getKeys().get(column) == null) continue;
-                mariaDbMapper.prepareStatementWithColumnTypeObject(blobs, statement,
-                        type, idx[0], column, data.getKeys().get(column));
-                idx[0]++;
-            }
-            final long start = System.currentTimeMillis();
-            statement.executeUpdate();
-            log.atDebug()
-                    .setMessage("delete tuple in table: " + table.getInternalName() + "." + database.getInternalName())
-                    .addKeyValue(Constants.DURATION, System.currentTimeMillis() - start)
-                    .addKeyValue(Constants.ACTION, "table_delete_tuple")
-                    .log();
-            connection.commit();
-        } catch (SQLException e) {
-            try { connection.rollback(); } catch (SQLException rollback) { e.addSuppressed(rollback); }
-            blobs.rethrowTransferFailure(e);
-            log.error("Failed to delete tuple: {}", e.getMessage());
-            throw new QueryMalformedException("Failed to delete tuple: " + e.getMessage(), e);
-        } finally {
-            try { connection.close(); } finally { dataSource.close(); }
-        }
-        log.info("Deleted tuple(s) from table: {}.{}", database.getInternalName(), table.getInternalName());
+    public void deleteTuple(TupleStatement.Delete statement) throws SQLException, QueryMalformedException,
+            StorageUnavailableException, StorageNotFoundException {
+        write(statement, "delete");
+        log.info("Deleted tuple(s) from table: {}.{}", statement.database().getInternalName(),
+                statement.table().getInternalName());
     }
 
     @Override
     @Timed(value = "dbrepo_data_create_tuple", description = "Time spent creating a table tuple", histogram = true)
-    public void createTuple(Database database, Table table, TupleDto data) throws SQLException,
-            QueryMalformedException, TableMalformedException, StorageUnavailableException, StorageNotFoundException {
-        log.trace("create tuple: {}", data);
-        /* prepare the statement */
-        final ComboPooledDataSource dataSource = getDataSource(database);
-        final Connection connection = dataSource.getConnection();
-        final var blobs = new BlobParameters(storageService);
-        try (blobs; PreparedStatement statement = connection.prepareStatement(mariaDbMapper.tupleToRawCreateQuery(
-                database.getInternalName(), table, data))) {
-            /* create tuple */
-            final int[] idx = new int[]{1};
-            for (Map.Entry<String, Object> entry : data.getData().entrySet()) {
-                mariaDbMapper.prepareStatementWithColumnTypeObject(blobs, statement,
-                        getColumnType(table.getColumns(), entry.getKey()), idx[0], entry.getKey(), entry.getValue());
-                idx[0]++;
-            }
-            final long start = System.currentTimeMillis();
-            statement.executeUpdate();
-            log.atDebug()
-                    .setMessage("create tuple in table: " + table.getInternalName() + "." + database.getInternalName())
-                    .addKeyValue(Constants.DURATION, System.currentTimeMillis() - start)
-                    .addKeyValue(Constants.ACTION, "table_create_tuple")
-                    .log();
-            connection.commit();
-        } catch (SQLException e) {
-            try { connection.rollback(); } catch (SQLException rollback) { e.addSuppressed(rollback); }
-            blobs.rethrowTransferFailure(e);
-            log.error("Failed to create tuple: {}", e.getMessage());
-            throw new QueryMalformedException("Failed to create tuple: " + e.getMessage(), e);
-        } finally {
-            try { connection.close(); } finally { dataSource.close(); }
-        }
-        log.info("Created tuple(s) in table: {}.{}", database.getInternalName(), table.getInternalName());
+    public void createTuple(TupleStatement.Insert statement) throws SQLException, QueryMalformedException,
+            StorageUnavailableException, StorageNotFoundException {
+        write(statement, "create");
+        log.info("Created tuple(s) in table: {}.{}", statement.database().getInternalName(),
+                statement.table().getInternalName());
     }
 
     @Override
     @Timed(value = "dbrepo_data_update_tuple", description = "Time spent updating a table tuple", histogram = true)
-    public void updateTuple(Database database, Table table, TupleUpdateDto data) throws SQLException,
-            QueryMalformedException, TableMalformedException, StorageUnavailableException, StorageNotFoundException {
-        log.trace("update tuple: {}", data);
-        /* prepare the statement */
-        final ComboPooledDataSource dataSource = getDataSource(database);
-        final Connection connection = dataSource.getConnection();
-        final var blobs = new BlobParameters(storageService);
-        try (blobs; PreparedStatement statement = connection.prepareStatement(mariaDbMapper.tupleToRawUpdateQuery(
-                database.getInternalName(), table, data))) {
-            final int[] idx = new int[]{1};
-            /* set data */
-            for (Map.Entry<String, Object> entry : data.getData().entrySet()) {
-                mariaDbMapper.prepareStatementWithColumnTypeObject(blobs, statement,
-                        getColumnType(table.getColumns(), entry.getKey()), idx[0], entry.getKey(), entry.getValue());
-                idx[0]++;
+    public void updateTuple(TupleStatement.Update statement) throws SQLException, QueryMalformedException,
+            StorageUnavailableException, StorageNotFoundException {
+        write(statement, "update");
+        log.info("Updated tuple(s) from table: {}.{}", statement.database().getInternalName(),
+                statement.table().getInternalName());
+    }
+
+    /** Runs one validated tuple statement in its own transaction; Upload streams live until it has run. */
+    private void write(TupleStatement tuple, String verb) throws SQLException, QueryMalformedException,
+            StorageUnavailableException, StorageNotFoundException {
+        final Database database = tuple.database();
+        final Table table = tuple.table();
+        try (ComboPooledDataSource dataSource = getDataSource(database);
+             Connection connection = dataSource.getConnection()) {
+            final var blobs = new BlobParameters(storageService);
+            try (blobs; PreparedStatement statement = connection.prepareStatement(tuple.sql())) {
+                tuple.bind(statement, blobs);
+                final long start = System.currentTimeMillis();
+                statement.executeUpdate();
+                log.atDebug()
+                        .setMessage(verb + " tuple in table: " + table.getInternalName() + "." + database.getInternalName())
+                        .addKeyValue(Constants.DURATION, System.currentTimeMillis() - start)
+                        .addKeyValue(Constants.ACTION, "table_" + verb + "_tuple")
+                        .log();
+                connection.commit();
+            } catch (SQLException e) {
+                try { connection.rollback(); } catch (SQLException rollback) { e.addSuppressed(rollback); }
+                blobs.rethrowTransferFailure(e);
+                log.error("Failed to {} tuple: {}", verb, e.getMessage());
+                throw new QueryMalformedException("Failed to " + verb + " tuple: " + e.getMessage(), e);
             }
-            /* set key(s) */
-            for (Map.Entry<String, Object> entry : data.getKeys().entrySet()) {
-                final ColumnType type = getColumnType(table.getColumns(), entry.getKey());
-                if (entry.getValue() == null) continue;
-                mariaDbMapper.prepareStatementWithColumnTypeObject(blobs, statement,
-                        type, idx[0], entry.getKey(), entry.getValue());
-                idx[0]++;
-            }
-            final long start = System.currentTimeMillis();
-            statement.executeUpdate();
-            log.atDebug()
-                    .setMessage("update tuple in table: " + table.getInternalName() + "." + database.getInternalName())
-                    .addKeyValue(Constants.DURATION, System.currentTimeMillis() - start)
-                    .addKeyValue(Constants.ACTION, "table_update_tuple")
-                    .log();
-            connection.commit();
-        } catch (SQLException e) {
-            try { connection.rollback(); } catch (SQLException rollback) { e.addSuppressed(rollback); }
-            blobs.rethrowTransferFailure(e);
-            log.error("Failed to update tuple: {}", e.getMessage());
-            throw new QueryMalformedException("Failed to update tuple: " + e.getMessage(), e);
-        } finally {
-            try { connection.close(); } finally { dataSource.close(); }
         }
-        log.info("Updated tuple(s) from table: {}.{}", database.getInternalName(), table.getInternalName());
     }
 
     @Override
@@ -618,17 +551,6 @@ public class TableServiceMariaDbImpl extends DataConnector implements TableServi
         } finally {
             dataSource.close();
         }
-    }
-
-    public ColumnType getColumnType(List<Column> columns, String name) throws QueryMalformedException {
-        final Optional<Column> optional = columns.stream()
-                .filter(c -> c.getInternalName().equals(name)).findFirst();
-        if (optional.isEmpty()) {
-            log.error("Failed to find column with name {}", name);
-            throw new QueryMalformedException("Failed to find column");
-        }
-        return optional.get()
-                .getColumnType();
     }
 
 }

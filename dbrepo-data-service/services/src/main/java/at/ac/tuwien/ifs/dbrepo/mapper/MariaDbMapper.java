@@ -2,9 +2,6 @@ package at.ac.tuwien.ifs.dbrepo.mapper;
 
 import at.ac.tuwien.ifs.dbrepo.core.api.database.query.*;
 import at.ac.tuwien.ifs.dbrepo.core.api.database.table.CreateTableDto;
-import at.ac.tuwien.ifs.dbrepo.core.api.database.table.TupleDeleteDto;
-import at.ac.tuwien.ifs.dbrepo.core.api.database.table.TupleDto;
-import at.ac.tuwien.ifs.dbrepo.core.api.database.table.TupleUpdateDto;
 import at.ac.tuwien.ifs.dbrepo.core.api.database.table.columns.ColumnDto;
 import at.ac.tuwien.ifs.dbrepo.core.api.database.table.columns.ColumnTypeDto;
 import at.ac.tuwien.ifs.dbrepo.core.api.database.table.columns.CreateTableColumnDto;
@@ -12,7 +9,6 @@ import at.ac.tuwien.ifs.dbrepo.core.entity.cache.*;
 import at.ac.tuwien.ifs.dbrepo.core.entity.cache.Operator;
 import at.ac.tuwien.ifs.dbrepo.core.entity.cache.Table;
 import at.ac.tuwien.ifs.dbrepo.core.exception.*;
-import at.ac.tuwien.ifs.dbrepo.service.BlobParameters;
 import at.ac.tuwien.ifs.dbrepo.utils.MariaDbUtil;
 import org.jooq.*;
 import org.jooq.Record;
@@ -22,11 +18,8 @@ import org.mapstruct.Named;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.io.InputStream;
-import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.sql.Types;
 import java.text.Normalizer;
 import java.time.Instant;
 import java.time.ZoneId;
@@ -604,219 +597,6 @@ public interface MariaDbMapper {
         statement.append(";");
         log.trace("mapped insert statement: {}", statement);
         return statement.toString();
-    }
-
-    default String tupleToRawDeleteQuery(String databaseName, Table table, TupleDeleteDto data) throws TableMalformedException {
-        log.trace("table csv to delete query, table.id={}, data.keys={}", table.getId(), data.getKeys());
-        if (table.getColumns().isEmpty()) {
-            throw new TableMalformedException("Columns are not known");
-        }
-        /* parameterized query for prepared statement */
-        final StringBuilder statement = new StringBuilder("DELETE FROM `")
-                .append(databaseName.replace("`", "``"))
-                .append("`.`")
-                .append(table.getInternalName().replace("`", "``"))
-                .append("` WHERE ");
-        final int[] idx = new int[]{0};
-        data.getKeys()
-                .forEach((key, value) -> statement.append(idx[0]++ == 0 ? "" : " AND ")
-                        .append("`")
-                        .append(key.replace("`", "``"))
-                        .append("` ")
-                        .append(value == null ? "IS NULL" : "= ?"));
-        log.trace("mapped delete tuple query {}", statement);
-        return statement.toString();
-    }
-
-    default String tupleToRawUpdateQuery(String databaseName, Table table, TupleUpdateDto data)
-            throws TableMalformedException {
-        if (table.getColumns().isEmpty()) {
-            throw new TableMalformedException("Columns are not known");
-        }
-        /* parameterized query for prepared statement */
-        final StringBuilder statement = new StringBuilder("UPDATE `")
-                .append(databaseName.replace("`", "``"))
-                .append("`.`")
-                .append(table.getInternalName().replace("`", "``"))
-                .append("` SET ");
-        final int[] idx = new int[]{0};
-        data.getData()
-                .forEach((key, value) -> {
-                    statement.append(idx[0]++ == 0 ? "" : ", ")
-                            .append("`")
-                            .append(key.replace("`", "``"))
-                            .append("` = ?");
-                });
-        statement.append(" WHERE ");
-        final int[] jdx = new int[]{0};
-        data.getKeys()
-                .forEach((key, value) -> {
-                    statement.append(jdx[0] == 0 ? "" : " AND ")
-                            .append("`")
-                            .append(key.replace("`", "``"))
-                            .append("`");
-                    if (value == null) {
-                        statement.append(" IS NULL");
-                    } else {
-                        statement.append(" = ?");
-                    }
-                    jdx[0]++;
-                });
-        statement.append(";");
-        log.trace("mapped update query: {}", statement);
-        return statement.toString();
-    }
-
-    default String tupleToRawCreateQuery(String databaseName, Table table, TupleDto data) throws TableMalformedException {
-        if (table.getColumns().isEmpty()) {
-            throw new TableMalformedException("Columns are not known");
-        }
-        /* parameterized query for prepared statement */
-        final StringBuilder statement = new StringBuilder("INSERT INTO `")
-                .append(databaseName.replace("`", "``"))
-                .append("`.`")
-                .append(table.getInternalName().replace("`", "``"))
-                .append("` (");
-        final int[] idx = new int[]{0};
-        data.getData()
-                .forEach((key, value) -> {
-                    final Optional<Column> optional = table.getColumns().stream()
-                            .filter(c -> c.getInternalName().equals(key))
-                            .findFirst();
-                    if (optional.isEmpty()) {
-                        log.error("Failed to find table column {}", key);
-                        throw new IllegalArgumentException("Failed to find table column");
-                    }
-                    statement.append(idx[0]++ == 0 ? "" : ", ")
-                            .append("`")
-                            .append(key.replace("`", "``"))
-                            .append("`");
-                });
-        statement.append(") VALUES (");
-        final int[] jdx = new int[]{0};
-        data.getData()
-                .forEach((key, value) -> {
-                    final Optional<Column> optional = table.getColumns().stream()
-                            .filter(c -> c.getInternalName().equals(key))
-                            .findFirst();
-                    if (optional.isEmpty()) {
-                        log.error("Failed to find table column {}", key);
-                        throw new IllegalArgumentException("Failed to find table column");
-                    }
-                    statement.append(jdx[0]++ == 0 ? "" : ", ")
-                            .append("?");
-                });
-        statement.append(");");
-        log.trace("mapped create tuple query: {}", statement);
-        return statement.toString();
-    }
-
-    default void prepareStatementWithColumnTypeObject(BlobParameters blobs, PreparedStatement statement,
-                                                      ColumnType columnType, int idx, String columnName, Object value)
-            throws SQLException, StorageUnavailableException, StorageNotFoundException {
-        switch (columnType) {
-            case BLOB, TINYBLOB, MEDIUMBLOB, LONGBLOB:
-                if (value == null) {
-                    statement.setNull(idx, Types.BLOB);
-                    break;
-                }
-                statement.setBinaryStream(idx, blobs.open(String.valueOf(value)));
-                break;
-            case TEXT, CHAR, VARCHAR, TINYTEXT, MEDIUMTEXT, LONGTEXT, ENUM, SET:
-                if (value == null) {
-                    statement.setNull(idx, Types.VARCHAR);
-                    break;
-                }
-                statement.setString(idx, String.valueOf(value));
-                break;
-            case DATE:
-                if (value == null) {
-                    statement.setNull(idx, Types.DATE);
-                    break;
-                }
-                statement.setString(idx, String.valueOf(value));
-                break;
-            case BIGINT, SERIAL:
-                if (value == null) {
-                    statement.setNull(idx, Types.BIGINT);
-                    break;
-                }
-                statement.setLong(idx, Long.parseLong(String.valueOf(value)));
-                break;
-            case INT, MEDIUMINT:
-                if (value == null) {
-                    statement.setNull(idx, Types.INTEGER);
-                    break;
-                }
-                statement.setLong(idx, Integer.parseInt(String.valueOf(value)));
-                break;
-            case TINYINT:
-                if (value == null) {
-                    statement.setNull(idx, Types.TINYINT);
-                    break;
-                }
-                statement.setLong(idx, Integer.parseInt(String.valueOf(value)));
-                break;
-            case SMALLINT:
-                if (value == null) {
-                    statement.setNull(idx, Types.SMALLINT);
-                    break;
-                }
-                statement.setInt(idx, Integer.parseInt(String.valueOf(value)));
-                break;
-            case DECIMAL:
-                if (value == null) {
-                    statement.setNull(idx, Types.DECIMAL);
-                    break;
-                }
-                statement.setDouble(idx, Double.parseDouble(String.valueOf(value)));
-                break;
-            case FLOAT:
-                if (value == null) {
-                    statement.setNull(idx, Types.FLOAT);
-                    break;
-                }
-                statement.setDouble(idx, Double.parseDouble(String.valueOf(value)));
-                break;
-            case DOUBLE:
-                if (value == null) {
-                    statement.setNull(idx, Types.DOUBLE);
-                    break;
-                }
-                statement.setDouble(idx, Double.parseDouble(String.valueOf(value)));
-                break;
-            case BINARY, VARBINARY, BIT:
-                if (value == null) {
-                    statement.setNull(idx, Types.DECIMAL);
-                    break;
-                }
-                statement.setBinaryStream(idx, (InputStream) value);
-                break;
-            case BOOL:
-                if (value == null) {
-                    statement.setNull(idx, Types.BOOLEAN);
-                    break;
-                }
-                statement.setBoolean(idx, Boolean.parseBoolean(String.valueOf(value)));
-                break;
-            case TIMESTAMP, DATETIME:
-                if (value == null) {
-                    statement.setNull(idx, Types.TIMESTAMP);
-                    break;
-                }
-                statement.setString(idx, String.valueOf(value));
-                break;
-            case TIME, YEAR:
-                if (value == null) {
-                    statement.setNull(idx, Types.TIME);
-                    break;
-                }
-                statement.setString(idx, String.valueOf(value));
-                break;
-            default:
-                log.error("Failed to map column type {} at idx {} = {} for value {}", columnType, idx, columnName, value);
-                throw new IllegalArgumentException("Failed to map column type " + columnType);
-        }
     }
 
     private String viewQuerySource(String query, Instant timestamp) {

@@ -1,5 +1,7 @@
 package at.ac.tuwien.ifs.dbrepo.service;
 
+import at.ac.tuwien.ifs.dbrepo.tuple.TupleStatements;
+import at.ac.tuwien.ifs.dbrepo.tuple.UploadOwner;
 import at.ac.tuwien.ifs.dbrepo.config.S3Config;
 import at.ac.tuwien.ifs.dbrepo.core.api.database.table.*;
 import at.ac.tuwien.ifs.dbrepo.core.entity.cache.*;
@@ -70,8 +72,9 @@ public final class BlobHeapProbe extends BaseTest {
             final StorageService storage = new StorageServiceS3Impl(s3Config, s3);
             final var reads = new DataServiceSparkImpl(null, null);
             final var service = new TableServiceMariaDbImpl(Mappers.getMapper(DataMapper.class), mapper, null, storage, null);
+            final var tuples = new TupleStatements(storage);
             final var endpoint = new TableEndpoint(reads, service, mapper, null, null,
-                    new EndpointValidator(), gateway, storage, null);
+                    new EndpointValidator(), gateway, storage, null, tuples);
             final String first = cfg.getProperty("first"), second = cfg.getProperty("second");
             var data = new LinkedHashMap<String,Object>();
             data.put("id", 1); data.put("raw", first); data.put("other", second); data.put("label", "tail,ä");
@@ -129,14 +132,15 @@ public final class BlobHeapProbe extends BaseTest {
                 };
             });
             final var failingService=new TableServiceMariaDbImpl(Mappers.getMapper(DataMapper.class),mapper,null,broken,null);
-            final var failingEndpoint=new TableEndpoint(reads,failingService,mapper,null,null,new EndpointValidator(),gateway,storage,null);
+            final var failingEndpoint=new TableEndpoint(reads,failingService,mapper,null,null,new EndpointValidator(),gateway,storage,null,tuples);
             try { failingEndpoint.insertRawTuple(DATABASE_3_ID,TABLE_8_ID,TupleDto.builder().data(Map.of("id",3,"raw",first)).build(),caller); throw new AssertionError("Interrupted BLOB accepted"); }
             catch (StorageUnavailableException expected) { check(closed.get()); }
             verifyRow(reads,length,cfg.getProperty("secondHash"),null);
             // Binding a later missing object must release an earlier unread S3 response.
             for (int attempt=0;attempt<4;attempt++) {
                 var invalid=new LinkedHashMap<String,Object>(); invalid.put("id",2); invalid.put("raw",first); invalid.put("other","missing");
-                try { service.createTuple(DATABASE_3_CACHE,TABLE_8_CACHE,TupleDto.builder().data(invalid).build()); throw new AssertionError("Missing BLOB accepted"); }
+                // The system owner skips the ownership check, so the missing Upload is first seen while binding.
+                try { service.createTuple(tuples.insert(DATABASE_3_CACHE,TABLE_8_CACHE,TupleDto.builder().data(invalid).build(),UploadOwner.system())); throw new AssertionError("Missing BLOB accepted"); }
                 catch (StorageNotFoundException expected) { }
             }
             // SQL failure must preserve the original row and release both S3 responses.

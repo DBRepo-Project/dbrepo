@@ -1,5 +1,7 @@
 package at.ac.tuwien.ifs.dbrepo.service;
 
+import at.ac.tuwien.ifs.dbrepo.tuple.TupleStatements;
+import at.ac.tuwien.ifs.dbrepo.tuple.UploadOwner;
 import at.ac.tuwien.ifs.dbrepo.config.MariaDbContainerConfig;
 import at.ac.tuwien.ifs.dbrepo.core.api.database.table.*;
 import at.ac.tuwien.ifs.dbrepo.core.api.database.table.columns.*;
@@ -12,6 +14,8 @@ import at.ac.tuwien.ifs.dbrepo.core.api.database.table.constraints.foreign.Refer
 import at.ac.tuwien.ifs.dbrepo.core.api.database.table.constraints.primary.PrimaryKeyDto;
 import at.ac.tuwien.ifs.dbrepo.core.api.database.table.constraints.unique.UniqueDto;
 import at.ac.tuwien.ifs.dbrepo.core.api.identifier.IdentifierDto;
+import at.ac.tuwien.ifs.dbrepo.core.entity.cache.Column;
+import at.ac.tuwien.ifs.dbrepo.core.entity.cache.ColumnType;
 import at.ac.tuwien.ifs.dbrepo.core.entity.cache.Table;
 import at.ac.tuwien.ifs.dbrepo.core.exception.*;
 import at.ac.tuwien.ifs.dbrepo.core.test.BaseTest;
@@ -54,6 +58,11 @@ public class TableServiceIntegrationTest extends BaseTest {
     @Autowired
     private TableService tableService;
 
+    @Autowired
+    private TupleStatements tupleStatements;
+
+    private static final UploadOwner OWNER = UploadOwner.publisher(USER_1_ID.toString());
+
     @Container
     private static MariaDBContainer<?> mariaDBContainer = MariaDbContainerConfig.getContainer();
 
@@ -69,8 +78,7 @@ public class TableServiceIntegrationTest extends BaseTest {
     }
 
     @Test
-    public void updateTuple_succeeds() throws SQLException, TableMalformedException, QueryMalformedException,
-            StorageUnavailableException, StorageNotFoundException {
+    public void updateTuple_succeeds() throws Exception {
         /* modify row based on primary key */
         final TupleUpdateDto request = TupleUpdateDto.builder()
                 .data(new HashMap<>() {{
@@ -85,7 +93,7 @@ public class TableServiceIntegrationTest extends BaseTest {
                 .build();
 
         /* test */
-        tableService.updateTuple(DATABASE_1_CACHE, TABLE_1_CACHE, request);
+        tableService.updateTuple(tupleStatements.update(DATABASE_1_CACHE, TABLE_1_CACHE, request, OWNER));
         final List<Map<String, String>> result = MariaDbUtil.selectQuery(DATABASE_1_CACHE, "SELECT id, `date`, location, mintemp, rainfall FROM weather_aus WHERE id = 1", Set.of("id", "date", "location", "mintemp", "rainfall"));
         assertEquals("1", result.get(0).get("id"));
         assertEquals("2023-10-03", result.get(0).get("date")); // <<<
@@ -95,8 +103,7 @@ public class TableServiceIntegrationTest extends BaseTest {
     }
 
     @Test
-    public void updateTuple_modifyPrimaryKey_succeeds() throws SQLException, TableMalformedException,
-            QueryMalformedException, StorageUnavailableException, StorageNotFoundException {
+    public void updateTuple_modifyPrimaryKey_succeeds() throws Exception {
         /* modify row primary key based on primary key */
         final TupleUpdateDto request = TupleUpdateDto.builder()
                 .data(new HashMap<>() {{
@@ -112,7 +119,7 @@ public class TableServiceIntegrationTest extends BaseTest {
                 .build();
 
         /* test */
-        tableService.updateTuple(DATABASE_1_CACHE, TABLE_1_CACHE, request);
+        tableService.updateTuple(tupleStatements.update(DATABASE_1_CACHE, TABLE_1_CACHE, request, OWNER));
         final List<Map<String, String>> result = MariaDbUtil.selectQuery(DATABASE_1_CACHE, "SELECT id, `date`, location, mintemp, rainfall FROM weather_aus WHERE id = 4", Set.of("id", "date", "location", "mintemp", "rainfall"));
         assertEquals("4", result.get(0).get("id"));
         assertEquals("2023-10-03", result.get(0).get("date")); // <<<
@@ -122,8 +129,7 @@ public class TableServiceIntegrationTest extends BaseTest {
     }
 
     @Test
-    public void updateTuple_missingPrimaryKey_succeeds() throws SQLException, TableMalformedException,
-            QueryMalformedException, StorageUnavailableException, StorageNotFoundException {
+    public void updateTuple_missingPrimaryKey_succeeds() throws Exception {
         /* modify row based on non-primary key column */
         final TupleUpdateDto request = TupleUpdateDto.builder()
                 .data(new HashMap<>() {{
@@ -138,7 +144,7 @@ public class TableServiceIntegrationTest extends BaseTest {
                 .build();
 
         /* test */
-        tableService.updateTuple(DATABASE_1_CACHE, TABLE_1_CACHE, request);
+        tableService.updateTuple(tupleStatements.update(DATABASE_1_CACHE, TABLE_1_CACHE, request, OWNER));
         final List<Map<String, String>> result = MariaDbUtil.selectQuery(DATABASE_1_CACHE, "SELECT id, `date`, location, mintemp, rainfall FROM weather_aus WHERE id = 1", Set.of("id", "date", "location", "mintemp", "rainfall"));
         assertEquals("1", result.get(0).get("id"));
         assertEquals("2023-10-03", result.get(0).get("date")); // <<<
@@ -148,8 +154,7 @@ public class TableServiceIntegrationTest extends BaseTest {
     }
 
     @Test
-    public void updateTuple_notInOrder_succeeds() throws SQLException, TableMalformedException,
-            QueryMalformedException, StorageUnavailableException, StorageNotFoundException {
+    public void updateTuple_notInOrder_succeeds() throws Exception {
         /* modify row based on non-primary key column */
         final TupleUpdateDto request = TupleUpdateDto.builder()
                 .data(new HashMap<>() {{
@@ -164,7 +169,7 @@ public class TableServiceIntegrationTest extends BaseTest {
                 .build();
 
         /* test */
-        tableService.updateTuple(DATABASE_1_CACHE, TABLE_1_CACHE, request);
+        tableService.updateTuple(tupleStatements.update(DATABASE_1_CACHE, TABLE_1_CACHE, request, OWNER));
         final List<Map<String, String>> result = MariaDbUtil.selectQuery(DATABASE_1_CACHE, "SELECT id, `date`, location, mintemp, rainfall FROM weather_aus WHERE id = 1", Set.of("id", "date", "location", "mintemp", "rainfall"));
         assertEquals("1", result.get(0).get("id"));
         assertEquals("2023-10-03", result.get(0).get("date")); // <<<
@@ -174,8 +179,7 @@ public class TableServiceIntegrationTest extends BaseTest {
     }
 
     @Test
-    public void createTuple_succeeds() throws SQLException, TableMalformedException, QueryMalformedException,
-            StorageUnavailableException, StorageNotFoundException {
+    public void createTuple_succeeds() throws Exception {
         /* add row with primary key */
         final TupleDto request = TupleDto.builder()
                 .data(new HashMap<>() {{
@@ -188,7 +192,7 @@ public class TableServiceIntegrationTest extends BaseTest {
                 .build();
 
         /* test */
-        tableService.createTuple(DATABASE_1_CACHE, TABLE_1_CACHE, request);
+        tableService.createTuple(tupleStatements.insert(DATABASE_1_CACHE, TABLE_1_CACHE, request, OWNER));
         final List<Map<String, String>> result = MariaDbUtil.selectQuery(DATABASE_1_CACHE, "SELECT id, `date`, location, mintemp, rainfall FROM weather_aus WHERE id = 4", Set.of("id", "date", "location", "mintemp", "rainfall"));
         assertEquals("4", result.get(0).get("id"));
         assertEquals("2023-10-03", result.get(0).get("date"));
@@ -197,9 +201,100 @@ public class TableServiceIntegrationTest extends BaseTest {
         assertEquals("0.2", result.get(0).get("rainfall"));
     }
 
+    private Table exactValuesTable() throws SQLException {
+        MariaDbUtil.execute(DATABASE_1_CACHE, "CREATE TABLE exact_values (id BIGINT UNSIGNED PRIMARY KEY, "
+                + "amount DECIMAL(38,20), small INT UNSIGNED, payload BINARY(4), bytes VARBINARY(16), flag BIT(1), "
+                + "mask BIT(64), ok BOOL)");
+        return Table.builder().id(UUID.randomUUID()).databaseId(DATABASE_1_ID).internalName("exact_values")
+                .columns(List.of(
+                        Column.builder().internalName("id").columnType(ColumnType.BIGINT).size(20L).d(0L).build(),
+                        Column.builder().internalName("amount").columnType(ColumnType.DECIMAL).size(38L).d(20L).build(),
+                        Column.builder().internalName("small").columnType(ColumnType.INT).size(10L).d(0L).build(),
+                        Column.builder().internalName("payload").columnType(ColumnType.BINARY).build(),
+                        Column.builder().internalName("bytes").columnType(ColumnType.VARBINARY).build(),
+                        Column.builder().internalName("flag").columnType(ColumnType.BIT).size(1L).build(),
+                        Column.builder().internalName("mask").columnType(ColumnType.BIT).size(64L).build(),
+                        Column.builder().internalName("ok").columnType(ColumnType.BOOL).build()))
+                .build();
+    }
+
+    private Map<String, String> exactValuesRow() throws SQLException {
+        return MariaDbUtil.selectQuery(DATABASE_1_CACHE, "SELECT CAST(id AS CHAR) AS id, CAST(amount AS CHAR) AS amount, "
+                        + "CAST(small AS CHAR) AS small, HEX(payload) AS payload, HEX(bytes) AS bytes, "
+                        + "CAST(flag + 0 AS CHAR) AS flag, CAST(mask + 0 AS CHAR) AS mask, CAST(ok AS CHAR) AS ok "
+                        + "FROM exact_values",
+                Set.of("id", "amount", "small", "payload", "bytes", "flag", "mask", "ok")).getFirst();
+    }
+
     @Test
-    public void createTuple_autogeneratedBlob_succeeds() throws SQLException, TableMalformedException,
-            QueryMalformedException, StorageUnavailableException, StorageNotFoundException, IOException {
+    public void createTuple_exactValues_succeeds() throws Exception {
+        final Table table = exactValuesTable();
+        final Map<String, Object> data = new LinkedHashMap<>();
+        data.put("id", "18446744073709551615");
+        data.put("amount", new java.math.BigDecimal("123456789012345678.12345678901234567890"));
+        data.put("small", 4294967295L);
+        data.put("payload", Base64.getEncoder().encodeToString(new byte[]{1, 2, 3, (byte) 255}));
+        data.put("bytes", Base64.getEncoder().encodeToString("hi".getBytes()));
+        data.put("flag", true);
+        data.put("mask", "18446744073709551615");
+        data.put("ok", "TRUE");
+
+        /* test */
+        tableService.createTuple(tupleStatements.insert(DATABASE_1_CACHE, table, TupleDto.builder().data(data).build(), OWNER));
+        final Map<String, String> row = exactValuesRow();
+        assertEquals("18446744073709551615", row.get("id"));
+        assertEquals("123456789012345678.12345678901234567890", row.get("amount"));
+        assertEquals("4294967295", row.get("small"));
+        assertEquals("010203FF", row.get("payload"));
+        assertEquals("6869", row.get("bytes"));
+        assertEquals("1", row.get("flag"));
+        assertEquals("18446744073709551615", row.get("mask"));
+        assertEquals("1", row.get("ok"));
+    }
+
+    @Test
+    public void updateTuple_exactKeyAndNulls_succeeds() throws Exception {
+        final Table table = exactValuesTable();
+        MariaDbUtil.execute(DATABASE_1_CACHE, "INSERT INTO exact_values VALUES (18446744073709551615, 1.5, 1, "
+                + "0x01020304, 0x00, 1, 1, 1)");
+        final Map<String, Object> data = new LinkedHashMap<>();
+        data.put("amount", "0.00000000000000000001");
+        data.put("payload", null);
+        data.put("bytes", null);
+        data.put("flag", 0);
+        data.put("mask", null);
+        data.put("ok", false);
+
+        /* test */
+        tableService.updateTuple(tupleStatements.update(DATABASE_1_CACHE, table, TupleUpdateDto.builder()
+                .data(data).keys(Map.of("id", new java.math.BigInteger("18446744073709551615"))).build(), OWNER));
+        final Map<String, String> row = exactValuesRow();
+        assertEquals("0.00000000000000000001", row.get("amount"));
+        assertNull(row.get("payload"));
+        assertNull(row.get("bytes"));
+        assertEquals("0", row.get("flag"));
+        assertNull(row.get("mask"));
+        assertEquals("0", row.get("ok"));
+    }
+
+    @Test
+    public void createTuple_outOfRange_refusedByDatabase() throws Exception {
+        final Table table = exactValuesTable();
+
+        /* test */
+        assertThrows(TupleMalformedException.class, () -> tupleStatements.insert(DATABASE_1_CACHE,
+                table, TupleDto.builder().data(Map.of("id", 0, "amount", "0.123456789012345678901")).build(), OWNER));
+        assertThrows(QueryMalformedException.class, () -> tableService.createTuple(tupleStatements.insert(DATABASE_1_CACHE,
+                table, TupleDto.builder().data(Map.of("id", 1, "small", 4294967296L)).build(), OWNER)));
+        assertThrows(QueryMalformedException.class, () -> tableService.createTuple(tupleStatements.insert(DATABASE_1_CACHE,
+                table, TupleDto.builder().data(Map.of("id", 2, "amount", "1234567890123456789")).build(), OWNER)));
+        tableService.createTuple(tupleStatements.insert(DATABASE_1_CACHE, table,
+                TupleDto.builder().data(Map.of("id", 3, "mask", 5)).build(), OWNER));
+        assertEquals("5", exactValuesRow().get("mask"));
+    }
+
+    @Test
+    public void createTuple_autogeneratedBlob_succeeds() throws Exception {
         final TupleDto request = TupleDto.builder()
                 .data(new HashMap<>() {{
                     put("value", "24.3");
@@ -212,17 +307,17 @@ public class TableServiceIntegrationTest extends BaseTest {
                 .thenReturn(new java.io.ByteArrayInputStream(Files.toByteArray(new File("src/test/resources/csv/keyboard.csv"))));
 
         /* test */
-        tableService.createTuple(DATABASE_3_CACHE, TABLE_8_CACHE, request);
+        tableService.createTuple(tupleStatements.insert(DATABASE_3_CACHE, TABLE_8_CACHE, request, OWNER));
         final List<Map<String, byte[]>> result = MariaDbUtil.selectQueryByteArr(DATABASE_3_CACHE, "SELECT raw FROM mfcc WHERE raw IS NOT NULL", Set.of("raw"));
         assertNotNull(result.get(0).get("raw"));
         assertArrayEquals(Files.toByteArray(new File("src/test/resources/csv/keyboard.csv")), result.get(0).get("raw"));
+        org.mockito.Mockito.verify(storageService).requireUploadOwner("s3key", USER_1_ID.toString());
         org.mockito.Mockito.verify(storageService).getObject("s3key");
         org.mockito.Mockito.verifyNoMoreInteractions(storageService);
     }
 
     @Test
-    public void createTuple_notInOrder_succeeds() throws SQLException, TableMalformedException, QueryMalformedException,
-            StorageUnavailableException, StorageNotFoundException {
+    public void createTuple_notInOrder_succeeds() throws Exception {
         /* add row with primary key */
         final TupleDto request = TupleDto.builder()
                 .data(new HashMap<>() {{
@@ -235,7 +330,7 @@ public class TableServiceIntegrationTest extends BaseTest {
                 .build();
 
         /* test */
-        tableService.createTuple(DATABASE_1_CACHE, TABLE_1_CACHE, request);
+        tableService.createTuple(tupleStatements.insert(DATABASE_1_CACHE, TABLE_1_CACHE, request, OWNER));
         final List<Map<String, String>> result = MariaDbUtil.selectQuery(DATABASE_1_CACHE, "SELECT id, `date`, location, mintemp, rainfall FROM weather_aus WHERE id = 4", Set.of("id", "date", "location", "mintemp", "rainfall"));
         assertEquals("4", result.get(0).get("id"));
         assertEquals("2023-10-03", result.get(0).get("date"));
@@ -245,7 +340,7 @@ public class TableServiceIntegrationTest extends BaseTest {
     }
 
     @Test
-    public void deleteTuple_succeeds() throws SQLException, TableMalformedException, QueryMalformedException, StorageUnavailableException, StorageNotFoundException {
+    public void deleteTuple_succeeds() throws Exception {
         /* delete row based on primary key */
         final TupleDeleteDto request = TupleDeleteDto.builder()
                 .keys(new HashMap<>() {{
@@ -254,14 +349,13 @@ public class TableServiceIntegrationTest extends BaseTest {
                 .build();
 
         /* test */
-        tableService.deleteTuple(DATABASE_1_CACHE, TABLE_1_CACHE, request);
+        tableService.deleteTuple(tupleStatements.delete(DATABASE_1_CACHE, TABLE_1_CACHE, request, OWNER));
         final List<Map<String, String>> result = MariaDbUtil.selectQuery(DATABASE_1_CACHE, "SELECT id FROM weather_aus WHERE id = 1", Set.of("id"));
         assertEquals(0, result.size());
     }
 
     @Test
-    public void deleteTuple_withoutPrimaryKey_succeeds() throws SQLException, TableMalformedException,
-            QueryMalformedException, StorageUnavailableException, StorageNotFoundException {
+    public void deleteTuple_withoutPrimaryKey_succeeds() throws Exception {
         /* remove row based on non-primary key */
         final TupleDeleteDto request = TupleDeleteDto.builder()
                 .keys(new HashMap<>() {{
@@ -271,7 +365,7 @@ public class TableServiceIntegrationTest extends BaseTest {
                 .build();
 
         /* test */
-        tableService.deleteTuple(DATABASE_1_CACHE, TABLE_1_CACHE, request);
+        tableService.deleteTuple(tupleStatements.delete(DATABASE_1_CACHE, TABLE_1_CACHE, request, OWNER));
         final List<Map<String, String>> result = MariaDbUtil.selectQuery(DATABASE_1_CACHE, "SELECT id FROM weather_aus WHERE id = 1", Set.of("id"));
         assertEquals(0, result.size());
     }

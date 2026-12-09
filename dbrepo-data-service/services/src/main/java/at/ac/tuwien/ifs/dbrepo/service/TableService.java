@@ -5,6 +5,8 @@ import at.ac.tuwien.ifs.dbrepo.core.api.database.table.*;
 import at.ac.tuwien.ifs.dbrepo.core.entity.cache.Database;
 import at.ac.tuwien.ifs.dbrepo.core.entity.cache.Table;
 import at.ac.tuwien.ifs.dbrepo.core.exception.*;
+import at.ac.tuwien.ifs.dbrepo.tuple.TupleStatement;
+import at.ac.tuwien.ifs.dbrepo.tuple.TupleStatements;
 
 import java.sql.SQLException;
 import java.time.Instant;
@@ -102,46 +104,40 @@ public interface TableService {
             StorageUnavailableException, SQLException, QueryMalformedException, TableMalformedException;
 
     /**
-     * Imports a dataset by metadata into the sidecar of the target database by given table.
+     * Deletes the tuples selected by a validated delete statement.
      *
-     * @param table The table.
-     * @param data  The dataset metadata.
-     * @throws SQLException                Failed to parse SQL query, contains invalid syntax.
-     * @throws TableMalformedException     The tuple is malformed and does not fit the table schema.
-     * @throws QueryMalformedException     The delete query is malformed, likely due to a bug in the application.
+     * @param statement The delete statement, from {@link TupleStatements}.
+     * @throws SQLException                Failed to connect to the database.
+     * @throws QueryMalformedException     The database refused the statement.
      * @throws StorageUnavailableException Failed to establish a connection with the Storage Service.
-     * @throws StorageNotFoundException    The storage service was not able to find the dataset for import.
+     * @throws StorageNotFoundException    An Upload named by a key was removed after validation.
      */
-    void deleteTuple(Database database, Table table, TupleDeleteDto data) throws SQLException,
-            TableMalformedException, QueryMalformedException, StorageUnavailableException, StorageNotFoundException;
+    void deleteTuple(TupleStatement.Delete statement) throws SQLException, QueryMalformedException,
+            StorageUnavailableException, StorageNotFoundException;
 
     /**
-     * Creates a tuple in a table.
+     * Creates a tuple from a validated insert statement.
      *
-     * @param table The table.
-     * @param data  The tuple.
-     * @throws SQLException                Failed to parse SQL query, contains invalid syntax.
-     * @throws QueryMalformedException     The create query is malformed, likely due to a bug in the application.
-     * @throws TableMalformedException     The tuple is malformed and does not fit the table schema.
+     * @param statement The insert statement, from {@link TupleStatements}.
+     * @throws SQLException                Failed to connect to the database.
+     * @throws QueryMalformedException     The database refused the statement.
      * @throws StorageUnavailableException Failed to establish a connection with the Storage Service.
-     * @throws StorageNotFoundException    The storage service was not able to find the dataset for import.
+     * @throws StorageNotFoundException    An Upload was removed after validation.
      */
-    void createTuple(Database database, Table table, TupleDto data) throws SQLException, QueryMalformedException,
-            TableMalformedException, StorageUnavailableException, StorageNotFoundException;
+    void createTuple(TupleStatement.Insert statement) throws SQLException, QueryMalformedException,
+            StorageUnavailableException, StorageNotFoundException;
 
     /**
-     * Updates a tuple in a table.
+     * Updates the tuples selected by a validated update statement.
      *
-     * @param table The table.
-     * @param data  The tuple.
-     * @throws SQLException                Failed to parse SQL query, contains invalid syntax.
-     * @throws QueryMalformedException     The update query is malformed, likely due to a bug in the application.
-     * @throws TableMalformedException     The tuple is malformed and does not fit the table schema.
+     * @param statement The update statement, from {@link TupleStatements}.
+     * @throws SQLException                Failed to connect to the database.
+     * @throws QueryMalformedException     The database refused the statement.
      * @throws StorageUnavailableException Failed to establish a connection with the Storage Service.
-     * @throws StorageNotFoundException    The storage service was not able to find the dataset for import.
+     * @throws StorageNotFoundException    An Upload was removed after validation.
      */
-    void updateTuple(Database database, Table table, TupleUpdateDto data) throws SQLException, QueryMalformedException,
-            TableMalformedException, StorageUnavailableException, StorageNotFoundException;
+    void updateTuple(TupleStatement.Update statement) throws SQLException, QueryMalformedException,
+            StorageUnavailableException, StorageNotFoundException;
 
     /**
      * Get table schemas from the information_schema in the data database.
