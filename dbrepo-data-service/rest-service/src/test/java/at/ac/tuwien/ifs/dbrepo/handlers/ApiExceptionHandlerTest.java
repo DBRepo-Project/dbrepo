@@ -1089,6 +1089,20 @@ public class ApiExceptionHandlerTest extends BaseTest {
         assertEquals("msg", response.getBody().getMessage());
     }
 
+    @Test
+    public void handle_TupleMalformedException_succeeds() {
+        final TupleMalformedException request = new TupleMalformedException("msg");
+
+        /* test */
+        final ResponseEntity<ApiErrorDto> response = apiExceptionHandler.handle(request);
+        assertNotNull(response);
+        assertEquals(HttpStatus.BAD_REQUEST, response.getStatusCode());
+        assertNotNull(response.getBody());
+        assertEquals("error.tuple.invalid", response.getBody().getCode());
+        assertEquals(HttpStatus.BAD_REQUEST, response.getBody().getStatus());
+        assertEquals("msg", response.getBody().getMessage());
+    }
+
 
     @Test
     public void handle_TableSchemaException_succeeds() {

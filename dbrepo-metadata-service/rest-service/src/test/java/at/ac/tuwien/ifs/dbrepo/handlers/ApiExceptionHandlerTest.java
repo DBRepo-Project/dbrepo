@@ -825,6 +825,19 @@ public class ApiExceptionHandlerTest extends BaseTest {
     }
 
     @Test
+    public void handle_tupleMalformedException_succeeds() {
+
+        /* test */
+        final ResponseEntity<ApiErrorDto> response = apiExceptionHandler.handle(new TupleMalformedException("msg"));
+        assertEquals(HttpStatus.BAD_REQUEST, response.getStatusCode());
+        final ApiErrorDto body = response.getBody();
+        assertNotNull(body);
+        assertEquals("msg", body.getMessage());
+        assertEquals(HttpStatus.BAD_REQUEST, body.getStatus());
+        assertEquals("error.tuple.invalid", body.getCode());
+    }
+
+    @Test
     public void handle_tableNotFoundException_succeeds() {
 
         /* test */

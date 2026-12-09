@@ -480,6 +480,13 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
     }
 
     @Hidden
+    @ResponseStatus(code = HttpStatus.BAD_REQUEST)
+    @ExceptionHandler(TupleMalformedException.class)
+    public ResponseEntity<ApiErrorDto> handle(TupleMalformedException e) {
+        return generic_handle(e.getClass(), e.getLocalizedMessage());
+    }
+
+    @Hidden
     @ResponseStatus(code = HttpStatus.EXPECTATION_FAILED)
     @ExceptionHandler(UriMalformedException.class)
     public ResponseEntity<ApiErrorDto> handle(UriMalformedException e) {

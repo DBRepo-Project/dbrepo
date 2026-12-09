@@ -1408,6 +1408,9 @@
     "pagination": {
       "malformed": "Invalid pagination request"
     },
+    "tuple": {
+      "invalid": "The tuple does not fit the columns of the table. Check the values and try again."
+    },
     "table": {
       "connection": "Failed to contact database",
       "create": "Failed to create table",

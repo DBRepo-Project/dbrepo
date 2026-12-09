@@ -28,6 +28,12 @@ public class Column {
     @NotNull
     private ColumnType columnType;
 
+    /* precision of decimal columns, width of bit columns */
+    private Long size;
+
+    /* scale of decimal columns */
+    private Long d;
+
     @TimeToLive
     private Long exp;
 
