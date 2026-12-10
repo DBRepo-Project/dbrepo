@@ -23,29 +23,21 @@ import at.ac.tuwien.ifs.dbrepo.core.exception.AnalyseDataTypesException;
 import at.ac.tuwien.ifs.dbrepo.core.exception.TableNotFoundException;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import org.apache.hadoop.shaded.com.google.common.hash.Hashing;
-import org.apache.hadoop.shaded.org.apache.commons.io.FileUtils;
 import org.duckdb.DuckDBResultSet;
 import org.jetbrains.annotations.NotNull;
 import org.mapstruct.Mapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.io.File;
-import java.io.IOException;
-import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
-import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.sql.Types;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-
-import static java.sql.Types.*;
 
 @Mapper(componentModel = "spring")
 public interface DataMapper {
@@ -452,95 +444,6 @@ public interface DataMapper {
                         .build())
                 .isPublic(database.getIsPublic())
                 .build();
-    }
-
-    default int columnTypeDtoToTypes(ColumnType data) {
-        return switch (data) {
-            case CHAR -> VARCHAR;
-            case VARCHAR -> VARCHAR;
-            case BINARY -> BINARY;
-            case VARBINARY -> BINARY;
-            case TINYBLOB -> BLOB;
-            case TINYTEXT -> VARCHAR;
-            case TEXT -> VARCHAR;
-            case BLOB -> BLOB;
-            case MEDIUMTEXT -> VARCHAR;
-            case MEDIUMBLOB -> BLOB;
-            case LONGTEXT -> VARCHAR;
-            case LONGBLOB -> BLOB;
-            case ENUM -> VARCHAR;
-            case SET -> VARCHAR;
-            case SERIAL -> BIGINT;
-            case BIT -> BIT;
-            case TINYINT -> BOOLEAN;
-            case BOOL -> BOOLEAN;
-            case SMALLINT -> INTEGER;
-            case MEDIUMINT -> INTEGER;
-            case INT -> INTEGER;
-            case BIGINT -> BIGINT;
-            case FLOAT -> FLOAT;
-            case DOUBLE -> DOUBLE;
-            case DECIMAL -> DECIMAL;
-            case DATE -> DATE;
-            case DATETIME -> TIMESTAMP;
-            case TIMESTAMP -> TIMESTAMP;
-            case TIME -> TIME;
-            case YEAR -> TIMESTAMP;
-        };
-    }
-
-    default void prepareStatementWithColumnTypeObject(PreparedStatement ps, ColumnType columnType, int idx, Object value) throws SQLException {
-        if (value == null) {
-            ps.setNull(idx, columnTypeDtoToTypes(columnType));
-        }
-        log.trace("mapping value {} at position {} to type: {}", value, idx, columnType);
-        switch (columnType) {
-            case BLOB, TINYBLOB, MEDIUMBLOB, LONGBLOB:
-                if (value == null) {
-                    ps.setNull(idx, Types.BLOB);
-                    break;
-                }
-                try {
-                    ps.setBlob(idx, FileUtils.openInputStream(new File(String.valueOf(value))));
-                } catch (IOException e) {
-                    log.error("Failed to set blob: {}", e.getMessage());
-                    throw new SQLException("Failed to set blob: " + e.getMessage(), e);
-                }
-                break;
-            case TEXT, CHAR, VARCHAR, TINYTEXT, MEDIUMTEXT, LONGTEXT, ENUM, SET:
-                ps.setString(idx, String.valueOf(value));
-                break;
-            case DATE:
-                ps.setString(idx, String.valueOf(value));
-                break;
-            case BIGINT, SERIAL:
-                ps.setLong(idx, Long.parseLong(String.valueOf(value)));
-                break;
-            case INT, MEDIUMINT:
-                ps.setLong(idx, Long.parseLong(String.valueOf(value)));
-                break;
-            case TINYINT:
-                ps.setLong(idx, Long.parseLong(String.valueOf(value)));
-                break;
-            case FLOAT, DOUBLE, DECIMAL:
-                ps.setDouble(idx, Double.parseDouble(String.valueOf(value)));
-                break;
-            case SMALLINT:
-                ps.setLong(idx, Long.parseLong(String.valueOf(value)));
-                break;
-            case BINARY, VARBINARY, BIT:
-                ps.setBinaryStream(idx, (InputStream) value);
-                break;
-            case BOOL:
-                ps.setBoolean(idx, Boolean.parseBoolean(String.valueOf(value)));
-                break;
-            case TIME, DATETIME, TIMESTAMP, YEAR:
-                ps.setString(idx, String.valueOf(value));
-                break;
-            default:
-                log.error("Failed to map column type {} at index {} for value {}", columnType, idx, value);
-                throw new IllegalArgumentException("Failed to map column type " + columnType);
-        }
     }
 
 }

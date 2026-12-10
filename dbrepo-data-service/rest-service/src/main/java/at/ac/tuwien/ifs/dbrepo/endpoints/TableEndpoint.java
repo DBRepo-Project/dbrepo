@@ -15,8 +15,10 @@ import at.ac.tuwien.ifs.dbrepo.service.QueryResultStream;
 import at.ac.tuwien.ifs.dbrepo.service.MetadataService;
 import at.ac.tuwien.ifs.dbrepo.service.TableService;
 import at.ac.tuwien.ifs.dbrepo.service.StorageService;
+import at.ac.tuwien.ifs.dbrepo.tuple.TupleStatement;
+import at.ac.tuwien.ifs.dbrepo.tuple.TupleStatements;
+import at.ac.tuwien.ifs.dbrepo.tuple.UploadOwner;
 import at.ac.tuwien.ifs.dbrepo.core.storage.UploadMetadata;
-import at.ac.tuwien.ifs.dbrepo.core.entity.cache.ColumnType;
 import at.ac.tuwien.ifs.dbrepo.utils.AuthUtil;
 import at.ac.tuwien.ifs.dbrepo.validation.EndpointValidator;
 import io.micrometer.observation.annotation.Observed;
@@ -49,7 +51,6 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.EnumSet;
 
 @Slf4j
 @RestController
@@ -66,13 +67,15 @@ public class TableEndpoint {
     private final EndpointValidator endpointValidator;
     private final MetadataServiceGateway metadataServiceGateway;
     private final KeycloakGateway keycloakGateway;
+    private final TupleStatements tupleStatements;
 
     private static final String MEDIA_TYPE_TEXT_CSV = "text/csv";
 
     @Autowired
     public TableEndpoint(DataService dataService, TableService tableService,
                          MariaDbMapper mariaDbMapper, AnalyseService analyseService, MetadataService metadataService,
-                         EndpointValidator endpointValidator, MetadataServiceGateway metadataServiceGateway, StorageService storageService, KeycloakGateway keycloakGateway) {
+                         EndpointValidator endpointValidator, MetadataServiceGateway metadataServiceGateway, StorageService storageService, KeycloakGateway keycloakGateway,
+                         TupleStatements tupleStatements) {
         this.dataService = dataService;
         this.tableService = tableService;
         this.storageService = storageService;
@@ -82,6 +85,7 @@ public class TableEndpoint {
         this.endpointValidator = endpointValidator;
         this.metadataServiceGateway = metadataServiceGateway;
         this.keycloakGateway = keycloakGateway;
+        this.tupleStatements = tupleStatements;
     }
 
     @PostMapping
@@ -360,7 +364,7 @@ public class TableEndpoint {
             @ApiResponse(responseCode = "201",
                     description = "Created table data"),
             @ApiResponse(responseCode = "400",
-                    description = "Request pagination or table data select query is malformed",
+                    description = "Tuple does not fit the table columns, or the database refused it",
                     content = {@Content}),
             @ApiResponse(responseCode = "403",
                     description = "Create table data not allowed",
@@ -378,20 +382,9 @@ public class TableEndpoint {
                                                Principal principal)
             throws DatabaseUnavailableException, RemoteUnavailableException, TableNotFoundException,
             TableMalformedException, QueryMalformedException, NotAllowedException, StorageUnavailableException,
-            StorageNotFoundException, MetadataServiceException, DatabaseNotFoundException {
+            StorageNotFoundException, MetadataServiceException, DatabaseNotFoundException, TupleMalformedException {
         log.debug("endpoint insert raw table data, databaseId={}, tableId={}", databaseId, tableId);
-        final Database database = metadataServiceGateway.getDatabaseById(databaseId);
-        final Table table = currentTable(database, databaseId, tableId);
-        endpointValidator.validateOnlyWriteAccess(database, table, principal);
-        validateUploadValues(table, data.getData(), principal);
-        try {
-            tableService.createTuple(database, table, data);
-            return ResponseEntity.status(HttpStatus.CREATED)
-                    .build();
-        } catch (SQLException e) {
-            log.error("Failed to establish connection to database: {}", e.getMessage());
-            throw new DatabaseUnavailableException("Failed to establish connection to database: " + e.getMessage(), e);
-        }
+        return insertTuple(databaseId, tableId, data, principal, UploadOwner.caller(principal));
     }
 
     @PostMapping("/{tableId}/data/ingest")
@@ -411,15 +404,35 @@ public class TableEndpoint {
                                              Principal principal)
             throws DatabaseUnavailableException, RemoteUnavailableException, TableNotFoundException,
             TableMalformedException, QueryMalformedException, NotAllowedException, StorageUnavailableException,
-            StorageNotFoundException, MetadataServiceException, DatabaseNotFoundException {
+            StorageNotFoundException, MetadataServiceException, DatabaseNotFoundException, TupleMalformedException {
         if (!AuthUtil.isSystem(principal) || publisher == null || publisher.isBlank()) {
             throw new NotAllowedException("An internal caller and broker-validated publisher are required");
         }
-        keycloakGateway.validatePublisher(publisher);
-        // The worker is authenticated separately; database/table and upload checks use the publisher.
+        final String publisherId = keycloakGateway.validatePublisher(publisher);
+        // The worker is authenticated separately; the database/table check uses the publisher's name,
+        // Upload ownership the publisher's account id.
         final User user = new User(publisher, "", List.of());
         final Principal actor = new UsernamePasswordAuthenticationToken(user, null, user.getAuthorities());
-        return insertRawTuple(databaseId, tableId, data, actor);
+        return insertTuple(databaseId, tableId, data, actor, UploadOwner.publisher(publisherId));
+    }
+
+    private ResponseEntity<Void> insertTuple(UUID databaseId, UUID tableId, TupleDto data, Principal writer,
+                                             UploadOwner owner)
+            throws DatabaseUnavailableException, RemoteUnavailableException, TableNotFoundException,
+            TableMalformedException, QueryMalformedException, NotAllowedException, StorageUnavailableException,
+            StorageNotFoundException, MetadataServiceException, DatabaseNotFoundException, TupleMalformedException {
+        final Database database = metadataServiceGateway.getDatabaseById(databaseId);
+        final Table table = currentTable(database, databaseId, tableId);
+        endpointValidator.validateOnlyWriteAccess(database, table, writer);
+        final TupleStatement.Insert statement = tupleStatements.insert(database, table, data, owner);
+        try {
+            tableService.createTuple(statement);
+            return ResponseEntity.status(HttpStatus.CREATED)
+                    .build();
+        } catch (SQLException e) {
+            log.error("Failed to establish connection to database: {}", e.getMessage());
+            throw new DatabaseUnavailableException("Failed to establish connection to database: " + e.getMessage(), e);
+        }
     }
 
     @PutMapping("/{tableId}/data")
@@ -432,7 +445,7 @@ public class TableEndpoint {
             @ApiResponse(responseCode = "202",
                     description = "Updated table data"),
             @ApiResponse(responseCode = "400",
-                    description = "Request pagination or table data select query is malformed",
+                    description = "Tuple does not fit the table columns, or the database refused it",
                     content = {@Content}),
             @ApiResponse(responseCode = "403",
                     description = "Update table data not allowed",
@@ -450,16 +463,16 @@ public class TableEndpoint {
                                                Principal principal)
             throws DatabaseUnavailableException, RemoteUnavailableException, TableNotFoundException,
             TableMalformedException, QueryMalformedException, NotAllowedException, MetadataServiceException,
-            DatabaseNotFoundException, StorageUnavailableException, StorageNotFoundException {
+            DatabaseNotFoundException, StorageUnavailableException, StorageNotFoundException, TupleMalformedException {
         log.debug("endpoint update raw table data, databaseId={}, tableId={}, data.keys={}", databaseId, tableId,
                 data.getKeys());
         final Database database = metadataServiceGateway.getDatabaseById(databaseId);
         final Table table = currentTable(database, databaseId, tableId);
         endpointValidator.validateOnlyWriteAccess(database, table, principal);
-        validateUploadValues(table, data.getData(), principal);
-        validateUploadValues(table, data.getKeys(), principal);
+        final TupleStatement.Update statement = tupleStatements.update(database, table, data,
+                UploadOwner.caller(principal));
         try {
-            tableService.updateTuple(database, table, data);
+            tableService.updateTuple(statement);
             return ResponseEntity.status(HttpStatus.ACCEPTED)
                     .build();
         } catch (SQLException e) {
@@ -478,7 +491,7 @@ public class TableEndpoint {
             @ApiResponse(responseCode = "202",
                     description = "Deleted table data"),
             @ApiResponse(responseCode = "400",
-                    description = "Request pagination or table data select query is malformed",
+                    description = "Tuple does not fit the table columns, or the database refused it",
                     content = {@Content}),
             @ApiResponse(responseCode = "403",
                     description = "Delete table data not allowed",
@@ -496,15 +509,16 @@ public class TableEndpoint {
                                                Principal principal)
             throws DatabaseUnavailableException, RemoteUnavailableException, TableNotFoundException,
             TableMalformedException, QueryMalformedException, NotAllowedException, MetadataServiceException,
-            DatabaseNotFoundException, StorageUnavailableException, StorageNotFoundException {
+            DatabaseNotFoundException, StorageUnavailableException, StorageNotFoundException, TupleMalformedException {
         log.debug("endpoint delete raw table data, databaseId={}, tableId={}, data.keys={}", databaseId, tableId,
                 data.getKeys());
         final Database database = metadataServiceGateway.getDatabaseById(databaseId);
         final Table table = currentTable(database, databaseId, tableId);
         endpointValidator.validateOnlyWriteAccess(database, table, principal);
-        validateUploadValues(table, data.getKeys(), principal);
+        final TupleStatement.Delete statement = tupleStatements.delete(database, table, data,
+                UploadOwner.caller(principal));
         try {
-            tableService.deleteTuple(database, table, data);
+            tableService.deleteTuple(statement);
             return ResponseEntity.status(HttpStatus.ACCEPTED)
                     .build();
         } catch (SQLException e) {
@@ -711,18 +725,6 @@ public class TableEndpoint {
         } catch (SQLException e) {
             log.error("Failed to establish connection to database: {}", e.getMessage());
             throw new DatabaseUnavailableException("Failed to establish connection to database", e);
-        }
-    }
-
-    private void validateUploadValues(Table table, Map<String, Object> values, Principal principal)
-            throws NotAllowedException, StorageNotFoundException, StorageUnavailableException {
-        final var blobTypes = EnumSet.of(ColumnType.BLOB, ColumnType.TINYBLOB,
-                ColumnType.MEDIUMBLOB, ColumnType.LONGBLOB);
-        for (var column : table.getColumns()) {
-            final Object value = values.get(column.getInternalName());
-            if (value != null && blobTypes.contains(column.getColumnType())) {
-                storageService.requireUploadOwner(String.valueOf(value), UploadMetadata.ownerId(principal));
-            }
         }
     }
 

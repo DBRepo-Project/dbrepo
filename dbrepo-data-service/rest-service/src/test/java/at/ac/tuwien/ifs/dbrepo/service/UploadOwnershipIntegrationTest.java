@@ -57,6 +57,7 @@ class UploadOwnershipIntegrationTest extends BaseTest {
     @MockitoBean private org.springframework.security.oauth2.jwt.JwtDecoder decoder;
     @MockitoBean private MetadataService metadata;
     @MockitoBean private MetadataServiceGateway gateway;
+    @MockitoBean private at.ac.tuwien.ifs.dbrepo.gateway.KeycloakGateway keycloak;
     @Container private static final MariaDBContainer<?> maria = MariaDbContainerConfig.getContainer();
     @Container private static final GenericContainer<?> seaweed = SeaweedFsContainerConfig.getContainer();
 
@@ -173,6 +174,31 @@ class UploadOwnershipIntegrationTest extends BaseTest {
         var rows = MariaDbUtil.selectQueryByteArr(DATABASE_3_CACHE, "SELECT raw FROM mfcc WHERE raw IS NOT NULL", Set.of("raw"));
         assertArrayEquals(bytes, rows.getFirst().get("raw"));
         assertEquals(key, data.get("raw"));
+    }
+
+    @Test
+    @WithMockUser(authorities = {"system"})
+    void publisherIngestWritesOwnUploadOnlyByAccountId() throws Exception {
+        var owner = (Authentication) jwtPrincipal(USER_1_PRINCIPAL, USER_1_ID);
+        byte[] bytes = new byte[]{9, 8, 7};
+        String key = upload("image.png", bytes, owner);
+        DATABASE_3_CACHE.setAccesses(List.of(
+                at.ac.tuwien.ifs.dbrepo.core.entity.cache.DatabaseAccess.builder().username(USER_1_USERNAME)
+                        .type(at.ac.tuwien.ifs.dbrepo.core.entity.cache.AccessType.WRITE_ALL).build(),
+                at.ac.tuwien.ifs.dbrepo.core.entity.cache.DatabaseAccess.builder().username(USER_3_USERNAME)
+                        .type(at.ac.tuwien.ifs.dbrepo.core.entity.cache.AccessType.WRITE_ALL).build()));
+        when(keycloak.validatePublisher(USER_1_USERNAME)).thenReturn(USER_1_ID.toString());
+        when(keycloak.validatePublisher(USER_3_USERNAME)).thenReturn(USER_3_ID.toString());
+        var worker = new org.springframework.security.authentication.UsernamePasswordAuthenticationToken("worker", null,
+                List.of(new org.springframework.security.core.authority.SimpleGrantedAuthority("system")));
+        var data = new HashMap<String, Object>();
+        data.put("value", "24.3"); data.put("raw", key);
+        assertThrows(StorageNotFoundException.class, () -> tables.ingestTuple(DATABASE_3_ID, TABLE_8_ID,
+                TupleDto.builder().data(data).build(), USER_3_USERNAME, worker));
+        tables.ingestTuple(DATABASE_3_ID, TABLE_8_ID, TupleDto.builder().data(data).build(), USER_1_USERNAME, worker);
+        var rows = MariaDbUtil.selectQueryByteArr(DATABASE_3_CACHE, "SELECT raw FROM mfcc WHERE raw IS NOT NULL", Set.of("raw"));
+        assertEquals(1, rows.size());
+        assertArrayEquals(bytes, rows.getFirst().get("raw"));
     }
 
     private ImportDto csv(String key) {

@@ -5,8 +5,12 @@ import org.springframework.security.authentication.BadCredentialsException;
 
 public interface KeycloakGateway {
 
-    /** Require a current, enabled AMQP publisher with the ordinary tuple-write role. */
-    void validatePublisher(String username) throws at.ac.tuwien.ifs.dbrepo.core.exception.NotAllowedException,
+    /**
+     * Require a current, enabled AMQP publisher with the ordinary tuple-write role.
+     *
+     * @return The publisher's account id, which is the subject of their tokens.
+     */
+    String validatePublisher(String username) throws at.ac.tuwien.ifs.dbrepo.core.exception.NotAllowedException,
             at.ac.tuwien.ifs.dbrepo.core.exception.RemoteUnavailableException;
 
 

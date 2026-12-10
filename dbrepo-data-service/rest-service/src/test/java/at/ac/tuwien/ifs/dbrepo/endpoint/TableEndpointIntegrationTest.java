@@ -58,8 +58,8 @@ public class TableEndpointIntegrationTest extends BaseTest {
     @Autowired
     private MockMvc mockMvc;
 
-    @Autowired
-    private ObjectMapper objectMapper;
+    /* reads responses as a typical client does; the service's own mapper parses untyped numbers as BigDecimal */
+    private final ObjectMapper objectMapper = new ObjectMapper();
 
     @MockitoBean
     private MetadataServiceGateway metadataServiceGateway;

@@ -542,10 +542,7 @@ public class TableEndpointUnitTest extends BaseTest {
 
     @Test
     @WithMockUser(username = USER_1_USERNAME, authorities = {"insert-table-data"})
-    public void insertRawTuple_succeeds() throws DatabaseUnavailableException, TableNotFoundException,
-            TableMalformedException, NotAllowedException, QueryMalformedException, RemoteUnavailableException,
-            SQLException, StorageUnavailableException, StorageNotFoundException, MetadataServiceException,
-            DatabaseNotFoundException {
+    public void insertRawTuple_succeeds() throws Exception {
         final TupleDto request = TupleDto.builder()
                 .data(new HashMap<>() {{
                     put(COLUMN_8_1_INTERNAL_NAME, 7L);
@@ -559,7 +556,7 @@ public class TableEndpointUnitTest extends BaseTest {
                 .thenReturn(DATABASE_3_CACHE);
         doNothing()
                 .when(tableService)
-                .createTuple(DATABASE_3_CACHE, TABLE_8_CACHE, request);
+                .createTuple(any());
         doNothing()
                 .when(metadataServiceGateway)
                 .updateTableStatistics(DATABASE_3_ID, TABLE_8_ID, TOKEN_ACCESS_TOKEN);
@@ -571,8 +568,7 @@ public class TableEndpointUnitTest extends BaseTest {
 
     @Test
     @WithMockUser(username = USER_3_USERNAME)
-    public void insertRawTuple_noRole_fails() throws DatabaseNotFoundException, RemoteUnavailableException,
-            MetadataServiceException {
+    public void insertRawTuple_noRole_fails() throws Exception {
         final TupleDto request = TupleDto.builder()
                 .data(new HashMap<>() {{
                     put(COLUMN_8_1_INTERNAL_NAME, 7L);
@@ -592,8 +588,7 @@ public class TableEndpointUnitTest extends BaseTest {
 
     @Test
     @WithMockUser(username = USER_3_USERNAME, authorities = {"insert-table-data"})
-    public void insertRawTuple_tableNotFound_fails() throws TableNotFoundException, RemoteUnavailableException,
-            MetadataServiceException, DatabaseNotFoundException {
+    public void insertRawTuple_tableNotFound_fails() throws Exception {
         final TupleDto request = TupleDto.builder()
                 .data(new HashMap<>() {{
                     put(COLUMN_8_1_INTERNAL_NAME, 7L);
@@ -614,8 +609,7 @@ public class TableEndpointUnitTest extends BaseTest {
 
     @Test
     @WithMockUser(username = USER_3_USERNAME, authorities = {"insert-table-data"})
-    public void insertRawTuple_readAccess_fails() throws TableNotFoundException, RemoteUnavailableException,
-            MetadataServiceException, DatabaseNotFoundException {
+    public void insertRawTuple_readAccess_fails() throws Exception {
         final TupleDto request = TupleDto.builder()
                 .data(new HashMap<>() {{
                     put(COLUMN_8_1_INTERNAL_NAME, 7L);
@@ -636,9 +630,7 @@ public class TableEndpointUnitTest extends BaseTest {
 
     @Test
     @WithMockUser(username = USER_3_USERNAME, authorities = {"insert-table-data"})
-    public void insertRawTuple_unavailable_fails() throws TableNotFoundException, RemoteUnavailableException,
-            MetadataServiceException, TableMalformedException, StorageUnavailableException, SQLException,
-            QueryMalformedException, StorageNotFoundException, DatabaseNotFoundException {
+    public void insertRawTuple_unavailable_fails() throws Exception {
         final TupleDto request = TupleDto.builder()
                 .data(new HashMap<>() {{
                     put(COLUMN_8_1_INTERNAL_NAME, 7L);
@@ -652,7 +644,7 @@ public class TableEndpointUnitTest extends BaseTest {
                 .thenReturn(DATABASE_3_CACHE);
         doThrow(SQLException.class)
                 .when(tableService)
-                .createTuple(DATABASE_3_CACHE, TABLE_8_CACHE, request);
+                .createTuple(any());
 
         /* test */
         assertThrows(DatabaseUnavailableException.class, () -> {
@@ -662,9 +654,7 @@ public class TableEndpointUnitTest extends BaseTest {
 
     @Test
     @WithMockUser(username = USER_1_USERNAME, authorities = {"insert-table-data"})
-    public void insertRawTuple_writeOwnAccess_succeeds() throws TableNotFoundException, RemoteUnavailableException,
-            NotAllowedException, DatabaseUnavailableException, TableMalformedException, QueryMalformedException,
-            StorageUnavailableException, StorageNotFoundException, MetadataServiceException, DatabaseNotFoundException {
+    public void insertRawTuple_writeOwnAccess_succeeds() throws Exception {
         final TupleDto request = TupleDto.builder()
                 .data(new HashMap<>() {{
                     put(COLUMN_8_1_INTERNAL_NAME, 7L);
@@ -683,8 +673,7 @@ public class TableEndpointUnitTest extends BaseTest {
 
     @Test
     @WithMockUser(username = USER_3_USERNAME, authorities = {"insert-table-data"})
-    public void insertRawTuple_writeOwnAccessForeign_fails() throws TableNotFoundException, RemoteUnavailableException,
-            MetadataServiceException, DatabaseNotFoundException {
+    public void insertRawTuple_writeOwnAccessForeign_fails() throws Exception {
         final TupleDto request = TupleDto.builder()
                 .data(new HashMap<>() {{
                     put(COLUMN_8_1_INTERNAL_NAME, 7L);
@@ -705,10 +694,7 @@ public class TableEndpointUnitTest extends BaseTest {
 
     @Test
     @WithMockUser(username = USER_1_USERNAME, authorities = {"insert-table-data"})
-    public void insertRawTuple_writeAllAccessForeign_succeeds() throws TableNotFoundException,
-            RemoteUnavailableException, NotAllowedException, DatabaseUnavailableException, TableMalformedException,
-            QueryMalformedException, StorageUnavailableException, StorageNotFoundException, MetadataServiceException,
-            DatabaseNotFoundException {
+    public void insertRawTuple_writeAllAccessForeign_succeeds() throws Exception {
         final TupleDto request = TupleDto.builder()
                 .data(new HashMap<>() {{
                     put(COLUMN_8_1_INTERNAL_NAME, 7L);
@@ -727,10 +713,7 @@ public class TableEndpointUnitTest extends BaseTest {
 
     @Test
     @WithMockUser(username = USER_1_USERNAME, authorities = {"insert-table-data"})
-    public void updateTuple_succeeds() throws DatabaseUnavailableException, TableNotFoundException,
-            TableMalformedException, NotAllowedException, QueryMalformedException, RemoteUnavailableException,
-            SQLException, MetadataServiceException, DatabaseNotFoundException, StorageUnavailableException,
-            StorageNotFoundException {
+    public void updateTuple_succeeds() throws Exception {
         final TupleUpdateDto request = TupleUpdateDto.builder()
                 .keys(new HashMap<>() {{
                     put(COLUMN_8_1_INTERNAL_NAME, 6L);
@@ -747,7 +730,7 @@ public class TableEndpointUnitTest extends BaseTest {
                 .thenReturn(DATABASE_3_CACHE);
         doNothing()
                 .when(tableService)
-                .updateTuple(DATABASE_3_CACHE, TABLE_8_CACHE, request);
+                .updateTuple(any());
         doNothing()
                 .when(metadataServiceGateway)
                 .updateTableStatistics(DATABASE_3_ID, TABLE_8_ID, TOKEN_ACCESS_TOKEN);
@@ -759,8 +742,7 @@ public class TableEndpointUnitTest extends BaseTest {
 
     @Test
     @WithMockUser(username = USER_3_USERNAME)
-    public void updateTuple_noRole_fails() throws DatabaseNotFoundException, RemoteUnavailableException,
-            MetadataServiceException {
+    public void updateTuple_noRole_fails() throws Exception {
         final TupleUpdateDto request = TupleUpdateDto.builder()
                 .keys(new HashMap<>() {{
                     put(COLUMN_8_1_INTERNAL_NAME, 6L);
@@ -783,8 +765,7 @@ public class TableEndpointUnitTest extends BaseTest {
 
     @Test
     @WithMockUser(username = USER_3_USERNAME, authorities = {"insert-table-data"})
-    public void updateTuple_tableNotFound_fails() throws TableNotFoundException, RemoteUnavailableException,
-            MetadataServiceException, DatabaseNotFoundException {
+    public void updateTuple_tableNotFound_fails() throws Exception {
         final TupleUpdateDto request = TupleUpdateDto.builder()
                 .keys(new HashMap<>() {{
                     put(COLUMN_8_1_INTERNAL_NAME, 6L);
@@ -808,8 +789,7 @@ public class TableEndpointUnitTest extends BaseTest {
 
     @Test
     @WithMockUser(username = USER_3_USERNAME, authorities = {"insert-table-data"})
-    public void updateTuple_readAccess_fails() throws TableNotFoundException, RemoteUnavailableException,
-            MetadataServiceException, DatabaseNotFoundException {
+    public void updateTuple_readAccess_fails() throws Exception {
         final TupleUpdateDto request = TupleUpdateDto.builder()
                 .keys(new HashMap<>() {{
                     put(COLUMN_8_1_INTERNAL_NAME, 6L);
@@ -833,9 +813,7 @@ public class TableEndpointUnitTest extends BaseTest {
 
     @Test
     @WithMockUser(username = USER_1_USERNAME, authorities = {"insert-table-data"})
-    public void updateTuple_unavailable_fails() throws TableNotFoundException, RemoteUnavailableException, SQLException,
-            MetadataServiceException, TableMalformedException, QueryMalformedException,
-            DatabaseNotFoundException, StorageUnavailableException, StorageNotFoundException {
+    public void updateTuple_unavailable_fails() throws Exception {
         final TupleUpdateDto request = TupleUpdateDto.builder()
                 .keys(new HashMap<>() {{
                     put(COLUMN_8_1_INTERNAL_NAME, 6L);
@@ -852,7 +830,7 @@ public class TableEndpointUnitTest extends BaseTest {
                 .thenReturn(DATABASE_3_CACHE);
         doThrow(SQLException.class)
                 .when(tableService)
-                .updateTuple(DATABASE_3_CACHE, TABLE_8_CACHE, request);
+                .updateTuple(any());
 
         /* test */
         assertThrows(DatabaseUnavailableException.class, () -> {
@@ -862,10 +840,7 @@ public class TableEndpointUnitTest extends BaseTest {
 
     @Test
     @WithMockUser(username = USER_1_USERNAME, authorities = {"insert-table-data"})
-    public void updateTuple_writeOwnAccess_succeeds() throws DatabaseUnavailableException, TableNotFoundException,
-            TableMalformedException, NotAllowedException, QueryMalformedException, RemoteUnavailableException,
-            SQLException, MetadataServiceException, DatabaseNotFoundException, StorageUnavailableException,
-            StorageNotFoundException {
+    public void updateTuple_writeOwnAccess_succeeds() throws Exception {
         final TupleUpdateDto request = TupleUpdateDto.builder()
                 .keys(new HashMap<>() {{
                     put(COLUMN_8_1_INTERNAL_NAME, 6L);
@@ -882,7 +857,7 @@ public class TableEndpointUnitTest extends BaseTest {
                 .thenReturn(DATABASE_3_CACHE);
         doNothing()
                 .when(tableService)
-                .updateTuple(DATABASE_3_CACHE, TABLE_8_CACHE, request);
+                .updateTuple(any());
         doNothing()
                 .when(metadataServiceGateway)
                 .updateTableStatistics(DATABASE_3_ID, TABLE_8_ID, TOKEN_ACCESS_TOKEN);
@@ -968,8 +943,7 @@ public class TableEndpointUnitTest extends BaseTest {
 
     @Test
     @WithMockUser(username = USER_3_USERNAME, authorities = {"insert-table-data"})
-    public void updateTuple_writeOwnAccessForeign_fails() throws TableNotFoundException, RemoteUnavailableException,
-            MetadataServiceException, DatabaseNotFoundException {
+    public void updateTuple_writeOwnAccessForeign_fails() throws Exception {
         final TupleUpdateDto request = TupleUpdateDto.builder()
                 .keys(new HashMap<>() {{
                     put(COLUMN_8_1_INTERNAL_NAME, 6L);
@@ -993,10 +967,7 @@ public class TableEndpointUnitTest extends BaseTest {
 
     @Test
     @WithMockUser(username = USER_1_USERNAME, authorities = {"insert-table-data"})
-    public void updateTuple_writeAllAccessForeign_succeeds() throws TableNotFoundException, RemoteUnavailableException,
-            NotAllowedException, DatabaseUnavailableException, TableMalformedException, QueryMalformedException,
-            SQLException, MetadataServiceException, DatabaseNotFoundException, StorageUnavailableException,
-            StorageNotFoundException {
+    public void updateTuple_writeAllAccessForeign_succeeds() throws Exception {
         final TupleUpdateDto request = TupleUpdateDto.builder()
                 .keys(new HashMap<>() {{
                     put(COLUMN_8_1_INTERNAL_NAME, 6L);
@@ -1013,7 +984,7 @@ public class TableEndpointUnitTest extends BaseTest {
                 .thenReturn(DATABASE_3_CACHE);
         doNothing()
                 .when(tableService)
-                .updateTuple(DATABASE_3_CACHE, TABLE_8_CACHE, request);
+                .updateTuple(any());
         doNothing()
                 .when(metadataServiceGateway)
                 .updateTableStatistics(DATABASE_3_ID, TABLE_8_ID, TOKEN_ACCESS_TOKEN);
@@ -1025,10 +996,7 @@ public class TableEndpointUnitTest extends BaseTest {
 
     @Test
     @WithMockUser(username = USER_1_USERNAME, authorities = {"delete-table-data"})
-    public void deleteTuple_succeeds() throws DatabaseUnavailableException, TableNotFoundException,
-            TableMalformedException, NotAllowedException, QueryMalformedException, RemoteUnavailableException,
-            SQLException, MetadataServiceException, DatabaseNotFoundException, StorageUnavailableException,
-            StorageNotFoundException {
+    public void deleteTuple_succeeds() throws Exception {
         final TupleDeleteDto request = TupleDeleteDto.builder()
                 .keys(new HashMap<>() {{
                     put(COLUMN_8_1_INTERNAL_NAME, 6L);
@@ -1041,7 +1009,7 @@ public class TableEndpointUnitTest extends BaseTest {
                 .thenReturn(DATABASE_3_CACHE);
         doNothing()
                 .when(tableService)
-                .deleteTuple(DATABASE_3_CACHE, TABLE_8_CACHE, request);
+                .deleteTuple(any());
         doNothing()
                 .when(metadataServiceGateway)
                 .updateTableStatistics(DATABASE_3_ID, TABLE_8_ID, TOKEN_ACCESS_TOKEN);
@@ -1053,8 +1021,7 @@ public class TableEndpointUnitTest extends BaseTest {
 
     @Test
     @WithMockUser(username = USER_3_USERNAME)
-    public void deleteTuple_noRole_fails() throws DatabaseNotFoundException, RemoteUnavailableException,
-            MetadataServiceException {
+    public void deleteTuple_noRole_fails() throws Exception {
         final TupleDeleteDto request = TupleDeleteDto.builder()
                 .keys(new HashMap<>() {{
                     put(COLUMN_8_1_INTERNAL_NAME, 6L);
@@ -1073,8 +1040,7 @@ public class TableEndpointUnitTest extends BaseTest {
 
     @Test
     @WithMockUser(username = USER_3_USERNAME, authorities = {"delete-table-data"})
-    public void deleteTuple_tableNotFound_fails() throws TableNotFoundException, RemoteUnavailableException,
-            MetadataServiceException, DatabaseNotFoundException {
+    public void deleteTuple_tableNotFound_fails() throws Exception {
         final TupleDeleteDto request = TupleDeleteDto.builder()
                 .keys(new HashMap<>() {{
                     put(COLUMN_8_1_INTERNAL_NAME, 6L);
@@ -1094,8 +1060,7 @@ public class TableEndpointUnitTest extends BaseTest {
 
     @Test
     @WithMockUser(username = USER_1_USERNAME, authorities = {"delete-table-data"})
-    public void deleteTuple_readAccess_fails() throws TableNotFoundException, RemoteUnavailableException,
-            MetadataServiceException, DatabaseNotFoundException {
+    public void deleteTuple_readAccess_fails() throws Exception {
         final TupleDeleteDto request = TupleDeleteDto.builder()
                 .keys(new HashMap<>() {{
                     put(COLUMN_8_1_INTERNAL_NAME, 6L);
@@ -1115,9 +1080,7 @@ public class TableEndpointUnitTest extends BaseTest {
 
     @Test
     @WithMockUser(username = USER_1_USERNAME, authorities = {"delete-table-data"})
-    public void deleteTuple_unavailable_fails() throws TableNotFoundException, RemoteUnavailableException, SQLException,
-            MetadataServiceException, TableMalformedException, QueryMalformedException, DatabaseNotFoundException,
-            StorageUnavailableException, StorageNotFoundException {
+    public void deleteTuple_unavailable_fails() throws Exception {
         final TupleDeleteDto request = TupleDeleteDto.builder()
                 .keys(new HashMap<>() {{
                     put(COLUMN_8_1_INTERNAL_NAME, 6L);
@@ -1130,7 +1093,7 @@ public class TableEndpointUnitTest extends BaseTest {
                 .thenReturn(DATABASE_3_CACHE);
         doThrow(SQLException.class)
                 .when(tableService)
-                .deleteTuple(DATABASE_3_CACHE, TABLE_8_CACHE, request);
+                .deleteTuple(any());
 
         /* test */
         assertThrows(DatabaseUnavailableException.class, () -> {
@@ -1140,10 +1103,7 @@ public class TableEndpointUnitTest extends BaseTest {
 
     @Test
     @WithMockUser(username = USER_1_USERNAME, authorities = {"delete-table-data"})
-    public void deleteTuple_writeOwnAccess_succeeds() throws TableNotFoundException, RemoteUnavailableException,
-            NotAllowedException, TableMalformedException, SQLException, QueryMalformedException,
-            DatabaseUnavailableException, MetadataServiceException, DatabaseNotFoundException,
-            StorageUnavailableException, StorageNotFoundException {
+    public void deleteTuple_writeOwnAccess_succeeds() throws Exception {
         final TupleDeleteDto request = TupleDeleteDto.builder()
                 .keys(new HashMap<>() {{
                     put(COLUMN_8_1_INTERNAL_NAME, 6L);
@@ -1156,7 +1116,7 @@ public class TableEndpointUnitTest extends BaseTest {
                 .thenReturn(DATABASE_3_CACHE);
         doNothing()
                 .when(tableService)
-                .deleteTuple(DATABASE_3_CACHE, TABLE_8_CACHE, request);
+                .deleteTuple(any());
         doNothing()
                 .when(metadataServiceGateway)
                 .updateTableStatistics(DATABASE_3_ID, TABLE_8_ID, TOKEN_ACCESS_TOKEN);
@@ -1168,8 +1128,7 @@ public class TableEndpointUnitTest extends BaseTest {
 
     @Test
     @WithMockUser(username = USER_3_USERNAME, authorities = {"delete-table-data"})
-    public void deleteTuple_writeOwnAccessForeign_fails() throws TableNotFoundException, RemoteUnavailableException,
-            MetadataServiceException, DatabaseNotFoundException {
+    public void deleteTuple_writeOwnAccessForeign_fails() throws Exception {
         final TupleDeleteDto request = TupleDeleteDto.builder()
                 .keys(new HashMap<>() {{
                     put(COLUMN_8_1_INTERNAL_NAME, 6L);
@@ -1189,10 +1148,7 @@ public class TableEndpointUnitTest extends BaseTest {
 
     @Test
     @WithMockUser(username = USER_1_USERNAME, authorities = {"delete-table-data"})
-    public void deleteTuple_writeAllAccessForeign_succeeds() throws TableNotFoundException, RemoteUnavailableException,
-            NotAllowedException, DatabaseUnavailableException, TableMalformedException, QueryMalformedException,
-            SQLException, MetadataServiceException, DatabaseNotFoundException, StorageUnavailableException,
-            StorageNotFoundException {
+    public void deleteTuple_writeAllAccessForeign_succeeds() throws Exception {
         final TupleDeleteDto request = TupleDeleteDto.builder()
                 .keys(new HashMap<>() {{
                     put(COLUMN_8_1_INTERNAL_NAME, 6L);
@@ -1205,7 +1161,7 @@ public class TableEndpointUnitTest extends BaseTest {
                 .thenReturn(DATABASE_3_CACHE);
         doNothing()
                 .when(tableService)
-                .deleteTuple(DATABASE_3_CACHE, TABLE_8_CACHE, request);
+                .deleteTuple(any());
         doNothing()
                 .when(metadataServiceGateway)
                 .updateTableStatistics(DATABASE_3_ID, TABLE_8_ID, TOKEN_ACCESS_TOKEN);
@@ -1778,14 +1734,16 @@ public class TableEndpointUnitTest extends BaseTest {
                 .requireUploadOwner("foreign.csv", USER_1_ID.toString());
         var principal = jwtPrincipal(USER_1_PRINCIPAL, USER_1_ID);
         var blob = java.util.Map.<String, Object>of("raw", "foreign.csv");
+        var nullRaw = new HashMap<String, Object>();
+        nullRaw.put("raw", null);
         assertThrows(StorageNotFoundException.class, () -> {
             switch (operation) {
                 case "insert" -> tableEndpoint.insertRawTuple(DATABASE_3_ID, TABLE_8_ID,
                         TupleDto.builder().data(blob).build(), principal);
                 case "update" -> tableEndpoint.updateRawTuple(DATABASE_3_ID, TABLE_8_ID,
-                        TupleUpdateDto.builder().data(blob).keys(java.util.Map.of()).build(), principal);
+                        TupleUpdateDto.builder().data(blob).keys(nullRaw).build(), principal);
                 case "update-key" -> tableEndpoint.updateRawTuple(DATABASE_3_ID, TABLE_8_ID,
-                        TupleUpdateDto.builder().data(java.util.Map.of()).keys(blob).build(), principal);
+                        TupleUpdateDto.builder().data(nullRaw).keys(blob).build(), principal);
                 case "delete" -> tableEndpoint.deleteRawTuple(DATABASE_3_ID, TABLE_8_ID,
                         TupleDeleteDto.builder().keys(blob).build(), principal);
             }
@@ -1794,6 +1752,24 @@ public class TableEndpointUnitTest extends BaseTest {
         verifyNoInteractions(tableService);
         verify(metadataServiceGateway).getDatabaseById(DATABASE_3_ID);
         verifyNoMoreInteractions(metadataServiceGateway);
+    }
+
+    @Test
+    @WithMockUser(username = USER_1_USERNAME, authorities = {"insert-table-data", "delete-table-data"})
+    void unknownColumnIsRefusedBeforeAnyWrite() throws Exception {
+        DATABASE_3_CACHE.setTables(List.of(TABLE_8_CACHE));
+        when(metadataServiceGateway.getDatabaseById(DATABASE_3_ID)).thenReturn(DATABASE_3_CACHE);
+        var unknown = java.util.Map.<String, Object>of("no_such_column", 1);
+        var known = java.util.Map.<String, Object>of(COLUMN_8_1_INTERNAL_NAME, 1);
+        assertThrows(at.ac.tuwien.ifs.dbrepo.core.exception.TupleMalformedException.class, () -> tableEndpoint
+                .insertRawTuple(DATABASE_3_ID, TABLE_8_ID, TupleDto.builder().data(unknown).build(), USER_1_PRINCIPAL));
+        assertThrows(at.ac.tuwien.ifs.dbrepo.core.exception.TupleMalformedException.class, () -> tableEndpoint
+                .updateRawTuple(DATABASE_3_ID, TABLE_8_ID, TupleUpdateDto.builder().data(unknown).keys(known).build(),
+                        USER_1_PRINCIPAL));
+        assertThrows(at.ac.tuwien.ifs.dbrepo.core.exception.TupleMalformedException.class, () -> tableEndpoint
+                .deleteRawTuple(DATABASE_3_ID, TABLE_8_ID, TupleDeleteDto.builder().keys(unknown).build(),
+                        USER_1_PRINCIPAL));
+        verifyNoInteractions(tableService);
     }
 
     @Test

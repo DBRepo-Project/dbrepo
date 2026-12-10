@@ -497,6 +497,37 @@ public class TableServiceUnitTest extends BaseTest {
     }
 
     @Test
+    public void createTable_defaultDecimalColumnPersistsMariaDbScale_succeeds() throws Exception {
+        final CreateTableDto request = CreateTableDto.builder()
+                .name("Default Decimal")
+                .columns(List.of(CreateTableColumnDto.builder()
+                        .name("Amount")
+                        .nullAllowed(true)
+                        .type(ColumnTypeDto.DECIMAL)
+                        .build()))
+                .constraints(CreateTableConstraintsDto.builder()
+                        .checks(Set.of())
+                        .uniques(List.of())
+                        .foreignKeys(List.of())
+                        .primaryKey(List.of())
+                        .build())
+                .build();
+
+        /* mock */
+        doNothing().when(databaseCacheRepository).deleteById(DATABASE_1_ID);
+        doNothing().when(dataServiceGateway).createTable(eq(DATABASE_1_ID), any(CreateTableDto.class));
+        when(databaseRepository.save(any(Database.class))).thenReturn(DATABASE_1);
+        when(searchServiceGateway.update(any(Database.class))).thenReturn(DATABASE_1_BRIEF_DTO);
+
+        /* test */
+        final Table response = tableService.createTable(DATABASE_1, request, USER_1_PRINCIPAL);
+        final TableColumn column = response.getColumns().get(0);
+        assertEquals(TableColumnType.DECIMAL, column.getColumnType());
+        assertEquals(10L, column.getSize());
+        assertEquals(0L, column.getD());
+    }
+
+    @Test
     public void createTable_foreignKeyWithNonStandardColumnName_succeeds() throws DataServiceException,
             DataServiceConnectionException, UserNotFoundException, TableNotFoundException, DatabaseNotFoundException,
             TableExistsException, SearchServiceException, SearchServiceConnectionException, MalformedException,
