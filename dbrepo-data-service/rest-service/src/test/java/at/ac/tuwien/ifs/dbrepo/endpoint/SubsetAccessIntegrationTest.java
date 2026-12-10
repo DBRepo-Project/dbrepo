@@ -22,7 +22,8 @@ import at.ac.tuwien.ifs.dbrepo.service.impl.DataServiceSparkImpl;
 import at.ac.tuwien.ifs.dbrepo.service.impl.SubsetServiceMariaDbImpl;
 import at.ac.tuwien.ifs.dbrepo.utils.MariaDbUtil;
 import at.ac.tuwien.ifs.dbrepo.validation.EndpointValidator;
-import at.ac.tuwien.ifs.dbrepo.validation.SubsetAccessValidator;
+import at.ac.tuwien.ifs.dbrepo.readable.MetadataServiceDatabases;
+import at.ac.tuwien.ifs.dbrepo.readable.ReadableDatasources;
 import org.jooq.SQLDialect;
 import org.jooq.impl.DSL;
 import org.junit.jupiter.api.BeforeEach;
@@ -83,7 +84,7 @@ class SubsetAccessIntegrationTest extends BaseTest {
                 mapper, null, repository, gateway));
         data = spy(new DataServiceSparkImpl(null, null));
         endpoint = new SubsetEndpoint(data, mapper, subsets, null, metadataCache, new EndpointValidator(), gateway,
-                new SubsetAccessValidator(), context);
+                new ReadableDatasources(new MetadataServiceDatabases(gateway)), context);
     }
 
     @Test

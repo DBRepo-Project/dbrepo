@@ -9,6 +9,9 @@ import at.ac.tuwien.ifs.dbrepo.core.exception.*;
 import at.ac.tuwien.ifs.dbrepo.gateway.MetadataServiceGateway;
 import at.ac.tuwien.ifs.dbrepo.gateway.KeycloakGateway;
 import at.ac.tuwien.ifs.dbrepo.mapper.MariaDbMapper;
+import at.ac.tuwien.ifs.dbrepo.readable.Caller;
+import at.ac.tuwien.ifs.dbrepo.readable.ReadableDatasources;
+import at.ac.tuwien.ifs.dbrepo.readable.TableSnapshot;
 import at.ac.tuwien.ifs.dbrepo.service.AnalyseService;
 import at.ac.tuwien.ifs.dbrepo.service.DataService;
 import at.ac.tuwien.ifs.dbrepo.service.QueryResultStream;
@@ -66,13 +69,15 @@ public class TableEndpoint {
     private final EndpointValidator endpointValidator;
     private final MetadataServiceGateway metadataServiceGateway;
     private final KeycloakGateway keycloakGateway;
+    private final ReadableDatasources readableDatasources;
 
     private static final String MEDIA_TYPE_TEXT_CSV = "text/csv";
 
     @Autowired
     public TableEndpoint(DataService dataService, TableService tableService,
                          MariaDbMapper mariaDbMapper, AnalyseService analyseService, MetadataService metadataService,
-                         EndpointValidator endpointValidator, MetadataServiceGateway metadataServiceGateway, StorageService storageService, KeycloakGateway keycloakGateway) {
+                         EndpointValidator endpointValidator, MetadataServiceGateway metadataServiceGateway, StorageService storageService, KeycloakGateway keycloakGateway,
+                         ReadableDatasources readableDatasources) {
         this.dataService = dataService;
         this.tableService = tableService;
         this.storageService = storageService;
@@ -82,6 +87,7 @@ public class TableEndpoint {
         this.endpointValidator = endpointValidator;
         this.metadataServiceGateway = metadataServiceGateway;
         this.keycloakGateway = keycloakGateway;
+        this.readableDatasources = readableDatasources;
     }
 
     @PostMapping
@@ -263,17 +269,9 @@ public class TableEndpoint {
             size = 10L;
             log.debug("size not set: default to {}", size);
         }
-        final Database database = metadataServiceGateway.getDatabaseById(databaseId);
-        final Table table = currentTable(database, databaseId, tableId);
-        if (!Boolean.TRUE.equals(table.getIsPublic())) {
-            if (principal == null) {
-                log.error("Failed find table data: authentication required");
-                throw new NotAllowedException("Failed to find table data: authentication required");
-            }
-            if (!AuthUtil.isSystem(principal)) {
-                endpointValidator.validateOnlyAccess(database, principal);
-            }
-        }
+        final TableSnapshot snapshot = readableDatasources.table(Caller.of(principal), databaseId, tableId);
+        final Database database = snapshot.database();
+        final Table table = snapshot.table();
         try {
             final HttpHeaders headers = new HttpHeaders();
             if (request.getMethod().equals("HEAD")) {
@@ -551,15 +549,9 @@ public class TableEndpoint {
             log.debug("size not set: default to 100L");
             size = 100L;
         }
-        final Database database = metadataServiceGateway.getDatabaseById(databaseId);
-        final Table table = currentTable(database, databaseId, tableId);
-        if (!Boolean.TRUE.equals(table.getIsPublic())) {
-            if (principal == null) {
-                log.error("Failed to find table history: no authentication found");
-                throw new NotAllowedException("Failed to find table history: no authentication found");
-            }
-            endpointValidator.validateOnlyAccess(database, principal);
-        }
+        final TableSnapshot snapshot = readableDatasources.table(Caller.of(principal), databaseId, tableId);
+        final Database database = snapshot.database();
+        final Table table = snapshot.table();
         try {
             final List<TableHistoryDto> dto = tableService.history(database, table, size);
             return ResponseEntity.status(HttpStatus.OK)
@@ -695,17 +687,9 @@ public class TableEndpoint {
             throws DatabaseUnavailableException, RemoteUnavailableException, TableNotFoundException,
             MetadataServiceException, TableMalformedException, DatabaseNotFoundException, NotAllowedException {
         log.debug("endpoint generate table statistic, databaseId={}, tableId={}", databaseId, tableId);
-        final Database database = metadataServiceGateway.getDatabaseById(databaseId);
-        final Table table = currentTable(database, databaseId, tableId);
-        if (!Boolean.TRUE.equals(table.getIsPublic())) {
-            if (principal == null) {
-                log.error("Failed to get statistic from table: unauthorized");
-                throw new NotAllowedException("Failed to get statistic from table: unauthorized");
-            }
-            if (!AuthUtil.isSystem(principal)) {
-                endpointValidator.validateOnlyAccess(database, principal);
-            }
-        }
+        final TableSnapshot snapshot = readableDatasources.table(Caller.of(principal), databaseId, tableId);
+        final Database database = snapshot.database();
+        final Table table = snapshot.table();
         try {
             return ResponseEntity.ok(tableService.getStatistics(database, table.getId(), table.getInternalName()));
         } catch (SQLException e) {

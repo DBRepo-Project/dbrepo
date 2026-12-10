@@ -8,9 +8,10 @@ import at.ac.tuwien.ifs.dbrepo.core.entity.cache.Database;
 import at.ac.tuwien.ifs.dbrepo.core.entity.cache.View;
 import at.ac.tuwien.ifs.dbrepo.core.exception.*;
 import at.ac.tuwien.ifs.dbrepo.mapper.MariaDbMapper;
-import at.ac.tuwien.ifs.dbrepo.gateway.MetadataServiceGateway;
+import at.ac.tuwien.ifs.dbrepo.readable.Caller;
+import at.ac.tuwien.ifs.dbrepo.readable.ReadableDatasources;
+import at.ac.tuwien.ifs.dbrepo.readable.ViewSnapshot;
 import at.ac.tuwien.ifs.dbrepo.service.*;
-import at.ac.tuwien.ifs.dbrepo.utils.AuthUtil;
 import at.ac.tuwien.ifs.dbrepo.validation.EndpointValidator;
 import io.micrometer.observation.annotation.Observed;
 import io.swagger.v3.oas.annotations.Operation;
@@ -54,14 +55,14 @@ public class ViewEndpoint {
     private final MariaDbMapper mariaDbMapper;
     private final AnalyseService analyseService;
     private final MetadataService metadataService;
-    private final MetadataServiceGateway metadataServiceGateway;
     private final EndpointValidator endpointValidator;
+    private final ReadableDatasources readableDatasources;
 
     @Autowired
     public ViewEndpoint(DSLContext context, DataService dataService, ViewService viewService,
                         TableService tableService, MariaDbMapper mariaDbMapper, AnalyseService analyseService,
                         MetadataService metadataService, EndpointValidator endpointValidator,
-                        MetadataServiceGateway metadataServiceGateway) {
+                        ReadableDatasources readableDatasources) {
         this.context = context;
         this.dataService = dataService;
         this.viewService = viewService;
@@ -69,8 +70,8 @@ public class ViewEndpoint {
         this.mariaDbMapper = mariaDbMapper;
         this.analyseService = analyseService;
         this.metadataService = metadataService;
-        this.metadataServiceGateway = metadataServiceGateway;
         this.endpointValidator = endpointValidator;
+        this.readableDatasources = readableDatasources;
     }
 
     @GetMapping
@@ -251,17 +252,9 @@ public class ViewEndpoint {
             size = 10L;
             log.debug("size not set: default to {}", size);
         }
-        final Database database = metadataServiceGateway.getDatabaseById(databaseId);
-        final View view = currentView(database, databaseId, viewId);
-        if (!Boolean.TRUE.equals(view.getIsPublic())) {
-            if (principal == null) {
-                log.error("Failed to get data from view: unauthorized");
-                throw new NotAllowedException("Failed to get data from view: unauthorized");
-            }
-            if (!AuthUtil.isSystem(principal)) {
-                endpointValidator.validateOnlyAccess(database, principal);
-            }
-        }
+        final ViewSnapshot snapshot = readableDatasources.view(Caller.of(principal), databaseId, viewId);
+        final Database database = snapshot.database();
+        final View view = snapshot.view();
         try {
             final HttpHeaders headers = new HttpHeaders();
             if (request.getMethod().equals("HEAD")) {
@@ -332,33 +325,15 @@ public class ViewEndpoint {
             MetadataServiceException, TableMalformedException, DatabaseNotFoundException, ViewNotFoundException,
             NotAllowedException {
         log.debug("endpoint generate view statistic, databaseId={}, viewId={}", databaseId, viewId);
-        final Database database = metadataServiceGateway.getDatabaseById(databaseId);
-        final View view = currentView(database, databaseId, viewId);
-        if (!Boolean.TRUE.equals(view.getIsPublic())) {
-            if (principal == null) {
-                log.error("Failed to get statistic from view: unauthorized");
-                throw new NotAllowedException("Failed to get statistic from view: unauthorized");
-            }
-            if (!AuthUtil.isSystem(principal)) {
-                endpointValidator.validateOnlyAccess(database, principal);
-            }
-        }
+        final ViewSnapshot snapshot = readableDatasources.view(Caller.of(principal), databaseId, viewId);
+        final Database database = snapshot.database();
+        final View view = snapshot.view();
         try {
             return ResponseEntity.ok(tableService.getStatistics(database, view.getId(), view.getInternalName()));
         } catch (SQLException e) {
             log.error("Failed to establish connection to database: {}", e.getMessage());
             throw new DatabaseUnavailableException("Failed to establish connection to database", e);
         }
-    }
-
-    private View currentView(Database database, UUID databaseId, UUID viewId) throws ViewNotFoundException {
-        if (!databaseId.equals(database.getId()) || database.getViews() == null) {
-            throw new ViewNotFoundException("Failed to find view in database");
-        }
-        return database.getViews().stream()
-                .filter(view -> viewId.equals(view.getId()) && databaseId.equals(view.getDatabaseId()))
-                .findFirst()
-                .orElseThrow(() -> new ViewNotFoundException("Failed to find view in database"));
     }
 
 }

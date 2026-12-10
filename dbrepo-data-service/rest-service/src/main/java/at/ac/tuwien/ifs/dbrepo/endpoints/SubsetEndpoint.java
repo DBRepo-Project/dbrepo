@@ -10,13 +10,15 @@ import at.ac.tuwien.ifs.dbrepo.core.exception.*;
 import at.ac.tuwien.ifs.dbrepo.core.mapper.MetadataMapper;
 import at.ac.tuwien.ifs.dbrepo.gateway.MetadataServiceGateway;
 import at.ac.tuwien.ifs.dbrepo.mapper.MariaDbMapper;
+import at.ac.tuwien.ifs.dbrepo.readable.Caller;
+import at.ac.tuwien.ifs.dbrepo.readable.ReadableDatasources;
+import at.ac.tuwien.ifs.dbrepo.readable.SubsetScope;
 import at.ac.tuwien.ifs.dbrepo.service.DataService;
 import at.ac.tuwien.ifs.dbrepo.service.QueryResultStream;
 import at.ac.tuwien.ifs.dbrepo.service.MetadataService;
 import at.ac.tuwien.ifs.dbrepo.service.SubsetService;
 import at.ac.tuwien.ifs.dbrepo.utils.AuthUtil;
 import at.ac.tuwien.ifs.dbrepo.validation.EndpointValidator;
-import at.ac.tuwien.ifs.dbrepo.validation.SubsetAccessValidator;
 import io.micrometer.observation.annotation.Observed;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.headers.Header;
@@ -57,14 +59,15 @@ public class SubsetEndpoint {
     private final MetadataService metadataService;
     private final EndpointValidator endpointValidator;
     private final MetadataServiceGateway metadataServiceGateway;
-    private final SubsetAccessValidator subsetAccessValidator;
+    private final ReadableDatasources readableDatasources;
     private final DSLContext context;
 
     @Autowired
     public SubsetEndpoint(DataService dataService, MariaDbMapper mariaDbMapper,
                           SubsetService subsetService, MetadataMapper metadataMapper,
                           MetadataService metadataService, EndpointValidator endpointValidator,
-                          MetadataServiceGateway metadataServiceGateway, SubsetAccessValidator subsetAccessValidator, DSLContext context) {
+                          MetadataServiceGateway metadataServiceGateway, ReadableDatasources readableDatasources,
+                          DSLContext context) {
         this.dataService = dataService;
         this.mariaDbMapper = mariaDbMapper;
         this.subsetService = subsetService;
@@ -72,7 +75,7 @@ public class SubsetEndpoint {
         this.metadataService = metadataService;
         this.endpointValidator = endpointValidator;
         this.metadataServiceGateway = metadataServiceGateway;
-        this.subsetAccessValidator = subsetAccessValidator;
+        this.readableDatasources = readableDatasources;
         this.context = context;
     }
 
@@ -103,16 +106,7 @@ public class SubsetEndpoint {
             throws DatabaseUnavailableException, DatabaseNotFoundException, RemoteUnavailableException,
             QueryNotFoundException, NotAllowedException, MetadataServiceException, UserNotFoundException {
         log.debug("endpoint find subsets in database, databaseId={}, filterPersisted={}", databaseId, filterPersisted);
-        final Database database = metadataServiceGateway.getDatabaseById(databaseId);
-        if (!database.getIsPublic()) {
-            if (principal == null) {
-                log.error("Failed to list queries: no authentication found");
-                throw new NotAllowedException("Failed to list queries: no authentication found");
-            }
-            if (!AuthUtil.isSystem(principal)) {
-                endpointValidator.validateOnlyAccess(database, principal);
-            }
-        }
+        final Database database = readableDatasources.subsets(Caller.of(principal), databaseId).database();
         final List<QueryDto> queries;
         try {
             queries = subsetService.findAll(database, filterPersisted);
@@ -160,16 +154,7 @@ public class SubsetEndpoint {
             QueryNotFoundException, UserNotFoundException, MetadataServiceException, NotAllowedException {
         log.debug("endpoint find subset in database, databaseId={}, subsetId={}, timestamp={}", databaseId,
                 subsetId, timestamp);
-        final Database database = metadataServiceGateway.getDatabaseById(databaseId);
-        if (!database.getIsPublic()) {
-            if (principal == null) {
-                log.error("Failed to find query: no authentication found");
-                throw new NotAllowedException("Failed to find query: no authentication found");
-            }
-            if (!AuthUtil.isSystem(principal)) {
-                endpointValidator.validateOnlyAccess(database, principal);
-            }
-        }
+        final Database database = readableDatasources.subsets(Caller.of(principal), databaseId).database();
         final QueryDto subset;
         try {
             subset = metadataMapper.subsetToQueryDto(subsetService.findById(database, subsetId));
@@ -260,19 +245,11 @@ public class SubsetEndpoint {
             log.debug("timestamp not set: default to {}", timestamp);
         }
         /* create */
-        final Database database = metadataServiceGateway.getDatabaseById(databaseId);
-        if (!database.getIsPublic()) {
-            if (principal == null) {
-                log.error("Failed to create subset: no authentication found");
-                throw new NotAllowedException("Failed to create subset: no authentication found");
-            }
-            if (!AuthUtil.isSystem(principal)) {
-                endpointValidator.validateOnlyAccess(database, principal);
-            }
-        }
-        subsetAccessValidator.validate(database, data, principal);
-        subsetAccessValidator.validate(database,
-                mariaDbMapper.subsetDtoToNormalizedTimestampedQuery(context, database, data, timestamp), principal);
+        final SubsetScope scope = readableDatasources.subsets(Caller.of(principal), databaseId);
+        final Database database = scope.database();
+        final Instant executedAt = timestamp;
+        scope.requireDraft(data, snapshot ->
+                mariaDbMapper.subsetDtoToNormalizedTimestampedQuery(context, snapshot, data, executedAt));
         try {
             final UUID subsetId = subsetService.create(database, data, timestamp, username);
             return getData(databaseId, subsetId, principal, "application/json", request, timestamp, page, size);
@@ -337,16 +314,8 @@ public class SubsetEndpoint {
         log.debug("endpoint get subset data, databaseId={}, subsetId={}, accept={} page={}, size={}", databaseId,
                 subsetId, accept, page, size);
         endpointValidator.validateDataParams(page, size);
-        final Database database = metadataServiceGateway.getDatabaseById(databaseId);
-        if (!database.getIsPublic()) {
-            if (principal == null) {
-                log.error("Failed to re-execute query: no authentication found");
-                throw new NotAllowedException("Failed to re-execute query: no authentication found");
-            }
-            if (!AuthUtil.isSystem(principal)) {
-                endpointValidator.validateOnlyAccess(database, principal);
-            }
-        }
+        final SubsetScope scope = readableDatasources.subsets(Caller.of(principal), databaseId);
+        final Database database = scope.database();
         log.trace("visibility for database: is_public={}, is_schema_public={}", database.getIsPublic(), database.getIsSchemaPublic());
         /* parameters */
         if (page == null) {
@@ -369,7 +338,7 @@ public class SubsetEndpoint {
             final HttpHeaders headers = new HttpHeaders();
             headers.set("X-Id", "" + subsetId);
             final Subset subset = subsetService.findById(database, subsetId);
-            subsetAccessValidator.validate(database, subset.getQueryNormalized(), principal);
+            scope.requireStored(subset);
             if (request.getMethod().equals("HEAD")) {
                 final SubsetMetadata metadata = subsetService.getMetadata(database, subset.getQueryNormalized());
                 headers.set("X-Count", "" + metadata.getResultCount());

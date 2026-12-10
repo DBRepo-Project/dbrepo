@@ -1,72 +1,55 @@
-package at.ac.tuwien.ifs.dbrepo.validation;
+package at.ac.tuwien.ifs.dbrepo.readable;
 
-import at.ac.tuwien.ifs.dbrepo.core.api.database.query.SubsetDto;
-import at.ac.tuwien.ifs.dbrepo.core.entity.cache.Database;
-import at.ac.tuwien.ifs.dbrepo.core.exception.NotAllowedException;
-import at.ac.tuwien.ifs.dbrepo.utils.AuthUtil;
 import org.jooq.Clause;
+import org.jooq.DSLContext;
 import org.jooq.Name;
 import org.jooq.SQLDialect;
-import org.jooq.Table;
 import org.jooq.Sequence;
-import org.jooq.conf.ParseUnsupportedSyntax;
-import org.jooq.conf.ParseUnknownFunctions;
-import org.jooq.conf.Settings;
+import org.jooq.Table;
 import org.jooq.VisitListener;
+import org.jooq.conf.ParseUnknownFunctions;
+import org.jooq.conf.ParseUnsupportedSyntax;
+import org.jooq.conf.Settings;
 import org.jooq.impl.DSL;
 import org.jooq.impl.DefaultConfiguration;
-import org.springframework.stereotype.Component;
 
-import java.security.Principal;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
-import java.util.UUID;
+import java.util.regex.Pattern;
 
-/** Checks subset sources against a fresh metadata snapshot before any data is read. */
-@Component
-public class SubsetAccessValidator {
+/**
+ * Finds the tables and views a subset query reads from. It understands only the read-only SQL that DBRepo generates
+ * for subsets; anything else is rejected, so that a caller can fail closed.
+ */
+final class SourceExtractor {
 
     private static final Set<String> GROUPS = Set.of("IN", "EXISTS", "AND", "OR", "NOT", "WHERE", "ON", "FROM",
             "JOIN", "SELECT", "DISTINCT", "AS", "UNION", "ALL");
 
-    public void validate(Database database, SubsetDto subset, Principal principal) throws NotAllowedException {
-        if (AuthUtil.isSystem(principal)) {
-            return;
-        }
-        if (subset.getDatasourceIds() == null || subset.getDatasourceIds().isEmpty()) {
-            throw denied();
-        }
-        final Set<UUID> sources = new HashSet<>(subset.getDatasourceIds());
-        if (subset.getJoins() != null) {
-            subset.getJoins().forEach(join -> sources.add(join.getDatasourceId()));
-        }
-        final boolean granted = hasAccess(database, principal);
-        for (UUID source : sources) {
-            final boolean readableTable = database.getTables().stream().anyMatch(table ->
-                    table.getId().equals(source) &&
-                            (Boolean.TRUE.equals(table.getIsPublic()) || granted));
-            final boolean readableView = database.getViews().stream().anyMatch(view ->
-                    view.getId().equals(source) &&
-                            (Boolean.TRUE.equals(view.getIsPublic()) || granted));
-            if (!readableTable && !readableView) {
-                throw denied();
-            }
-        }
+    private static final Pattern TIMESTAMP_LITERAL = Pattern.compile(
+            "'[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{6})?'");
+
+    private static final DSLContext PARSER_DSL = DSL.using(SQLDialect.MARIADB, new Settings()
+            .withParseDialect(SQLDialect.MARIADB)
+            .withParseUnsupportedSyntax(ParseUnsupportedSyntax.FAIL)
+            .withParseUnknownFunctions(ParseUnknownFunctions.FAIL));
+
+    private SourceExtractor() {
     }
 
-    public void validate(Database database, String normalizedQuery, Principal principal) throws NotAllowedException {
-        if (AuthUtil.isSystem(principal)) {
-            return;
-        }
+    /**
+     * @param sql The normalized subset query.
+     * @return The qualified names of every table reference in the query, possibly empty.
+     * @throws IllegalArgumentException The query is missing, cannot be parsed, or uses a clause outside the supported
+     *                                  read-only form.
+     */
+    static Set<Name> sources(String sql) {
         final Set<Name> sources = new HashSet<>();
         try {
-            final var select = DSL.using(SQLDialect.MARIADB, new Settings()
-                    .withParseDialect(SQLDialect.MARIADB)
-                    .withParseUnsupportedSyntax(ParseUnsupportedSyntax.FAIL)
-                    .withParseUnknownFunctions(ParseUnknownFunctions.FAIL)).parser().parseSelect(analysisQuery(normalizedQuery));
+            final var select = PARSER_DSL.parser().parseSelect(analysisQuery(sql));
             final DefaultConfiguration configuration = new DefaultConfiguration();
             configuration.set(SQLDialect.MARIADB);
             configuration.set(VisitListener.onVisitStart(context -> {
@@ -80,79 +63,62 @@ public class SubsetAccessValidator {
                 }
             }));
             DSL.using(configuration).render(select);
+        } catch (IllegalArgumentException e) {
+            throw e;
         } catch (RuntimeException e) {
-            throw denied();
+            throw new IllegalArgumentException("Failed to parse query: " + e.getMessage(), e);
         }
-        if (sources.isEmpty()) {
-            throw denied();
-        }
-        final boolean granted = hasAccess(database, principal);
-        for (Name source : sources) {
-            final String[] parts = source.getName();
-            if (parts.length > 2 || (parts.length == 2 && !parts[0].equals(database.getInternalName()))) {
-                throw denied();
-            }
-            final String name = source.last();
-            // Preserve case: MariaDB table names can be case-sensitive.
-            final boolean readableTable = database.getTables().stream().anyMatch(table ->
-                    table.getInternalName().equals(name) &&
-                            (Boolean.TRUE.equals(table.getIsPublic()) || granted));
-            final boolean readableView = database.getViews().stream().anyMatch(view ->
-                    view.getInternalName().equals(name) &&
-                            (Boolean.TRUE.equals(view.getIsPublic()) || granted));
-            if (!readableTable && !readableView) {
-                throw denied();
-            }
-        }
-    }
-
-    private boolean hasAccess(Database database, Principal principal) {
-        return principal != null && database.getAccesses().stream()
-                .anyMatch(access -> access.getUsername().equals(AuthUtil.getUsername(principal)));
-    }
-
-    private NotAllowedException denied() {
-        return new NotAllowedException("Subset sources are unavailable or not readable");
+        return sources;
     }
 
     /**
      * The OSS parser cannot read MariaDB's temporal clause. Remove only the generated literal form for analysis;
      * execution always uses the original query. Legacy SQL outside this supported read-only subset fails closed.
      */
-    private String analysisQuery(String sql) {
+    private static String analysisQuery(String sql) {
         final List<Token> tokens = tokenize(sql);
-        final StringBuilder analysis = new StringBuilder(sql);
+        StringBuilder analysis = null;
         if (!tokens.isEmpty() && tokens.getLast().text().equals(";")) {
+            analysis = new StringBuilder(sql);
             analysis.setCharAt(tokens.getLast().start(), ' ');
         }
         for (int i = 0; i < tokens.size(); i++) {
             final Token token = tokens.get(i);
+            if (!token.identifier()) {
+                if (token.text().equals("@")) {
+                    throw new IllegalArgumentException("Unsupported query clause");
+                }
+                continue;
+            }
             final String word = token.text().toUpperCase(Locale.ROOT);
             if (word.equals("FOR")) {
                 if (i + 5 >= tokens.size() || !tokens.get(i + 1).text().equalsIgnoreCase("SYSTEM_TIME") ||
                         !tokens.get(i + 2).text().equalsIgnoreCase("AS") ||
                         !tokens.get(i + 3).text().equalsIgnoreCase("OF") ||
                         !tokens.get(i + 4).text().equalsIgnoreCase("TIMESTAMP") ||
-                        !tokens.get(i + 5).text().matches("'[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{6})?'")) {
+                        !TIMESTAMP_LITERAL.matcher(tokens.get(i + 5).text()).matches()) {
                     throw new IllegalArgumentException("Unsupported temporal or locking clause");
+                }
+                if (analysis == null) {
+                    analysis = new StringBuilder(sql);
                 }
                 for (int j = token.start(); j < tokens.get(i + 5).end(); j++) {
                     analysis.setCharAt(j, ' ');
                 }
                 i += 5;
-            } else if (word.equals("INTO") || word.equals("LOCK") || word.equals("@")) {
+            } else if (word.equals("INTO") || word.equals("LOCK")) {
                 throw new IllegalArgumentException("Unsupported query clause");
-            } else if (i + 1 < tokens.size() && tokens.get(i + 1).text().equals("(") && token.identifier()) {
+            } else if (i + 1 < tokens.size() && tokens.get(i + 1).text().equals("(")) {
                 if (!GROUPS.contains(word) ||
                         (i > 0 && tokens.get(i - 1).text().equals("."))) {
                     throw new IllegalArgumentException("Unsupported function");
                 }
             }
         }
-        return analysis.toString();
+        return analysis == null ? sql : analysis.toString();
     }
 
-    private List<Token> tokenize(String sql) {
+    private static List<Token> tokenize(String sql) {
         if (sql == null || sql.isBlank()) {
             throw new IllegalArgumentException("Missing query");
         }

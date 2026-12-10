@@ -1,27 +1,35 @@
-package at.ac.tuwien.ifs.dbrepo.validation;
+package at.ac.tuwien.ifs.dbrepo.readable;
 
+import at.ac.tuwien.ifs.dbrepo.core.entity.cache.AccessType;
 import at.ac.tuwien.ifs.dbrepo.core.entity.cache.Database;
+import at.ac.tuwien.ifs.dbrepo.core.entity.cache.DatabaseAccess;
+import at.ac.tuwien.ifs.dbrepo.core.entity.cache.Subset;
 import at.ac.tuwien.ifs.dbrepo.core.entity.cache.Table;
 import at.ac.tuwien.ifs.dbrepo.core.entity.cache.View;
 import at.ac.tuwien.ifs.dbrepo.core.exception.NotAllowedException;
-import at.ac.tuwien.ifs.dbrepo.core.test.BaseTest;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
-import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
-import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.*;
 
-class SubsetAccessValidatorUnitTest extends BaseTest {
-    private final SubsetAccessValidator validator = new SubsetAccessValidator();
-    private final Database database = Database.builder().id(UUID.randomUUID()).internalName("testdb").accesses(List.of())
+/**
+ * Which sources a stored subset query reads, and which queries are not understood. Each query is judged for an
+ * anonymous caller on a visible database, through {@link SubsetScope#requireStored(Subset)}.
+ */
+class SourceExtractorTest {
+
+    private final Database database = Database.builder().id(UUID.randomUUID()).internalName("testdb").isPublic(true)
+            .accesses(List.of())
             .tables(List.of(table("public_rows", true), table("secret", false), table("Secret", true),
                     table("we`ird", true)))
             .views(List.of(View.builder().id(UUID.randomUUID()).internalName("public_view")
-                    .isPublic(true).query("SELECT * FROM secret").build(),
+                            .isPublic(true).query("SELECT * FROM secret").build(),
                     View.builder().id(UUID.randomUUID()).internalName("private_view")
                             .isPublic(false).query("SELECT * FROM public_rows").build())).build();
 
@@ -42,7 +50,7 @@ class SubsetAccessValidatorUnitTest extends BaseTest {
             "SELECT * FROM Secret;"
     })
     void readableSources_succeed(String query) {
-        assertDoesNotThrow(() -> validator.validate(database, query, null));
+        assertDoesNotThrow(() -> anonymous().requireStored(stored(query)));
     }
 
     @ParameterizedTest
@@ -95,18 +103,51 @@ class SubsetAccessValidatorUnitTest extends BaseTest {
             "SELECT @variable FROM public_rows"
     })
     void unreadableOrUnsupportedSources_fail(String query) {
-        assertThrows(NotAllowedException.class, () -> validator.validate(database, query, null));
+        assertThrows(NotAllowedException.class, () -> anonymous().requireStored(stored(query)));
     }
 
     @Test
-    void databaseGrantDoesNotAllowForeignOrUnknownSources() {
-        database.setAccesses(DATABASE_1_CACHE.getAccesses());
-        assertDoesNotThrow(() -> validator.validate(database, "SELECT * FROM secret", USER_1_PRINCIPAL));
-        assertThrows(NotAllowedException.class, () -> validator.validate(database, "SELECT * FROM other.public_rows", USER_1_PRINCIPAL));
-        assertThrows(NotAllowedException.class, () -> validator.validate(database, "SELECT * FROM missing", USER_1_PRINCIPAL));
+    void databaseAccessDoesNotAllowForeignOrUnknownSources() {
+        database.setAccesses(List.of(DatabaseAccess.builder().username("reader").type(AccessType.READ).build()));
+        final SubsetScope reader = new SubsetScope(new Caller.User("reader"), database);
+        assertDoesNotThrow(() -> reader.requireStored(stored("SELECT * FROM secret")));
+        assertThrows(NotAllowedException.class, () -> reader.requireStored(stored("SELECT * FROM other.public_rows")));
+        assertThrows(NotAllowedException.class, () -> reader.requireStored(stored("SELECT * FROM missing")));
     }
 
-    private Table table(String name, boolean isPublic) {
+    @Test
+    void sources_areTheTableReferences() {
+        assertEquals(Set.of("public_rows", "Secret"),
+                names("SELECT a.id FROM public_rows a JOIN Secret b ON a.id = b.id"));
+        assertEquals(Set.of("public_rows", "secret"),
+                names("SELECT * FROM public_rows WHERE EXISTS (SELECT 1 FROM secret)"));
+        assertEquals(Set.of("testdb.public_rows"), names("SELECT `testdb`.`public_rows`.`id` FROM `testdb`.`public_rows` " +
+                "FOR SYSTEM_TIME AS OF TIMESTAMP '2025-07-01 09:44:47.000000'"));
+        assertEquals(Set.of(), names("SELECT 1"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"SELECT * FROM public_rows garbage garbage", "SELECT SLEEP(1) FROM public_rows",
+            "SELECT * FROM public_rows FOR UPDATE", "SELECT * FROM public_rows -- hidden"})
+    void notUnderstood_isRejected(String query) {
+        assertThrows(IllegalArgumentException.class, () -> SourceExtractor.sources(query));
+    }
+
+    private Set<String> names(String query) {
+        return SourceExtractor.sources(query).stream()
+                .map(name -> String.join(".", name.getName()))
+                .collect(Collectors.toSet());
+    }
+
+    private SubsetScope anonymous() {
+        return new SubsetScope(new Caller.Anonymous(), database);
+    }
+
+    private static Subset stored(String query) {
+        return Subset.builder().queryNormalized(query).build();
+    }
+
+    private static Table table(String name, boolean isPublic) {
         return Table.builder().id(UUID.randomUUID()).internalName(name).isPublic(isPublic).build();
     }
 }
