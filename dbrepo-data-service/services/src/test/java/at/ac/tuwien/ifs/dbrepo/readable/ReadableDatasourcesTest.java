@@ -23,9 +23,12 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.userdetails.User;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -354,6 +357,29 @@ class ReadableDatasourcesTest {
         final ReadableDatasources confused = new ReadableDatasources(id -> other);
         assertThrows(TableNotFoundException.class, () -> confused.table(new Caller.SystemUser(), otherId, TABLE_ID));
         assertThrows(ViewNotFoundException.class, () -> confused.view(new Caller.SystemUser(), otherId, VIEW_ID));
+        assertThrows(DatabaseNotFoundException.class, () -> confused.subsets(new Caller.SystemUser(), otherId));
+    }
+
+    @Test
+    void missingAccessesOrSources_failClosed() throws Exception {
+        final Database noAccesses = database(false, false);
+        noAccesses.setAccesses(null);
+        databases.put(noAccesses);
+        final Caller reader = new Caller.User("reader");
+        assertThrows(NotAllowedException.class, () -> readable.table(reader, DATABASE_ID, TABLE_ID));
+        assertThrows(NotAllowedException.class, () -> readable.view(reader, DATABASE_ID, VIEW_ID));
+        assertThrows(NotAllowedException.class, () -> readable.subsets(reader, DATABASE_ID));
+
+        final Database noSources = database(true, true);
+        noSources.setTables(null);
+        noSources.setViews(null);
+        databases.put(noSources);
+        final SubsetScope scope = readable.subsets(reader, DATABASE_ID);
+        assertThrows(NotAllowedException.class, () -> scope.requireDraft(draft(TABLE_ID), db -> "SELECT * FROM `rows`"));
+        assertThrows(NotAllowedException.class, () -> scope.requireStored(stored(STORED_QUERY)));
+
+        final SubsetDto nullSourceId = SubsetDto.builder().datasourceIds(Collections.singleton(null)).columns(Set.of()).build();
+        assertThrows(NotAllowedException.class, () -> scope.requireDraft(nullSourceId, db -> "SELECT * FROM `rows`"));
     }
 
     @Test
@@ -376,6 +402,8 @@ class ReadableDatasourcesTest {
         assertEquals(new Caller.Anonymous(), Caller.of(null));
         assertEquals(new Caller.User("reader"), Caller.of(principal("reader")));
         assertEquals(new Caller.SystemUser(), Caller.of(principal("admin", "system")));
+        final Jwt withoutUsername = Jwt.withTokenValue("token").header("alg", "RS256").subject("client").build();
+        assertEquals(new Caller.Anonymous(), Caller.of(new JwtAuthenticationToken(withoutUsername)));
     }
 
     private static UsernamePasswordAuthenticationToken principal(String username, String... roles) {

@@ -6,6 +6,7 @@ import at.ac.tuwien.ifs.dbrepo.core.entity.cache.Table;
 import at.ac.tuwien.ifs.dbrepo.core.entity.cache.View;
 
 import java.util.List;
+import java.util.function.Predicate;
 
 /**
  * The one rule that decides whether a datasource is readable. It is pure: it reads only its arguments.
@@ -26,9 +27,31 @@ final class ReadableRule {
      * @return {@code true} when the caller may read the target.
      */
     static boolean decide(Caller caller, Database database, Target target) {
-        if (Boolean.TRUE.equals(target.transparency())) {
-            return true;
-        }
+        return Boolean.TRUE.equals(target.transparency()) || isPrivileged(caller, database);
+    }
+
+    /**
+     * Evaluates the caller-and-database half of the rule lazily and at most once, so checking multiple sources in the
+     * same database snapshot does not rescan {@link Database#getAccesses()}.
+     */
+    static Predicate<Target> forDatabase(Caller caller, Database database) {
+        return new Predicate<>() {
+            private Boolean privileged;
+
+            @Override
+            public boolean test(Target target) {
+                if (Boolean.TRUE.equals(target.transparency())) {
+                    return true;
+                }
+                if (privileged == null) {
+                    privileged = isPrivileged(caller, database);
+                }
+                return privileged;
+            }
+        };
+    }
+
+    private static boolean isPrivileged(Caller caller, Database database) {
         return switch (caller) {
             case Caller.SystemUser() -> true;
             case Caller.Anonymous() -> false;
@@ -37,36 +60,25 @@ final class ReadableRule {
     }
 
     private static boolean holdsAccess(List<DatabaseAccess> accesses, String username) {
-        return accesses.stream()
-                .anyMatch(access -> access.getUsername().equals(username));
+        return accesses != null && username != null && accesses.stream()
+                .anyMatch(access -> access != null && username.equals(access.getUsername()));
     }
 
     /**
      * What is read: the database itself (for the Query Store), or one of its tables or views.
      */
-    sealed interface Target {
-
-        Boolean transparency();
+    record Target(Boolean transparency) {
 
         static Target of(Database database) {
-            return new OfDatabase(database.getIsPublic());
+            return new Target(database.getIsPublic());
         }
 
         static Target of(Table table) {
-            return new OfTable(table.getIsPublic());
+            return new Target(table.getIsPublic());
         }
 
         static Target of(View view) {
-            return new OfView(view.getIsPublic());
-        }
-
-        record OfDatabase(Boolean transparency) implements Target {
-        }
-
-        record OfTable(Boolean transparency) implements Target {
-        }
-
-        record OfView(Boolean transparency) implements Target {
+            return new Target(view.getIsPublic());
         }
     }
 }

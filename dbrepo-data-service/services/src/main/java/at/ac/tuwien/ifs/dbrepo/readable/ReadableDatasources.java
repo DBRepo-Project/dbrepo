@@ -81,6 +81,9 @@ public class ReadableDatasources {
     public SubsetScope subsets(Caller caller, UUID databaseId) throws DatabaseNotFoundException,
             RemoteUnavailableException, MetadataServiceException, NotAllowedException {
         final Database database = currentDatabases.current(databaseId);
+        if (!databaseId.equals(database.getId())) {
+            throw new DatabaseNotFoundException("Failed to find database");
+        }
         if (!ReadableRule.decide(caller, database, ReadableRule.Target.of(database))) {
             log.error("Subsets of database {} are not readable by {}", databaseId, caller);
             throw new NotAllowedException("Subsets are not readable");

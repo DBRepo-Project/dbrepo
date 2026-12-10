@@ -1,6 +1,7 @@
 package at.ac.tuwien.ifs.dbrepo.readable;
 
 import org.jooq.Clause;
+import org.jooq.DSLContext;
 import org.jooq.Name;
 import org.jooq.SQLDialect;
 import org.jooq.Sequence;
@@ -17,6 +18,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 /**
  * Finds the tables and views a subset query reads from. It understands only the read-only SQL that DBRepo generates
@@ -26,6 +28,14 @@ final class SourceExtractor {
 
     private static final Set<String> GROUPS = Set.of("IN", "EXISTS", "AND", "OR", "NOT", "WHERE", "ON", "FROM",
             "JOIN", "SELECT", "DISTINCT", "AS", "UNION", "ALL");
+
+    private static final Pattern TIMESTAMP_LITERAL = Pattern.compile(
+            "'[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{6})?'");
+
+    private static final DSLContext PARSER_DSL = DSL.using(SQLDialect.MARIADB, new Settings()
+            .withParseDialect(SQLDialect.MARIADB)
+            .withParseUnsupportedSyntax(ParseUnsupportedSyntax.FAIL)
+            .withParseUnknownFunctions(ParseUnknownFunctions.FAIL));
 
     private SourceExtractor() {
     }
@@ -39,10 +49,7 @@ final class SourceExtractor {
     static Set<Name> sources(String sql) {
         final Set<Name> sources = new HashSet<>();
         try {
-            final var select = DSL.using(SQLDialect.MARIADB, new Settings()
-                    .withParseDialect(SQLDialect.MARIADB)
-                    .withParseUnsupportedSyntax(ParseUnsupportedSyntax.FAIL)
-                    .withParseUnknownFunctions(ParseUnknownFunctions.FAIL)).parser().parseSelect(analysisQuery(sql));
+            final var select = PARSER_DSL.parser().parseSelect(analysisQuery(sql));
             final DefaultConfiguration configuration = new DefaultConfiguration();
             configuration.set(SQLDialect.MARIADB);
             configuration.set(VisitListener.onVisitStart(context -> {
@@ -70,35 +77,45 @@ final class SourceExtractor {
      */
     private static String analysisQuery(String sql) {
         final List<Token> tokens = tokenize(sql);
-        final StringBuilder analysis = new StringBuilder(sql);
+        StringBuilder analysis = null;
         if (!tokens.isEmpty() && tokens.getLast().text().equals(";")) {
+            analysis = new StringBuilder(sql);
             analysis.setCharAt(tokens.getLast().start(), ' ');
         }
         for (int i = 0; i < tokens.size(); i++) {
             final Token token = tokens.get(i);
+            if (!token.identifier()) {
+                if (token.text().equals("@")) {
+                    throw new IllegalArgumentException("Unsupported query clause");
+                }
+                continue;
+            }
             final String word = token.text().toUpperCase(Locale.ROOT);
             if (word.equals("FOR")) {
                 if (i + 5 >= tokens.size() || !tokens.get(i + 1).text().equalsIgnoreCase("SYSTEM_TIME") ||
                         !tokens.get(i + 2).text().equalsIgnoreCase("AS") ||
                         !tokens.get(i + 3).text().equalsIgnoreCase("OF") ||
                         !tokens.get(i + 4).text().equalsIgnoreCase("TIMESTAMP") ||
-                        !tokens.get(i + 5).text().matches("'[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{6})?'")) {
+                        !TIMESTAMP_LITERAL.matcher(tokens.get(i + 5).text()).matches()) {
                     throw new IllegalArgumentException("Unsupported temporal or locking clause");
+                }
+                if (analysis == null) {
+                    analysis = new StringBuilder(sql);
                 }
                 for (int j = token.start(); j < tokens.get(i + 5).end(); j++) {
                     analysis.setCharAt(j, ' ');
                 }
                 i += 5;
-            } else if (word.equals("INTO") || word.equals("LOCK") || word.equals("@")) {
+            } else if (word.equals("INTO") || word.equals("LOCK")) {
                 throw new IllegalArgumentException("Unsupported query clause");
-            } else if (i + 1 < tokens.size() && tokens.get(i + 1).text().equals("(") && token.identifier()) {
+            } else if (i + 1 < tokens.size() && tokens.get(i + 1).text().equals("(")) {
                 if (!GROUPS.contains(word) ||
                         (i > 0 && tokens.get(i - 1).text().equals("."))) {
                     throw new IllegalArgumentException("Unsupported function");
                 }
             }
         }
-        return analysis.toString();
+        return analysis == null ? sql : analysis.toString();
     }
 
     private static List<Token> tokenize(String sql) {

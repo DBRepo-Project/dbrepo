@@ -3,6 +3,8 @@ package at.ac.tuwien.ifs.dbrepo.readable;
 import at.ac.tuwien.ifs.dbrepo.core.api.database.query.SubsetDto;
 import at.ac.tuwien.ifs.dbrepo.core.entity.cache.Database;
 import at.ac.tuwien.ifs.dbrepo.core.entity.cache.Subset;
+import at.ac.tuwien.ifs.dbrepo.core.entity.cache.Table;
+import at.ac.tuwien.ifs.dbrepo.core.entity.cache.View;
 import at.ac.tuwien.ifs.dbrepo.core.exception.ColumnNotFoundException;
 import at.ac.tuwien.ifs.dbrepo.core.exception.ImageNotFoundException;
 import at.ac.tuwien.ifs.dbrepo.core.exception.NotAllowedException;
@@ -10,8 +12,10 @@ import lombok.extern.slf4j.Slf4j;
 import org.jooq.Name;
 
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Predicate;
 
 /**
  * The subsets of one database that a caller may browse in the Query Store. It holds the snapshot that admitted the
@@ -22,10 +26,12 @@ public final class SubsetScope {
 
     private final Caller caller;
     private final Database database;
+    private final Predicate<ReadableRule.Target> readable;
 
     SubsetScope(Caller caller, Database database) {
         this.caller = caller;
         this.database = database;
+        this.readable = ReadableRule.forDatabase(caller, database);
     }
 
     /**
@@ -73,14 +79,18 @@ public final class SubsetScope {
         if (draft.getJoins() != null) {
             draft.getJoins().forEach(join -> sources.add(join.getDatasourceId()));
         }
+        final List<Table> tables = database.getTables() == null ? List.of() : database.getTables();
+        final List<View> views = database.getViews() == null ? List.of() : database.getViews();
         for (UUID source : sources) {
-            final boolean readableTable = database.getTables().stream().anyMatch(table ->
-                    table.getId().equals(source) &&
-                            ReadableRule.decide(caller, database, ReadableRule.Target.of(table)));
-            final boolean readableView = database.getViews().stream().anyMatch(view ->
-                    view.getId().equals(source) &&
-                            ReadableRule.decide(caller, database, ReadableRule.Target.of(view)));
-            if (!readableTable && !readableView) {
+            if (source == null) {
+                throw refused("source is missing");
+            }
+            final boolean readableSource =
+                    tables.stream().anyMatch(table ->
+                            source.equals(table.getId()) && readable.test(ReadableRule.Target.of(table))) ||
+                    views.stream().anyMatch(view ->
+                            source.equals(view.getId()) && readable.test(ReadableRule.Target.of(view)));
+            if (!readableSource) {
                 throw refused("source " + source + " is unknown or not readable");
             }
         }
@@ -99,6 +109,8 @@ public final class SubsetScope {
         if (sources.isEmpty()) {
             throw refused("query reads no source");
         }
+        final List<Table> tables = database.getTables() == null ? List.of() : database.getTables();
+        final List<View> views = database.getViews() == null ? List.of() : database.getViews();
         for (Name source : sources) {
             final String[] parts = source.getName();
             if (parts.length > 2 || (parts.length == 2 && !parts[0].equals(database.getInternalName()))) {
@@ -106,13 +118,12 @@ public final class SubsetScope {
             }
             final String name = source.last();
             // Preserve case: MariaDB table names can be case-sensitive.
-            final boolean readableTable = database.getTables().stream().anyMatch(table ->
-                    table.getInternalName().equals(name) &&
-                            ReadableRule.decide(caller, database, ReadableRule.Target.of(table)));
-            final boolean readableView = database.getViews().stream().anyMatch(view ->
-                    view.getInternalName().equals(name) &&
-                            ReadableRule.decide(caller, database, ReadableRule.Target.of(view)));
-            if (!readableTable && !readableView) {
+            final boolean readableSource =
+                    tables.stream().anyMatch(table ->
+                            name.equals(table.getInternalName()) && readable.test(ReadableRule.Target.of(table))) ||
+                    views.stream().anyMatch(view ->
+                            name.equals(view.getInternalName()) && readable.test(ReadableRule.Target.of(view)));
+            if (!readableSource) {
                 throw refused("source " + name + " is unknown or not readable");
             }
         }
