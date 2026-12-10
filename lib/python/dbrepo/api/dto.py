@@ -3,9 +3,10 @@ from __future__ import annotations
 import datetime
 from dataclasses import field
 from enum import Enum
-from typing import Dict, List, Optional, Annotated
+from typing import Dict, List, Optional, Annotated, Literal
 
-from pydantic import BaseModel, PlainSerializer, model_validator, field_validator
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, PlainSerializer, model_validator, field_validator
+from pydantic.alias_generators import to_camel
 
 Timestamp = Annotated[
     datetime.datetime, PlainSerializer(lambda v: v.strftime('%Y-%m-%dT%H:%M:%S.%f')[:-3] + 'Z', return_type=str)
@@ -88,33 +89,113 @@ class UpdateView(BaseModel):
     is_schema_public: bool
 
 
-class DataSynchronisationResult(BaseModel):
-    status: str
-    pages: int
-    tuples: int
-    replica_writes: int
-
-    @model_validator(mode="before")
-    @classmethod
-    def normalize_replica_writes(cls, data):
-        if isinstance(data, dict) and "replicaWrites" in data and "replica_writes" not in data:
-            data["replica_writes"] = data["replicaWrites"]
-        return data
+class AddDatabaseReplica(BaseModel):
+    replica_url: str
 
 
-class DatabaseSynchronisationResult(BaseModel):
-    status: str
+class ReplicationQueued(BaseModel):
+    status: Literal["queued"]
+
+
+class QueuedDataSynchronisation(ReplicationQueued):
+    jobs: List[str]
+
+
+class QueuedDatabaseSynchronisation(QueuedDataSynchronisation):
     tables: int
+
+
+class DataSynchronisationResult(BaseModel):
+    """Result returned by older sites that complete synchronisation inline."""
+    status: str
     pages: int
     tuples: int
-    replica_writes: int
+    replica_writes: int = Field(validation_alias=AliasChoices("replica_writes", "replicaWrites"))
 
-    @model_validator(mode="before")
-    @classmethod
-    def normalize_replica_writes(cls, data):
-        if isinstance(data, dict) and "replicaWrites" in data and "replica_writes" not in data:
-            data["replica_writes"] = data["replicaWrites"]
-        return data
+
+class DatabaseSynchronisationResult(DataSynchronisationResult):
+    tables: int
+
+
+class _ReplicationResponse(BaseModel):
+    """Replication services use camelCase on the wire."""
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+
+class ReplicationOutboxEntry(_ReplicationResponse):
+    id: str
+    operation_type: str
+    status: str
+    target_site_url: str
+    http_method: str
+    local_database_id: Optional[str] = None
+    local_table_id: Optional[str] = None
+    remote_database_id: Optional[str] = None
+    remote_table_id: Optional[str] = None
+    payload_json: str
+    dependencies: Optional[List[str]] = None
+    attempts: int
+    last_error: Optional[str] = None
+    created_at: Optional[datetime.datetime] = None
+    updated_at: Optional[datetime.datetime] = None
+    next_attempt_at: Optional[datetime.datetime] = None
+    cancelled_at: Optional[datetime.datetime] = None
+    cancelled_by: Optional[str] = None
+    cancellation_reason: Optional[str] = None
+
+
+class ReplicationCancellation(BaseModel):
+    reason: str = Field(min_length=1, max_length=2000)
+
+
+class ReplicationTransportSelection(BaseModel):
+    site: str
+    transport: Literal["REST", "RABBITMQ"]
+
+
+class ReplicationTransportRoute(_ReplicationResponse):
+    database_id: str
+    site: str
+    transport: str
+    remote_database_id: Optional[str] = None
+
+
+class ReplicationTransports(_ReplicationResponse):
+    sites: List[str]
+    rabbitmq_sites: List[str]
+    routes: List[ReplicationTransportRoute]
+
+
+class ReplicationOwner(BaseModel):
+    site_url: str
+    issuer: str
+    subject: str
+    username: str
+
+
+class ReplicationAccess(BaseModel):
+    database_id: str
+    database_name: str
+    creation_location: Optional[str] = None
+    origin_owner: Optional[ReplicationOwner] = None
+    status: str
+    local_username: Optional[str] = None
+
+
+class ReplicationAccessMapping(BaseModel):
+    local_username: str
+
+
+class ReplicationJournalEvent(BaseModel):
+    method: str
+    payload: dict
+
+
+class ReplicationJournal(_ReplicationResponse):
+    through: int
+    legacy_through: int
+    next_after: int
+    events: List[ReplicationJournalEvent]
 
 
 class ReplicationServiceHealth(BaseModel):
@@ -890,6 +971,7 @@ class View(BaseModel):
     initial_view: bool
     columns: List[ViewColumn]
     identifiers: List[Identifier] = field(default_factory=list)
+    creation_location: Optional[str] = None
 
 
 class CreateView(BaseModel):
@@ -1259,6 +1341,8 @@ class Query(BaseModel):
     query_normalized: str
     result_number: Optional[int] = None
     identifiers: List[IdentifierBrief] = field(default_factory=list)
+    creation_location: Optional[str] = None
+    replication_revision: Optional[int] = None
 
     @field_validator("identifiers", mode="before")
     @classmethod
@@ -1425,6 +1509,8 @@ class DatabaseBrief(BaseModel):
     identifiers: Optional[List[IdentifierBrief]] = field(default_factory=list)
     preview_image: Optional[str] = None
     description: Optional[str] = None
+    replica_urls: Optional[Dict[str, Optional[str]]] = None
+    creation_location: Optional[str] = None
 
 
 class Database(BaseModel):
@@ -1449,6 +1535,7 @@ class Database(BaseModel):
     exchange_name: Optional[str] = None
     replica_urls: Optional[Dict[str, Optional[str]]] = None
     creation_location: Optional[str] = None
+    replica_private: Optional[bool] = None
 
 
 class Unique(BaseModel):

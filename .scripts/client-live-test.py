@@ -593,21 +593,25 @@ c.publish_dataframe(v['key'],pd.DataFrame([{'id':5,'value':50,'label':'amqp-fram
              fixture['local_database'], fixture['peer_table']), reason=reason, check=lambda ids: (
                  ids.local_table_id == fixture['local_table'] and ids.replica_table_id == fixture['peer_table']))
 
-        def get(path, **kwargs):
-            return self.http('GET', path, role='system', **kwargs).json()
-        step('replication.transports', lambda: get('/api/replication/transports'), reason=reason,
-             check=lambda value: isinstance(value, dict) and all(isinstance(value.get(k), list)
-                 for k in ('sites', 'routes', 'rabbitmqSites')))
+        step('replication.outbox', lambda: call('get_replication_outbox'), reason=reason,
+             check=lambda entries: isinstance(entries, list) and all(row.attempts >= 0 for row in entries))
+        step('replication.transports', lambda: call('get_replication_transports'), reason=reason,
+             check=lambda value: isinstance(value, dto.ReplicationTransports))
+
         def mapped(records):
-            if not isinstance(records, list) or any(row.get('status') not in ('MAPPED', 'PENDING') for row in records):
+            if not isinstance(records, list) or any(row.status not in ('MAPPED', 'PENDING') for row in records):
                 return False
-            return not fixture['receiver'] or any(row.get('database_id') == fixture['local_database']
-                and row['status'] == 'MAPPED' for row in records)
-        step('replication.access', lambda: get('/api/v1/database/replication-access'), reason=reason, check=mapped)
-        step('replication.access.pending', lambda: get('/api/v1/database/replication-access/pending'), reason=reason,
-             check=lambda records: isinstance(records, list) and all(row.get('status') == 'PENDING' for row in records))
-        step('replication.export.deleted_roundtrip', lambda: get('/api/v1/database/' + fixture['local_database']
-             + '/table/' + fixture['local_table'] + '/data/replicate', params={'page': 0, 'size': 10}), reason=reason,
+            return not fixture['receiver'] or any(row.database_id == fixture['local_database']
+                and row.status == 'MAPPED' for row in records)
+        step('replication.access', lambda: call('get_replication_access'), reason=reason, check=mapped)
+        step('replication.access.pending', lambda: call('get_pending_replication_access'), reason=reason,
+             check=lambda records: isinstance(records, list) and all(row.status == 'PENDING' for row in records))
+
+        step('replication.journal', lambda: call('get_replication_journal', fixture['local_database'], 0, None, 1),
+             reason=reason, check=lambda page: len(page.events) <= 1 and 0 <= page.next_after <= page.through)
+        step('replication.export.deleted_roundtrip', lambda: self.http('GET', '/api/v1/database/'
+             + fixture['local_database'] + '/table/' + fixture['local_table'] + '/data/replicate',
+             role='system', params={'page': 0, 'size': 10}).json(), reason=reason,
              check=lambda result: isinstance(result, dict) and result.get('tuples') == [])
 
     def search_steps(self, step, dp):

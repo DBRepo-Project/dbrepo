@@ -1,5 +1,6 @@
 package at.ac.tuwien.ifs.dbrepo.endpoint;
 
+import at.ac.tuwien.ifs.dbrepo.config.JacksonConfig;
 import at.ac.tuwien.ifs.dbrepo.core.entity.cache.Database;
 import at.ac.tuwien.ifs.dbrepo.core.exception.DatabaseNotFoundException;
 import at.ac.tuwien.ifs.dbrepo.core.exception.MetadataServiceException;
@@ -10,6 +11,7 @@ import at.ac.tuwien.ifs.dbrepo.service.MetadataService;
 import at.ac.tuwien.ifs.dbrepo.service.ReplicationService;
 import at.ac.tuwien.ifs.dbrepo.service.outbox.TupleReplicationOutboxEntry;
 import at.ac.tuwien.ifs.dbrepo.service.outbox.TupleReplicationOutboxStatus;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -26,6 +28,7 @@ import java.util.Map;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -48,7 +51,7 @@ public class ReplicationOutboxEndpointUnitTest extends BaseTest {
 
     @Test
     public void list_succeeds() throws RemoteUnavailableException, MetadataServiceException,
-            DatabaseNotFoundException, SQLException {
+            DatabaseNotFoundException, SQLException, JsonProcessingException {
         final Database database = DATABASE_3_CACHE;
         final List<TupleReplicationOutboxEntry> entries = List.of(entry(database.getId()));
         when(metadataService.getDatabase(database.getId()))
@@ -60,6 +63,11 @@ public class ReplicationOutboxEndpointUnitTest extends BaseTest {
 
         assertEquals(HttpStatus.OK, response.getStatusCode());
         assertSame(entries, response.getBody());
+        final var mapper = new JacksonConfig().objectMapper();
+        final var json = mapper.readTree(mapper.writeValueAsString(response.getBody())).get(0);
+        assertEquals("POST", json.get("httpMethod").asText());
+        assertFalse(json.has("claimToken"));
+        assertEquals(database.getId().toString(), json.get("databaseId").asText());
         verify(replicationService).findOutboxEntries(database);
     }
 
@@ -102,6 +110,7 @@ public class ReplicationOutboxEndpointUnitTest extends BaseTest {
                 .databaseId(databaseId)
                 .tableId(TABLE_8_ID)
                 .httpMethod(HttpMethod.POST)
+                .claimToken(UUID.randomUUID())
                 .payloadJson("{}")
                 .status(TupleReplicationOutboxStatus.PENDING)
                 .attempts(0)

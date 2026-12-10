@@ -1188,6 +1188,45 @@
       "/api/v1/database/{id}/metadata/table",
       "/api/v1/database/{id}/metadata/view"
     ],
+    "add_database_replica": [
+      "/api/v1/database/{id}/replicas"
+    ],
+    "restrict_database_replica": [
+      "/api/v1/database/{id}/replica/privacy"
+    ],
+    "get_replication_transports": [
+      "/api/replication/transports"
+    ],
+    "update_replication_transport": [
+      "/api/replication/transports/{id}"
+    ],
+    "get_replication_access": [
+      "/api/v1/database/replication-access"
+    ],
+    "get_pending_replication_access": [
+      "/api/v1/database/replication-access/pending"
+    ],
+    "map_replication_access": [
+      "/api/v1/database/{id}/replication-access"
+    ],
+    "reconcile_replication_access": [
+      "/api/v1/database/{id}/replication-access/reconcile"
+    ],
+    "get_replication_outbox": [
+      "/api/replication/outbox"
+    ],
+    "retry_replication_outbox": [
+      "/api/replication/outbox/retry"
+    ],
+    "retry_replication_outbox_entry": [
+      "/api/replication/outbox/{id}/retry"
+    ],
+    "cancel_replication_outbox_entry": [
+      "/api/replication/outbox/{id}/cancel"
+    ],
+    "get_replication_journal": [
+      "/api/v1/database/{id}/replication/journal"
+    ],
     "get_replication_status": [
       "/api/replication/status"
     ],
