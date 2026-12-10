@@ -54,18 +54,6 @@
                     </annotationProcessorPaths>
                 </configuration>
             </plugin>
-            <!-- share test adapters, such as the in-memory current databases, with the rest-service tests -->
-            <plugin>
-                <groupId>org.apache.maven.plugins</groupId>
-                <artifactId>maven-jar-plugin</artifactId>
-                <executions>
-                    <execution>
-                        <goals>
-                            <goal>test-jar</goal>
-                        </goals>
-                    </execution>
-                </executions>
-            </plugin>
         </plugins>
     </build>
 

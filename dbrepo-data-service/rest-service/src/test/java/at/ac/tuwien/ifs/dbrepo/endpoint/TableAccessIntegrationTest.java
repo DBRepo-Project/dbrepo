@@ -15,6 +15,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import at.ac.tuwien.ifs.dbrepo.core.entity.cache.Table;
 import at.ac.tuwien.ifs.dbrepo.core.exception.NotAllowedException;
+import at.ac.tuwien.ifs.dbrepo.core.exception.RemoteUnavailableException;
 import at.ac.tuwien.ifs.dbrepo.service.MetadataService;
 import java.security.Principal;
 import java.util.UUID;
@@ -59,6 +60,36 @@ class TableAccessIntegrationTest extends BaseTest {
         current = DATABASE_1_CACHE;
         when(gateway.getDatabaseById(DATABASE_1_ID)).thenAnswer(invocation -> current);
         when(gateway.getTableById(DATABASE_1_ID, TABLE_2_ID)).thenReturn(TABLE_2_CACHE);
+    }
+
+    @Test
+    void revokedGrantCannotReadWithWarmCache() throws Exception {
+        warm();
+        Table privateTable = Table.builder().id(TABLE_2_ID).databaseId(DATABASE_1_ID).internalName(TABLE_2_INTERNAL_NAME)
+                .isPublic(false).build();
+        current = snapshot(privateTable, List.of(DATABASE_1_USER_3_WRITE_ALL_ACCESS_CACHE));
+        for (String format : List.of("json", "csv", "head", "statistic", "history")) {
+            clearInvocations(gateway, tableService);
+            assertThrows(NotAllowedException.class, () -> read(format, USER_2_PRINCIPAL));
+            verify(gateway, times(1)).getDatabaseById(DATABASE_1_ID);
+            verifyNoMoreInteractions(gateway);
+            verifyNoInteractions(tableService);
+        }
+        assertTrue(databases.findById(DATABASE_1_ID).orElseThrow().getAccesses().stream()
+                .anyMatch(access -> USER_2_USERNAME.equals(access.getUsername())));
+    }
+
+    @Test
+    void currentMetadataFailureDoesNotFallBackToCache() throws Exception {
+        warm();
+        when(gateway.getDatabaseById(DATABASE_1_ID)).thenThrow(new RemoteUnavailableException("unavailable"));
+        for (String format : List.of("json", "csv", "head", "statistic", "history")) {
+            clearInvocations(gateway, tableService);
+            assertThrows(RemoteUnavailableException.class, () -> read(format, USER_2_PRINCIPAL));
+            verify(gateway, times(1)).getDatabaseById(DATABASE_1_ID);
+            verifyNoMoreInteractions(gateway);
+            verifyNoInteractions(tableService);
+        }
     }
 
     @ParameterizedTest
@@ -157,6 +188,10 @@ class TableAccessIntegrationTest extends BaseTest {
     }
 
     private String read(String format, Principal principal) throws Exception {
+        if (format.equals("history")) {
+            assertEquals(200, endpoint.getHistory(DATABASE_1_ID, TABLE_2_ID, null, principal).getStatusCode().value());
+            return "";
+        }
         if (format.equals("statistic")) {
             assertEquals(200, endpoint.getStatistic(DATABASE_1_ID, TABLE_2_ID, principal).getStatusCode().value());
             return "";

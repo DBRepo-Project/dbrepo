@@ -1,6 +1,5 @@
 package at.ac.tuwien.ifs.dbrepo.mvc;
 
-import at.ac.tuwien.ifs.dbrepo.config.RedisContainerConfig;
 import at.ac.tuwien.ifs.dbrepo.core.entity.cache.Database;
 import at.ac.tuwien.ifs.dbrepo.core.entity.cache.Table;
 import at.ac.tuwien.ifs.dbrepo.core.entity.cache.View;
@@ -15,8 +14,6 @@ import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.RequestBuilder;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.util.List;
 import java.util.UUID;
@@ -33,16 +30,12 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  */
 @AutoConfigureMockMvc
 @SpringBootTest
-@Testcontainers
 public class ReadableRoutesMvcTest extends BaseTest {
 
     private static final UUID DATABASE_ID = UUID.randomUUID();
     private static final UUID TABLE_ID = UUID.randomUUID();
     private static final UUID VIEW_ID = UUID.randomUUID();
     private static final UUID SUBSET_ID = UUID.randomUUID();
-
-    @Container
-    private static RedisContainerConfig.CustomRedisContainer redisContainer = RedisContainerConfig.getContainer();
 
     @MockitoBean
     private MetadataServiceGateway metadataServiceGateway;
