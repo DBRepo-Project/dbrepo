@@ -27,8 +27,9 @@ final class TupleSql {
         final StringBuilder names = new StringBuilder();
         final StringBuilder placeholders = new StringBuilder();
         for (Map.Entry<String, Object> entry : entries(data)) {
-            parameters.add(TupleValues.parse(column(table, entry.getKey()), entry.getValue()));
-            names.append(names.isEmpty() ? "" : ", ").append(identifier(entry.getKey()));
+            final Column column = column(table, entry.getKey());
+            parameters.add(TupleValues.parse(column, entry.getValue()));
+            names.append(names.isEmpty() ? "" : ", ").append(identifier(column.getInternalName()));
             placeholders.append(placeholders.isEmpty() ? "" : ", ").append("?");
         }
         final String sql = "INSERT INTO " + target(database, table) + " (" + names + ") VALUES (" + placeholders
@@ -47,8 +48,9 @@ final class TupleSql {
         final List<TupleParameter> parameters = new ArrayList<>();
         final StringBuilder assignments = new StringBuilder();
         for (Map.Entry<String, Object> entry : entries(data)) {
-            parameters.add(TupleValues.parse(column(table, entry.getKey()), entry.getValue()));
-            assignments.append(assignments.isEmpty() ? "" : ", ").append(identifier(entry.getKey())).append(" = ?");
+            final Column column = column(table, entry.getKey());
+            parameters.add(TupleValues.parse(column, entry.getValue()));
+            assignments.append(assignments.isEmpty() ? "" : ", ").append(identifier(column.getInternalName())).append(" = ?");
         }
         final String sql = "UPDATE " + target(database, table) + " SET " + assignments + " WHERE "
                 + where(table, keys, parameters) + ";";
@@ -70,7 +72,7 @@ final class TupleSql {
         final StringBuilder where = new StringBuilder();
         for (Map.Entry<String, Object> entry : entries(keys)) {
             final Column column = column(table, entry.getKey());
-            where.append(where.isEmpty() ? "" : " AND ").append(identifier(entry.getKey()));
+            where.append(where.isEmpty() ? "" : " AND ").append(identifier(column.getInternalName()));
             if (entry.getValue() == null) {
                 where.append(" IS NULL");
             } else {

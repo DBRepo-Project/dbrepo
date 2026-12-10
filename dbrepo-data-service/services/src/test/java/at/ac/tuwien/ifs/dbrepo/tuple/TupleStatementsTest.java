@@ -56,8 +56,11 @@ class TupleStatementsTest {
     }
 
     private static Map<String, Object> values(Object... pairs) {
+        if (pairs.length % 2 != 0) {
+            throw new IllegalArgumentException("Expected key-value pairs");
+        }
         final Map<String, Object> values = new LinkedHashMap<>();
-        for (int i = 0; i < pairs.length; i += 2) {
+        for (int i = 0; i + 1 < pairs.length; i += 2) {
             values.put((String) pairs[i], pairs[i + 1]);
         }
         return values;
