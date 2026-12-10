@@ -1,5 +1,8 @@
 package at.ac.tuwien.ifs.dbrepo.service.outbox;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.databind.annotation.JsonSerialize;
+import com.fasterxml.jackson.databind.ser.std.ToStringSerializer;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
@@ -21,6 +24,7 @@ public class TupleReplicationOutboxEntry {
 
     private UUID tableId;
 
+    @JsonSerialize(using = ToStringSerializer.class)
     private HttpMethod httpMethod;
 
     private String payloadJson;
@@ -37,6 +41,7 @@ public class TupleReplicationOutboxEntry {
 
     private Instant nextAttemptAt;
 
+    @JsonIgnore
     private UUID claimToken;
 
     private Instant claimUntil;
