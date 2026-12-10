@@ -1,5 +1,6 @@
 package at.ac.tuwien.ifs.dbrepo.core.api.database.query;
 
+import jakarta.validation.Valid;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import io.swagger.v3.oas.annotations.ExternalDocumentation;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -30,6 +31,7 @@ public class JoinDto {
     private UUID datasourceId;
 
     @NotNull
-    private Set<ConditionalDto> conditionals;
+    @com.fasterxml.jackson.databind.annotation.JsonDeserialize(as = java.util.LinkedHashSet.class)
+    private Set<@NotNull @Valid ConditionalDto> conditionals;
 
 }

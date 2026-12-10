@@ -6,7 +6,6 @@ import at.ac.tuwien.ifs.dbrepo.exception.DashboardAccessSyncException;
 import at.ac.tuwien.ifs.dbrepo.core.exception.*;
 import com.auth0.jwt.exceptions.TokenExpiredException;
 import io.swagger.v3.oas.annotations.Hidden;
-import jakarta.validation.ConstraintViolationException;
 import jakarta.ws.rs.NotAuthorizedException;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpHeaders;
@@ -15,11 +14,11 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ControllerAdvice;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.ResponseStatus;
-import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
+import at.ac.tuwien.ifs.dbrepo.core.api.error.RequestValidationHandler;
 
 @Slf4j
 @ControllerAdvice
-public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
+public class ApiExceptionHandler extends RequestValidationHandler {
 
     @ExceptionHandler(DashboardAccessSyncException.class)
     public ResponseEntity<ApiErrorDto> handle(DashboardAccessSyncException e) {
@@ -28,21 +27,8 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 
     @ExceptionHandler(ColumnValidationException.class)
     public ResponseEntity<ApiErrorDto> handle(ColumnValidationException e) {
+        if (e.getField() != null) return validation(e);
         return generic_handle(e.getClass(), e.getMessage());
-    }
-
-    @Hidden
-    @ResponseStatus(code = HttpStatus.BAD_REQUEST)
-    @ExceptionHandler(ConstraintViolationException.class)
-    public ResponseEntity<ApiErrorDto> handle(ConstraintViolationException e) {
-        final HttpHeaders headers = new HttpHeaders();
-        headers.set("Content-Type", "application/problem+json");
-        final ApiErrorDto response = ApiErrorDto.builder()
-                .status(HttpStatus.BAD_REQUEST)
-                .message(e.getLocalizedMessage())
-                .code("error.form.malformed")
-                .build();
-        return new ResponseEntity<>(response, headers, response.getStatus());
     }
 
     @Hidden
@@ -282,6 +268,7 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
     @ResponseStatus(code = HttpStatus.BAD_REQUEST)
     @ExceptionHandler(MalformedException.class)
     public ResponseEntity<ApiErrorDto> handle(MalformedException e) {
+        if (e.getField() != null) return validation(e);
         return generic_handle(e.getClass(), e.getLocalizedMessage());
     }
 
@@ -331,6 +318,7 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
     @ResponseStatus(code = HttpStatus.BAD_REQUEST)
     @ExceptionHandler(PaginationException.class)
     public ResponseEntity<ApiErrorDto> handle(PaginationException e) {
+        if (e.getField() != null) return validation(e);
         return generic_handle(e.getClass(), e.getLocalizedMessage());
     }
 
@@ -338,6 +326,7 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
     @ResponseStatus(code = HttpStatus.BAD_REQUEST)
     @ExceptionHandler(QueryMalformedException.class)
     public ResponseEntity<ApiErrorDto> handle(QueryMalformedException e) {
+        if (e.getField() != null) return validation(e);
         return generic_handle(e.getClass(), e.getLocalizedMessage());
     }
 
@@ -443,6 +432,7 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
     @ResponseStatus(code = HttpStatus.BAD_REQUEST)
     @ExceptionHandler(SortException.class)
     public ResponseEntity<ApiErrorDto> handle(SortException e) {
+        if (e.getField() != null) return validation(e);
         return generic_handle(e.getClass(), e.getLocalizedMessage());
     }
 
@@ -471,6 +461,7 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
     @ResponseStatus(code = HttpStatus.BAD_REQUEST)
     @ExceptionHandler(TableMalformedException.class)
     public ResponseEntity<ApiErrorDto> handle(TableMalformedException e) {
+        if (e.getField() != null) return validation(e);
         return generic_handle(e.getClass(), e.getLocalizedMessage());
     }
 

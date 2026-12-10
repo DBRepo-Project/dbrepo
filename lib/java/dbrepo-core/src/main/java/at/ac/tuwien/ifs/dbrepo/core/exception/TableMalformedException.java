@@ -4,7 +4,12 @@ import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.ResponseStatus;
 
 @ResponseStatus(code = HttpStatus.BAD_REQUEST, reason = "error.table.invalid")
-public class TableMalformedException extends Exception {
+public class TableMalformedException extends FieldException {
+
+    public TableMalformedException(String field, String reason) {
+        super(field, reason);
+    }
+
 
     public TableMalformedException(String message) {
         super(message);

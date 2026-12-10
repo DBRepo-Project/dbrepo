@@ -29,7 +29,7 @@ parameters:
     schema:
       type: object
       additionalProperties: true
-      description: Field paths and values to match. Semantic ranges also accept t1 and t2 here.
+      description: Searchable field paths and scalar values to match. An unknown field returns HTTP 400 and names the field. Semantic ranges also accept t1 and t2 here.
       example:
         tables.columns.concept.uri: http://www.wikidata.org/entity/Q11466
         tables.columns.unit.uri: http://www.ontology-of-units-of-measure.org/resource/om-2/degreeCelsius

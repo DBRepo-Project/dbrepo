@@ -1,5 +1,7 @@
 package at.ac.tuwien.ifs.dbrepo.core.api.database.table;
 
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotEmpty;
 import at.ac.tuwien.ifs.dbrepo.core.api.database.table.columns.CreateTableColumnDto;
 import at.ac.tuwien.ifs.dbrepo.core.api.database.table.constraints.CreateTableConstraintsDto;
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -41,9 +43,10 @@ public class CreateTableDto {
     @Schema(description = "The table insights; if true, the table schema will be displayed publicly and is searchable", example = "true")
     private Boolean isSchemaPublic;
 
-    @NotNull
-    private List<CreateTableColumnDto> columns;
+    @NotEmpty
+    private List<@NotNull @Valid CreateTableColumnDto> columns;
 
     @NotNull
+    @Valid
     private CreateTableConstraintsDto constraints;
 }

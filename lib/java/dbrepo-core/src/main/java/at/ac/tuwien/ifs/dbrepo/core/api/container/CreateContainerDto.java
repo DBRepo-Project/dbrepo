@@ -1,12 +1,10 @@
 package at.ac.tuwien.ifs.dbrepo.core.api.container;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
-import com.fasterxml.jackson.annotation.JsonIgnore;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Max;
-import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.NotNull;
 import lombok.*;
 import lombok.extern.jackson.Jacksonized;
@@ -20,6 +18,7 @@ import java.util.UUID;
 @AllArgsConstructor
 @Jacksonized
 @ToString
+@DistinctContainerUsers
 public class CreateContainerDto {
 
     @NotBlank
@@ -76,9 +75,4 @@ public class CreateContainerDto {
     @JsonProperty("ui_port")
     private Integer uiPort;
 
-    @AssertTrue(message = "Read-only and privileged usernames must differ")
-    @JsonIgnore
-    public boolean isReadonlyUserSeparate() {
-        return readonlyUsername == null || !readonlyUsername.equals(privilegedUsername);
-    }
 }

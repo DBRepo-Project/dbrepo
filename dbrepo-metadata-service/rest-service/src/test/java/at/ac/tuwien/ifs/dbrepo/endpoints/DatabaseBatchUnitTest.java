@@ -1,6 +1,7 @@
 package at.ac.tuwien.ifs.dbrepo.endpoints;
 
 import at.ac.tuwien.ifs.dbrepo.core.exception.DatabaseNotFoundException;
+import at.ac.tuwien.ifs.dbrepo.core.exception.RequestValidationException;
 import at.ac.tuwien.ifs.dbrepo.core.test.BaseTest;
 import at.ac.tuwien.ifs.dbrepo.service.impl.DatabaseServiceImpl;
 import org.junit.jupiter.api.Test;
@@ -11,7 +12,6 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
-import org.springframework.web.server.ResponseStatusException;
 
 import java.security.Principal;
 import java.util.Arrays;
@@ -80,8 +80,11 @@ class DatabaseBatchUnitTest extends BaseTest {
     void invalidRawCountsAndNullsAreRejectedBeforeReading() {
         for (List<UUID> ids : Arrays.asList(null, List.<UUID>of(), Arrays.asList((UUID) null),
                 Collections.nCopies(101, DATABASE_1_ID))) {
-            assertEquals(400, assertThrows(ResponseStatusException.class, () -> endpoint.findBatch(ids, null))
-                    .getStatusCode().value());
+            var error = assertThrows(RequestValidationException.class, () -> endpoint.findBatch(ids, null))
+                    .getErrors().getFirst();
+            boolean nullElement = ids != null && !ids.isEmpty() && ids.getFirst() == null;
+            assertEquals(nullElement ? "id[0]" : "id", error.field());
+            assertEquals(nullElement ? "must be a UUID" : "provide 1 to 100 database IDs", error.reason());
         }
         verifyNoInteractions(databases);
     }

@@ -1,5 +1,6 @@
 package at.ac.tuwien.ifs.dbrepo.endpoints;
 
+import at.ac.tuwien.ifs.dbrepo.core.exception.RequestValidationException;
 import at.ac.tuwien.ifs.dbrepo.core.api.maintenance.BannerMessageBriefDto;
 import at.ac.tuwien.ifs.dbrepo.core.api.maintenance.BannerMessageCreateDto;
 import at.ac.tuwien.ifs.dbrepo.core.api.maintenance.BannerMessageDto;
@@ -103,6 +104,8 @@ public class MessageEndpoint {
     })
     public ResponseEntity<BannerMessageDto> create(@Valid @RequestBody BannerMessageCreateDto data) {
         log.debug("endpoint create maintenance message, data={}", data);
+        if (data.getDisplayStart() != null && data.getDisplayEnd() != null && data.getDisplayEnd().isBefore(data.getDisplayStart()))
+            throw new RequestValidationException("display_end", "must be on or after display_start");
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(metadataMapper.bannerMessageToBannerMessageDto(
                         bannerMessageService.create(data)));
@@ -128,6 +131,8 @@ public class MessageEndpoint {
                                                    @Valid @RequestBody BannerMessageUpdateDto data)
             throws MessageNotFoundException {
         log.debug("endpoint update maintenance message, messageId={}, data={}", messageId, data);
+        if (data.getDisplayStart() != null && data.getDisplayEnd() != null && data.getDisplayEnd().isBefore(data.getDisplayStart()))
+            throw new RequestValidationException("display_end", "must be on or after display_start");
         final BannerMessage message = bannerMessageService.find(messageId);
         return ResponseEntity.accepted()
                 .body(metadataMapper.bannerMessageToBannerMessageDto(

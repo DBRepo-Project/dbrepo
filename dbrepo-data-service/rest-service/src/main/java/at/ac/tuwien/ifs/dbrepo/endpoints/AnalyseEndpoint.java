@@ -69,6 +69,7 @@ public class AnalyseEndpoint {
             RemoteUnavailableException, MetadataServiceException, ImageNotFoundException,
             StorageUnavailableException, NotAllowedException, ColumnNotFoundException, ImageInvalidException {
         log.debug("endpoint analyse datatypes, imageId={}, key={}", imageId, key);
+        AnalyseService.validateObjectKey(key);
         storageService.requireUploadOwner(key, UploadMetadata.ownerId(principal));
         final Image image = metadataService.getImage(imageId);
         return ResponseEntity.ok()

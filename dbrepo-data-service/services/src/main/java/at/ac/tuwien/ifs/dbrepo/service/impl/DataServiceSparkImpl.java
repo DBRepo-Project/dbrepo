@@ -20,9 +20,10 @@ import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.sql.SQLSyntaxErrorException;
 import java.sql.Statement;
+import at.ac.tuwien.ifs.dbrepo.core.mapper.DatabaseNames;
+import java.util.HashSet;
 import java.util.List;
 
-import static scala.collection.JavaConverters.asScalaIteratorConverter;
 
 @Slf4j
 @Service
@@ -89,8 +90,7 @@ public class DataServiceSparkImpl extends DataConnector implements DataService {
             dataset = (Dataset<Row>) sparkSession.read()
                     .option("delimiter", delimiter)
                     .option("header", withHeader)
-                    .csv(path)
-                    .toDF(columns.toArray(new String[0]));
+                    .csv(path);
             log.atDebug()
                     .setMessage("read dataset from path: " + path)
                     .addKeyValue(Constants.FORMAT, "csv")
@@ -133,7 +133,7 @@ public class DataServiceSparkImpl extends DataConnector implements DataService {
                         .addKeyValue(Constants.S3_KEY, key)
                         .setCause(e)
                         .log();
-                throw new MalformedException("Failed to map columns: " + e.getMessage());
+                throw new MalformedException("location", "the uploaded CSV must have one field per table column");
             }
             log.atError()
                     .setMessage("Failed to connect to storage service: " + e.getMessage())
@@ -142,25 +142,7 @@ public class DataServiceSparkImpl extends DataConnector implements DataService {
                     .log();
             throw new StorageUnavailableException("Failed to connect to storage service: " + e.getMessage());
         }
-        if (!withHeader) {
-            log.atDebug()
-                    .setMessage("no header provided: use table column names")
-                    .addKeyValue("columns", columns)
-                    .log();
-            try {
-                dataset = dataset.toDF(asScalaIteratorConverter(columns.iterator())
-                        .asScala()
-                        .toSeq());
-            } catch (IllegalArgumentException e) {
-                log.error("Failed to map column to scala sequence: {}", e.getMessage());
-                throw new MalformedException("Failed to map column to scala sequence: " + e.getMessage(), e);
-            }
-        }
-        /* determine header order in dataset */
-        if (dataset.schema().fields().length != columns.size()) {
-            log.error("Failed to transform dataset: field length {} and header length arrays differ {}", dataset.schema().fields().length, columns.size());
-            throw new MalformedException("Failed to transform dataset: field length and order length arrays differ");
-        }
+        dataset = dataset.toDF(csvColumns(columns, dataset.columns(), withHeader));
         /* reorder */
         final List<Column> columnOrder = columns.stream()
                 .map(Column::new)
@@ -181,8 +163,26 @@ public class DataServiceSparkImpl extends DataConnector implements DataService {
                     .addKeyValue(Constants.S3_KEY, key)
                     .setCause(e)
                     .log();
-            throw new MalformedException("Failed to select columns from dataset: " + e.getMessage());
+            throw new MalformedException("location", "the CSV header must name the target columns");
         }
+    }
+
+    static String[] csvColumns(List<String> columns, String[] names, boolean header) throws MalformedException {
+        if (columns.size() != names.length)
+            throw new MalformedException("location", "the uploaded CSV must have one field per table column");
+        if (!header) return columns.toArray(String[]::new);
+        var seen = new HashSet<String>();
+        var mapped = new String[names.length];
+        for (int i = 0; i < names.length; i++) {
+            // Accept the display names produced by the Python client as well as internal names.
+            String name = columns.contains(names[i]) ? names[i] : DatabaseNames.internalName(names[i]);
+            if (!columns.contains(name))
+                throw new MalformedException("file.header[" + i + "]", "does not name a column in this table");
+            if (!seen.add(name))
+                throw new MalformedException("file.header[" + i + "]", "names a column more than once");
+            mapped[i] = name;
+        }
+        return mapped;
     }
 
 }

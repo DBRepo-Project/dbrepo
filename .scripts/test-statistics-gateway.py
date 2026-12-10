@@ -47,6 +47,17 @@ def main():
                 analysis='/api/v1/image/'+database+'/analyse/schema/'+table
                 with urlopen(base+analysis,timeout=5) as response: value=json.load(response)
                 assert value['service']=='data' and value['uri']==analysis, (source,analysis,value)
+                for route, method, target in [
+                    ('database/invalid-id/table/bad/data', 'POST', 'data'),
+                    ('database/invalid-id/table/bad/statistic', 'PUT', 'metadata'),
+                    ('database/invalid-id/view/bad/data', 'GET', 'data'),
+                    ('database/invalid-id/subset', 'GET', 'data'),
+                    ('database/invalid-id/grant/user', 'GET', 'data'),
+                    ('image/invalid-id/analyse/schema/file', 'GET', 'data'),
+                ]:
+                    url = '/api/v1/' + route
+                    with urlopen(Request(base + url, method=method), timeout=5) as response:
+                        assert json.load(response)['service'] == target, (source, method, url)
             finally:
                 subprocess.run(['docker','rm','-f',name],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         print('PASS:',source)

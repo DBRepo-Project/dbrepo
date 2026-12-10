@@ -43,7 +43,8 @@ class DtoUnitTest(unittest.TestCase):
     skipped: [str] = []
 
     def setUp(self):
-        with open('../../.docs/.openapi/api.yaml') as fh:
+        from pathlib import Path
+        with (Path(__file__).resolve().parents[3] / 'docs/.openapi/api.yaml').open() as fh:
             self.schemas = safe_load(fh)['components']['schemas']
             for name, obj in inspect.getmembers(sys.modules[dto.__name__]):
                 self.found += 1

@@ -2,7 +2,6 @@ package at.ac.tuwien.ifs.dbrepo.core.api.identifier;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
 import io.swagger.v3.oas.annotations.media.Schema;
-import jakarta.validation.constraints.NotNull;
 import lombok.*;
 
 import jakarta.validation.constraints.NotBlank;
@@ -19,7 +18,6 @@ import java.util.UUID;
 @ToString
 public class SaveIdentifierCreatorDto {
 
-    @NotNull
     @Schema(example = "da9dd034-00a8-4517-b93d-d1b2adfee418")
     private UUID id;
 

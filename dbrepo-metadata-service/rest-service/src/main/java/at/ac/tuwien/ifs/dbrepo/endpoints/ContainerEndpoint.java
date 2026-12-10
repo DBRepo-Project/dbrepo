@@ -63,7 +63,7 @@ public class ContainerEndpoint extends RestEndpoint {
                             mediaType = "application/json",
                             array = @ArraySchema(schema = @Schema(implementation = ContainerBriefDto.class)))}),
     })
-    public ResponseEntity<List<ContainerBriefDto>> findAll(@RequestParam(required = false) Integer limit) {
+    public ResponseEntity<List<ContainerBriefDto>> findAll(@jakarta.validation.constraints.Positive @RequestParam(required = false) Integer limit) {
         log.debug("endpoint find all containers, limit={}", limit);
         return ResponseEntity.ok()
                 .body(containerService.getAll(limit)

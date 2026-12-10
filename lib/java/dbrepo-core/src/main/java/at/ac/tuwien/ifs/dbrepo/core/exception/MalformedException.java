@@ -4,7 +4,12 @@ import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.ResponseStatus;
 
 @ResponseStatus(code = HttpStatus.BAD_REQUEST, reason = "error.request.invalid")
-public class MalformedException extends Exception {
+public class MalformedException extends FieldException {
+
+    public MalformedException(String field, String reason) {
+        super(field, reason);
+    }
+
 
     public MalformedException(String msg) {
         super(msg);

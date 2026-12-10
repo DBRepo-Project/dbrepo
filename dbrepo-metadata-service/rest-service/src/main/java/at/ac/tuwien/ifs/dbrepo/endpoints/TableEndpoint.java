@@ -203,9 +203,21 @@ public class TableEndpoint extends RestEndpoint {
             endpointValidator.validateOnlyAccess(database, principal, true);
             endpointValidator.validateOnlyOwnerOrWriteAll(table, AuthUtil.getUsername(principal));
         }
+        validateUri("concept_uri", updateDto.getConceptUri());
+        validateUri("unit_uri", updateDto.getUnitUri());
         tableService.update(tableService.findColumnById(table, columnId), updateDto);
         return ResponseEntity.accepted()
                 .build();
+    }
+
+    private static void validateUri(String field, String value) throws MalformedException {
+        if (value == null) return;
+        try {
+            if (java.net.URI.create(value).isAbsolute()) return;
+        } catch (IllegalArgumentException ignored) {
+            // Invalid syntax and relative URIs have the same actionable constraint.
+        }
+        throw new MalformedException(field, "must be an absolute URI");
     }
 
     @PostMapping

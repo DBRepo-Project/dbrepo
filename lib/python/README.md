@@ -118,3 +118,25 @@ The server no longer provides global unit, concept or ontology registries. The l
 ### CSV schema analysis
 
 Use `client.analyse_schema(dataframe, image_id=...)` for engine-specific types, CSV parsing settings and key candidates. If omitted, `image_id` uses the single configured default image, or the sole registered image when no default exists; ambiguous choices require an explicit image ID. The compatibility methods `analyse_datatypes()` and `analyse_keys()` use this API as well. Key scores are counts of distinct non-null values for candidates flagged by the server. Legacy `enum`/`enum_tol` overrides are rejected because the schema API does not implement those switches. The schema-analysis route must reach the Data-Service through the public gateway.
+
+## Correcting invalid input
+
+The REST API returns HTTP 400 for invalid input. The Python client raises
+`ValidationException` for local request validation and for field errors returned
+by the server. Each entry has a field path such as `columns[0].name` and a reason.
+Existing handlers for `MalformedError` also catch this exception.
+
+```python
+from dbrepo.api.exceptions import ValidationException
+
+try:
+    client.get_table_data(database_id, table_id, page=0, size=0)
+except ValidationException as error:
+    for entry in error.errors:
+        print(entry["field"], entry["reason"])
+```
+
+For a HEAD request the server sends the first field and reason in the
+`X-Validation-Field` and `X-Validation-Reason` headers. The client decodes them
+automatically. Older servers may supply only a message. In that case the
+field is `request`.

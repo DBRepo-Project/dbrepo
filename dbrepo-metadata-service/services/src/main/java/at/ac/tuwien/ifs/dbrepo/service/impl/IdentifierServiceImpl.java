@@ -171,10 +171,10 @@ public class IdentifierServiceImpl implements IdentifierService {
         final IdentifierRepository.Identity existing = identifierRepository.findIdentityById(data.getId())
                 .orElseThrow(() -> new IdentifierNotFoundException("Identifier does not exist: " + data.getId()));
         if (!existing.getDatabaseId().equals(database.getId())) {
-            throw new MalformedException("Identifier database cannot be changed");
+            throw new MalformedException("database_id", "cannot be changed");
         }
         if (data.getDoi() != null && !data.getDoi().equals(existing.getDoi())) {
-            throw new MalformedException("Identifier DOI cannot be changed through a metadata update");
+            throw new MalformedException("doi", "cannot be changed through a metadata update");
         }
         final Identifier identifier = metadataMapper.identifierSaveDtoToIdentifier(data);
         identifier.setDoi(existing.getDoi());

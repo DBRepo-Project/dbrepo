@@ -1,4 +1,4 @@
-<GetRecord>
+<GetRecord th:remove="${list} ? tag : none">
     <record>
         <header>
             <identifier>[[${pid}]]</identifier>

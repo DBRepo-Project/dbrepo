@@ -4,7 +4,12 @@ import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.ResponseStatus;
 
 @ResponseStatus(code = HttpStatus.BAD_REQUEST, reason = "error.request.pagination")
-public class PaginationException extends Exception {
+public class PaginationException extends FieldException {
+
+    public PaginationException(String field, String reason) {
+        super(field, reason);
+    }
+
 
     public PaginationException(String msg) {
         super(msg);

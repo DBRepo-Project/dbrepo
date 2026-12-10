@@ -12,6 +12,8 @@ from flask_httpauth import HTTPTokenAuth, HTTPBasicAuth, MultiAuth
 from json import dumps
 from opensearchpy import NotFoundError
 from prometheus_flask_exporter import PrometheusMetrics
+from dbrepo.api.exceptions import ValidationException
+from werkzeug.exceptions import BadRequest
 from pydantic import ValidationError
 from pydantic.deprecated.json import pydantic_encoder
 from typing import List, Any
@@ -289,11 +291,17 @@ def general_filter(index: str, results: list[Database]):
 def search_pagination(default_size=None):
     if default_size is None and 'page' not in request.args and 'results_per_page' not in request.args:
         return None
-    page = int(request.args.get('page', '1'))
-    size = int(request.args.get('results_per_page', str(default_size or 50)))
-    if page < 1 or not 1 <= size <= 500:
-        raise ValueError('Invalid search pagination')
-    return page, size
+    def number(field, default, maximum=None):
+        value = request.args.get(field, str(default))
+        try:
+            number = int(value)
+            if number >= 1 and (maximum is None or number <= maximum):
+                return number
+        except ValueError:
+            pass
+        reason = "must be a positive integer" if maximum is None else f"must be an integer between 1 and {maximum}"
+        raise ValidationException.field(field, reason, "search.pagination.invalid")
+    return number("page", 1), number("results_per_page", default_size or 50, 500)
 
 
 def search_response(results, field_type, pagination):
@@ -318,14 +326,19 @@ def search_response(results, field_type, pagination):
     return Response(dumps(results, default=pydantic_encoder)), 200, response_headers
 
 
-def invalid_search_pagination():
-    return ApiError(status='BAD_REQUEST', message='Page must be positive and results_per_page must be between 1 and 500',
-                    code='search.pagination.invalid').model_dump(), 400, headers
-
-
 def search_client():
     return SearchServiceClient(app.config["OPENSEARCH_HOST"], int(app.config["OPENSEARCH_PORT"]),
                                app.config["OPENSEARCH_USERNAME"], app.config["OPENSEARCH_PASSWORD"])
+
+
+@app.errorhandler(BadRequest)
+def invalid_json(error):
+    return validation_error(ValidationException.field("body", "must contain valid JSON"))
+
+
+@app.errorhandler(ValidationException)
+def validation_error(error):
+    return error.as_problem(), 400, {**headers, **error.headers(head=request.method == "HEAD")}
 
 
 @app.route("/health", methods=["GET"], endpoint="actuator_health")
@@ -343,10 +356,7 @@ def get_index(index: str):
     :return: list of the results
     """
     logging.debug(f'endpoint get search type: {index}')
-    try:
-        pagination = search_pagination(default_size=50)
-    except ValueError:
-        return invalid_search_pagination()
+    pagination = search_pagination(default_size=50)
     username, error, status = auth_client.get_username(request.headers.get('Authorization'))
     if error is not None and status is not None:
         return error, status, headers
@@ -389,14 +399,10 @@ def get_fuzzy_search():
     """
     search_term: str | None = request.args.get('q')
     logging.debug(f'endpoint get fuzzy search, q={search_term}')
-    if search_term is None or len(search_term) == 0:
-        return ApiError(status='BAD_REQUEST', message='Provide a search term with ?q=term',
-                        code='search.fuzzy.invalid').model_dump(), 400
+    if not search_term or not search_term.strip():
+        raise ValidationException.field("q", "provide a non-empty search term", "search.fuzzy.invalid")
     logging.debug(f"search request query: {search_term}")
-    try:
-        pagination = search_pagination()
-    except ValueError:
-        return invalid_search_pagination()
+    pagination = search_pagination()
     username, error, status = auth_client.get_username(request.headers.get('Authorization'))
     if error is not None and status is not None:
         return error, status, headers
@@ -414,18 +420,14 @@ def post_general_search(field_type):
     Main endpoint for fuzzy searching.
     :return:
     """
-    if request.content_type != "application/json":
+    if not request.is_json:
         return ApiError(status='UNSUPPORTED_MEDIA_TYPE', message='Content type needs to be application/json',
                         code='search.general.media').model_dump(), 415
-    try:
-        pagination = search_pagination()
-    except ValueError:
-        return invalid_search_pagination()
+    pagination = search_pagination()
     value_pairs = request.json
     logging.debug(f'endpoint get general search, field_type={field_type}, value_pairs={value_pairs}')
     if not isinstance(value_pairs, dict):
-        return ApiError(status='BAD_REQUEST', message='Search fields must be an object',
-                        code='search.general.invalid').model_dump(), 400, headers
+        raise ValidationException.field("body", "search fields must be an object", "search.general.invalid")
     value_pairs = value_pairs.copy()
     t1 = request.args.get('t1', value_pairs.pop('t1', None))
     t2 = request.args.get('t2', value_pairs.pop('t2', None))
@@ -437,15 +439,19 @@ def post_general_search(field_type):
     if error is not None and status is not None:
         return error, status
     if t1 is not None or t2 is not None:
-        try:
-            t1, t2 = float(t1), float(t2)
-            if not math.isfinite(t1) or not math.isfinite(t2) or t1 > t2:
-                raise ValueError('Invalid range')
-            if not value_pairs.get('tables.columns.unit.uri') or not value_pairs.get('tables.columns.concept.uri'):
-                raise ValueError('A range requires a concept and unit')
-        except (TypeError, ValueError):
-            return ApiError(status='BAD_REQUEST', message='Provide a finite ordered range, concept and unit',
-                            code='search.general.range').model_dump(), 400, headers
+        def bound(field, value):
+            try:
+                if not isinstance(value, bool) and math.isfinite(float(value)):
+                    return float(value)
+            except (TypeError, ValueError, OverflowError):
+                pass
+            raise ValidationException.field(field, "must be a finite number", "search.general.range")
+        t1, t2 = bound("t1", t1), bound("t2", t2)
+        if t2 < t1:
+            raise ValidationException.field("t2", "must be greater than or equal to t1", "search.general.range")
+        for field in ("tables.columns.concept.uri", "tables.columns.unit.uri"):
+            if not value_pairs.get(field):
+                raise ValidationException.field(field, "is required for a range search", "search.general.range")
         response = search_client().unit_independent_search(t1, t2, value_pairs, username,
                                                            request.headers.get('Authorization'))
     else:
@@ -460,18 +466,27 @@ def post_general_search(field_type):
     return search_response(response, field_type, pagination)
 
 
+def validate_database_id(database_id):
+    from uuid import UUID
+    try:
+        UUID(database_id)
+    except ValueError:
+        raise ValidationException.field("database_id", "must be a UUID") from None
+
+
 @app.route("/api/v1/search/database/<string:database_id>", methods=["PUT"], endpoint="search_save_database")
 @metrics.gauge(name='dbrepo_search_save_database',
                description='Time needed to update a database in the search database')
 @auth.login_required(role=['system'])
 def save_database(database_id: str):
+    validate_database_id(database_id)
     logging.debug(f"save database with id: {database_id}")
     try:
         payload = Database.model_validate(request.json)
     except ValidationError as e:
-        logging.error(f"Failed to validate: {str(e).strip()}")
-        return ApiError(status='BAD_REQUEST', message=f'Malformed payload: {str(e).strip()}',
-                        code='search.general.missing').model_dump(), 400
+        raise ValidationException.from_pydantic(e, "search.general.missing") from None
+    if payload.id != database_id:
+        raise ValidationException.field("id", "must match database_id in the path")
     search_client().save_database(database_id, payload)
     return Response(), 202, headers
 
@@ -481,6 +496,7 @@ def save_database(database_id: str):
                description='Time needed to delete a database in the search database')
 @auth.login_required(role=['system'])
 def delete_database(database_id: str):
+    validate_database_id(database_id)
     logging.debug(f"delete database with id: {database_id}")
     try:
         search_client().delete_database(database_id)

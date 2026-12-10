@@ -90,7 +90,7 @@ public class DatabaseEndpoint {
             accessService.create(database, metadataMapper.createDatabaseDtoToPrivilegedUser(data), AccessTypeDto.WRITE_ALL);
             if (data.getReadonlyPassword().startsWith("*")) {
                 log.error("Failed to give readonly user read-access: password is hashed");
-                throw new MalformedException("Failed to give readonly user read-access: password is hashed");
+                throw new MalformedException("readonly_password", "must be a plaintext password");
             }
             accessService.create(database, metadataMapper.createDatabaseDtoToReadonlyUser(data), AccessTypeDto.READ);
             return ResponseEntity.status(HttpStatus.CREATED)
@@ -163,6 +163,7 @@ public class DatabaseEndpoint {
             RemoteUnavailableException, MetadataServiceException, ImageInvalidException, DatabaseNotFoundException,
             StorageUnavailableException, NotAllowedException, ColumnNotFoundException {
         log.debug("endpoint analyse datatypes, databaseId={}, key={}", databaseId, key);
+        AnalyseService.validateObjectKey(key);
         storageService.requireUploadOwner(key, UploadMetadata.ownerId(principal));
         final Database database = metadataService.getDatabase(databaseId);
         return ResponseEntity.ok()

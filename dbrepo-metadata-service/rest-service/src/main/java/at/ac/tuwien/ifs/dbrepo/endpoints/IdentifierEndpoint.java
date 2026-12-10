@@ -337,19 +337,16 @@ public class IdentifierEndpoint extends RestEndpoint {
         log.debug("endpoint save identifier, identifierId={}, data.id={}", identifierId,
                 data.getId());
         if (!identifierId.equals(data.getId())) {
-            throw new MalformedException("Identifier ID must match the request path");
+            throw new MalformedException("id", "must match the identifier in the request path");
         }
+        validateIdentifier(data.getType(), data.getQueryId(), data.getTableId(), data.getViewId(),
+                data.getPublicationYear(), data.getPublicationMonth(), data.getPublicationDay());
         final Database database = databaseService.findById(data.getDatabaseId());
         final Identifier identifier = identifierService.find(identifierId);
         /* check owner */
         if (!identifier.getOwnedBy().equals(AuthUtil.getUsername(principal)) && !AuthUtil.hasRole(principal, CREATE_FOREIGN_IDENTIFIER_ROLE)) {
             log.error("Failed to save identifier: foreign user");
             throw new NotAllowedException("Failed to save identifier: foreign user");
-        }
-        /* check data */
-        if (!endpointValidator.validatePublicationDate(data)) {
-            log.error("Failed to save identifier: publication date is invalid");
-            throw new MalformedException("Failed to save identifier: publication date is invalid");
         }
         /* check access */
         try {
@@ -361,34 +358,6 @@ public class IdentifierEndpoint extends RestEndpoint {
                 throw new NotAllowedException("Failed to save identifier: insufficient role");
             }
         }
-        switch (data.getType()) {
-            case VIEW -> {
-                if (data.getQueryId() != null || data.getViewId() == null || data.getTableId() != null) {
-                    log.error("Failed to save view identifier: only parameters database_id & view_id must be present");
-                    throw new MalformedException("Failed to save view identifier: only parameters database_id & view_id must be present");
-                }
-            }
-            case TABLE -> {
-                if (data.getQueryId() != null || data.getViewId() != null || data.getTableId() == null) {
-                    log.error("Failed to save table identifier: only parameters database_id & table_id must be present");
-                    throw new MalformedException("Failed to save table identifier: only parameters database_id & table_id must be present");
-                }
-            }
-            case SUBSET -> {
-                if (data.getQueryId() == null || data.getViewId() != null || data.getTableId() != null) {
-                    log.error("Failed to save subset identifier: only parameters database_id & query_id must be present");
-                    throw new MalformedException("Failed to save subset identifier: only parameters database_id & query_id must be present");
-                }
-                log.debug("retrieving subset from data service: data.database_id={}, data.query_id={}", data.getDatabaseId(), data.getQueryId());
-            }
-            case DATABASE -> {
-                if (data.getQueryId() != null || data.getViewId() != null || data.getTableId() != null) {
-                    log.error("Failed to save database identifier: only parameters database_id must be present");
-                    throw new MalformedException("Failed to save database identifier: only parameters database_id must be present");
-                }
-            }
-        }
-
         return ResponseEntity.accepted()
                 .body(metadataMapper.identifierToIdentifierDto(identifierService.save(database, AuthUtil.getUsername(principal), data)));
     }
@@ -428,6 +397,8 @@ public class IdentifierEndpoint extends RestEndpoint {
             SearchServiceException, DataServiceException, QueryNotFoundException, SearchServiceConnectionException,
             IdentifierNotFoundException, ViewNotFoundException, ExternalServiceException {
         log.debug("endpoint create identifier, data.databaseId={}", data.getDatabaseId());
+        validateIdentifier(data.getType(), data.getQueryId(), data.getTableId(), data.getViewId(),
+                data.getPublicationYear(), data.getPublicationMonth(), data.getPublicationDay());
         final Database database = databaseService.findById(data.getDatabaseId());
         /* check access */
         try {
@@ -440,6 +411,20 @@ public class IdentifierEndpoint extends RestEndpoint {
         }
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(metadataMapper.identifierToIdentifierDto(identifierService.create(database, AuthUtil.getUsername(principal), data)));
+    }
+
+    private static void validateIdentifier(IdentifierTypeDto type, UUID query, UUID table, UUID view,
+                                           Integer year, Integer month, Integer day) throws MalformedException {
+        var error = EndpointValidator.publicationDateError(year, month, day);
+        if (error != null) throw new MalformedException(error.field(), error.reason());
+        validateReference("query_id", query, type == IdentifierTypeDto.SUBSET);
+        validateReference("table_id", table, type == IdentifierTypeDto.TABLE);
+        validateReference("view_id", view, type == IdentifierTypeDto.VIEW);
+    }
+
+    private static void validateReference(String field, UUID value, boolean required) throws MalformedException {
+        if ((value != null) != required)
+            throw new MalformedException(field, required ? "is required for this identifier type" : "must be omitted for this identifier type");
     }
 
     @GetMapping("/retrieve")
@@ -460,6 +445,19 @@ public class IdentifierEndpoint extends RestEndpoint {
     public ResponseEntity<ExternalMetadataDto> retrieve(@NotNull @Valid @RequestParam("url") String url)
             throws OrcidNotFoundException, RorNotFoundException, DoiNotFoundException, IdentifierNotSupportedException {
         log.debug("endpoint retrieve identifier, url={}", url);
+        final java.net.URI uri;
+        try {
+            uri = java.net.URI.create(url);
+        } catch (IllegalArgumentException e) {
+            throw new RequestValidationException("url", "must be an absolute HTTP or HTTPS identifier URL");
+        }
+        String host = uri.getHost();
+        if (host == null || uri.getRawUserInfo() != null || !("https".equalsIgnoreCase(uri.getScheme()) || "http".equalsIgnoreCase(uri.getScheme()))
+                || java.util.stream.Stream.of("orcid.org", "ror.org", "doi.org").noneMatch(domain ->
+                        host.equalsIgnoreCase(domain) || host.toLowerCase(java.util.Locale.ROOT).endsWith("." + domain)))
+            throw new RequestValidationException("url", "use an HTTP or HTTPS URL for ORCID, ROR or DOI");
+        if (uri.getPath() == null || uri.getPath().length() < 2)
+            throw new RequestValidationException("url", "must include the identifier after the provider hostname");
         return ResponseEntity.ok(metadataService.findByUrl(url));
     }
 

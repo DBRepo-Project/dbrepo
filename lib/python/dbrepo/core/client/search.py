@@ -5,6 +5,7 @@ import logging
 import math
 import os
 import time
+from functools import lru_cache
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlsplit
@@ -17,7 +18,7 @@ from opensearchpy import OpenSearch, NotFoundError, RequestError, TransportError
 import requests
 
 from dbrepo.api.dto import Database
-from dbrepo.api.exceptions import ServiceConnectionError
+from dbrepo.api.exceptions import ServiceConnectionError, ValidationException
 from dbrepo.core.omlib.constants import OM_IDS
 from dbrepo.core.omlib.measure import om
 from dbrepo.core.omlib.exceptions.unitconversionexception import UnitConversionException
@@ -247,7 +248,7 @@ class SearchServiceClient:
             raise ServiceConnectionError('Temporary search cleanup failed')
         return properties
 
-    def _search_current(self, query, user_token=None):
+    def _search_current(self, query, user_token=None, extra_fields=None):
         deadline = time.monotonic() + self.REQUEST_BUDGET
         headers = self._headers(user_token)
         backend = self._instance()
@@ -261,6 +262,14 @@ class SearchServiceClient:
                 if any(not isinstance(item, dict) or not isinstance(item.get('id'), str) for item in listed):
                     raise ServiceConnectionError('Malformed current database list')
                 ids = sorted({str(UUID(item['id'])) for item in listed})
+                if extra_fields:
+                    # Deployments can index additional fields beyond the shared Database schema.
+                    try:
+                        source = self._engine_call(backend.indices.get_mapping, deadline, index='database')
+                        properties = source['database']['mappings'].get('properties', {})
+                    except NotFoundError:
+                        properties = {}
+                    validate_search_fields(extra_fields, properties, require_mapped=True)
                 if not ids:
                     return []
                 for offset in range(0, len(ids), self.BATCH_SIZE):
@@ -318,26 +327,31 @@ class SearchServiceClient:
 
     def general_search(self, field_value_pairs: dict = None, username: str | None = None,
                        user_token: str | None = None) -> list[Database]:
+        fields = field_value_pairs or {}
+        validate_search_fields(fields)
+        uri_aliases = ('tables.columns.concept.uri', 'tables.columns.unit.uri',
+                       'tables.columns.concept_uri', 'tables.columns.unit_uri')
+        extra_fields = {key: value for key, value in fields.items()
+                        if value is not None and key not in uri_aliases and field_mapping_at(database_properties(), key) is None}
+
         def query(properties):
             musts = []
-            for key, value in (field_value_pairs or {}).items():
+            for key, value in fields.items():
                 if value is None:
                     continue
-                if key in ('tables.columns.concept.uri', 'tables.columns.unit.uri',
-                           'tables.columns.concept_uri', 'tables.columns.unit_uri'):
+                if key in uri_aliases:
                     legacy = key.replace('_uri', '.uri')
                     current = legacy.replace('.uri', '_uri')
                     musts.append({'bool': {'should': [{'match': {legacy: value}}, {'match': {current: value}}],
                                            'minimum_should_match': 1}})
-                elif not mapped_field(properties, key):
-                    # Ordinary index search does not match fields absent from its mapping.
-                    musts.append({'match_none': {}})
+                elif field_mapping_at(properties, key) is None:
+                    raise ValidationException.field(key, "is not a searchable field", "search.general.invalid")
                 elif '.' in key:
                     musts.append({'match': {key: value}})
                 else:
                     musts.append({'match': {key: {'query': value, 'minimum_should_match': '90%'}}})
             return {'bool': {'must': musts}}
-        return self._search_current(query, user_token)
+        return self._search_current(query, user_token, extra_fields)
 
     def unit_independent_search(self, t1: float, t2: float, field_value_pairs: dict, username: str | None = None,
                                 user_token: str | None = None) -> \
@@ -388,6 +402,7 @@ def percolator_document(value, mapping):
     return value
 
 
+@lru_cache(maxsize=1)
 def database_properties():
     """Fill missing native field types from the fixed Database DTO shape."""
     schema = Database.model_json_schema()
@@ -412,19 +427,48 @@ def database_properties():
     return field_mapping(schema)['properties']
 
 
-def mapped_field(properties, path):
+def field_mapping_at(properties, path):
     mapping = {'properties': properties}
     for name in path.split('.'):
         mapping = mapping.get('properties', mapping.get('fields', {})).get(name)
         if mapping is None:
-            return False
-    return True
+            return None
+    return mapping
+
+
+def validate_search_fields(values, properties=None, *, require_mapped=False):
+    if properties is None:
+        properties = database_properties()
+    for field, value in values.items():
+        if not field.strip():
+            raise ValidationException.field("body", "search field names must not be blank", "search.general.invalid")
+        mapping = field_mapping_at(properties, field)
+        if require_mapped and mapping is None:
+            raise ValidationException.field(field, "is not a searchable field", "search.general.invalid")
+        if value is None:
+            continue
+        if isinstance(value, (list, dict)):
+            raise ValidationException.field(field, "must be a scalar search value", "search.general.invalid")
+        kind = mapping.get("type") if mapping else None
+        if kind in ("long", "double"):
+            try:
+                if isinstance(value, bool):
+                    raise ValueError()
+                number = Decimal(str(value))
+                if not number.is_finite() or (kind == "long" and
+                        (number != number.to_integral_value() or not -(2**63) <= number < 2**63)):
+                    raise ValueError()
+            except (ArithmeticError, ValueError):
+                reason = "must be an integer" if kind == "long" else "must be a finite number"
+                raise ValidationException.field(field, reason, "search.general.invalid") from None
+        if kind == "boolean" and str(value).lower() not in ("true", "false"):
+            raise ValidationException.field(field, "must be true or false", "search.general.invalid")
 
 
 def merge_properties(existing, required):
     for name, mapping in required.items():
         if name not in existing:
-            existing[name] = mapping
+            existing[name] = deepcopy(mapping)
         elif 'properties' in mapping and 'properties' in existing[name]:
             merge_properties(existing[name]['properties'], mapping['properties'])
 

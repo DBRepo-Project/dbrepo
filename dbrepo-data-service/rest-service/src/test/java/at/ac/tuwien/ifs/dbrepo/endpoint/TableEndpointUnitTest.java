@@ -517,9 +517,10 @@ public class TableEndpointUnitTest extends BaseTest {
                 .thenReturn("GET");
 
         /* test */
-        assertThrows(ColumnNotFoundException.class, () -> {
+        var error = assertThrows(RequestValidationException.class, () -> {
             tableEndpoint.getData(DATABASE_1_ID, TABLE_1_ID, null, null, null, "missing_column", "asc", MediaType.APPLICATION_JSON, httpServletRequest, USER_2_PRINCIPAL);
         });
+        assertEquals("sortColumn", error.getErrors().getFirst().field());
         verify(tableService, never()).inspect(any(Database.class), anyString());
         verify(dataService, never()).query(any(Database.class), anyString());
     }

@@ -1,5 +1,6 @@
 package at.ac.tuwien.ifs.dbrepo.core.api.identifier;
 
+import jakarta.validation.Valid;
 import at.ac.tuwien.ifs.dbrepo.core.api.database.LanguageTypeDto;
 import at.ac.tuwien.ifs.dbrepo.core.api.database.LicenseDto;
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -53,17 +54,17 @@ public class IdentifierSaveDto {
 
     @NotNull
     @NotEmpty
-    private List<SaveIdentifierTitleDto> titles = new LinkedList<>();
+    private List<@NotNull @Valid SaveIdentifierTitleDto> titles = new LinkedList<>();
 
     @NotNull
     @NotEmpty
-    private List<SaveIdentifierDescriptionDto> descriptions = new LinkedList<>();
+    private List<@NotNull @Valid SaveIdentifierDescriptionDto> descriptions = new LinkedList<>();
 
     @NotNull
-    private List<SaveIdentifierFunderDto> funders = new LinkedList<>();
+    private List<@NotNull @Valid SaveIdentifierFunderDto> funders = new LinkedList<>();
 
     @NotNull
-    private List<LicenseDto> licenses = new LinkedList<>();
+    private List<@NotNull @Valid LicenseDto> licenses = new LinkedList<>();
 
     @JsonProperty("publication_day")
     @Schema(example = "15")
@@ -86,10 +87,10 @@ public class IdentifierSaveDto {
 
     @NotNull
     @NotEmpty
-    private List<SaveIdentifierCreatorDto> creators = new LinkedList<>();
+    private List<@NotNull @Valid SaveIdentifierCreatorDto> creators = new LinkedList<>();
 
     @NotNull
     @JsonProperty("related_identifiers")
-    private List<SaveRelatedIdentifierDto> relatedIdentifiers = new LinkedList<>();
+    private List<@NotNull @Valid SaveRelatedIdentifierDto> relatedIdentifiers = new LinkedList<>();
 
 }

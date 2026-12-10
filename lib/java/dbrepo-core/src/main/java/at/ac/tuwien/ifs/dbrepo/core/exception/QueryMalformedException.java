@@ -4,7 +4,12 @@ import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.ResponseStatus;
 
 @ResponseStatus(code = HttpStatus.BAD_REQUEST, reason = "error.query.invalid")
-public class QueryMalformedException extends Exception {
+public class QueryMalformedException extends FieldException {
+
+    public QueryMalformedException(String field, String reason) {
+        super(field, reason);
+    }
+
 
     public QueryMalformedException(String message) {
         super(message);

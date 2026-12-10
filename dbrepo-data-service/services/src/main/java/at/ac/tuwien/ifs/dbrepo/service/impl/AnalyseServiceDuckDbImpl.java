@@ -79,11 +79,8 @@ public class AnalyseServiceDuckDbImpl extends DataConnector implements AnalyseSe
     @Override
     public SchemaAnalysisResultDto determineS3CsvDataTypes(Image image, String key) throws AnalyseDataTypesException,
             DatabaseUnavailableException, StorageNotFoundException, ColumnNotFoundException, ImageInvalidException {
+        AnalyseService.validateObjectKey(key);
         final String path = "s3://" + s3Config.getS3Bucket() + "/" + key;
-        // DuckDB treats these characters as file patterns even when the path is bound.
-        if (path.indexOf('*') >= 0 || path.indexOf('?') >= 0 || path.indexOf('[') >= 0) {
-            throw new AnalyseDataTypesException("CSV analysis requires a single object key without wildcard characters");
-        }
         try (Connection connection = getDuckDbConnection()) {
             setup(connection);
             final SchemaAnalysisResultDto schema;

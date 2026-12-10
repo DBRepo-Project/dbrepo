@@ -320,7 +320,13 @@ public class TableServiceMariaDbImpl extends DataConnector implements TableServi
                     .setMessage("Failed to write dataset: schema malformed")
                     .setCause(e)
                     .log();
-            throw new MalformedException("Failed to write dataset: schema malformed: " + e.getMessage()) /* remove throwable on purpose, clutters the output */;
+            for (Throwable cause = e; cause != null; cause = cause.getCause()) {
+                if (cause instanceof SQLException sql) {
+                    validateDatabaseValue(sql, table, "file");
+                    throw sql;
+                }
+            }
+            throw new MalformedException("location", "the uploaded dataset does not match the table schema");
         }
         try {
             /* import tuple */
@@ -340,7 +346,8 @@ public class TableServiceMariaDbImpl extends DataConnector implements TableServi
                     .setMessage("Failed to import data from temporary table " + database.getInternalName() + "." + temporaryTable)
                     .setCause(e)
                     .log();
-            throw new MalformedException("Failed to import tuple: " + e.getMessage(), e);
+            validateDatabaseValue(e, table, "file");
+            throw e;
         } finally {
             /* delete temporary table */
             start = System.currentTimeMillis();
@@ -364,6 +371,7 @@ public class TableServiceMariaDbImpl extends DataConnector implements TableServi
     @Timed(value = "dbrepo_data_delete_tuple", description = "Time spent deleting a table tuple", histogram = true)
     public void deleteTuple(Database database, Table table, TupleDeleteDto data) throws SQLException,
             TableMalformedException, QueryMalformedException, StorageUnavailableException, StorageNotFoundException {
+        validateColumns(table, data.getKeys(), "keys");
         /* prepare the statement */
         final ComboPooledDataSource dataSource = getDataSource(database);
         final Connection connection = dataSource.getConnection();
@@ -376,7 +384,7 @@ public class TableServiceMariaDbImpl extends DataConnector implements TableServi
                 final ColumnType type = getColumnType(table.getColumns(), column);
                 if (data.getKeys().get(column) == null) continue;
                 mariaDbMapper.prepareStatementWithColumnTypeObject(blobs, statement,
-                        type, idx[0], column, data.getKeys().get(column));
+                        type, idx[0], "keys." + column, data.getKeys().get(column));
                 idx[0]++;
             }
             final long start = System.currentTimeMillis();
@@ -390,6 +398,7 @@ public class TableServiceMariaDbImpl extends DataConnector implements TableServi
         } catch (SQLException e) {
             try { connection.rollback(); } catch (SQLException rollback) { e.addSuppressed(rollback); }
             blobs.rethrowTransferFailure(e);
+            validateDatabaseValue(e, table, "keys");
             log.error("Failed to delete tuple: {}", e.getMessage());
             throw new QueryMalformedException("Failed to delete tuple: " + e.getMessage(), e);
         } finally {
@@ -403,6 +412,7 @@ public class TableServiceMariaDbImpl extends DataConnector implements TableServi
     public void createTuple(Database database, Table table, TupleDto data) throws SQLException,
             QueryMalformedException, TableMalformedException, StorageUnavailableException, StorageNotFoundException {
         log.trace("create tuple: {}", data);
+        validateColumns(table, data.getData(), "data");
         /* prepare the statement */
         final ComboPooledDataSource dataSource = getDataSource(database);
         final Connection connection = dataSource.getConnection();
@@ -413,7 +423,7 @@ public class TableServiceMariaDbImpl extends DataConnector implements TableServi
             final int[] idx = new int[]{1};
             for (Map.Entry<String, Object> entry : data.getData().entrySet()) {
                 mariaDbMapper.prepareStatementWithColumnTypeObject(blobs, statement,
-                        getColumnType(table.getColumns(), entry.getKey()), idx[0], entry.getKey(), entry.getValue());
+                        getColumnType(table.getColumns(), entry.getKey()), idx[0], "data." + entry.getKey(), entry.getValue());
                 idx[0]++;
             }
             final long start = System.currentTimeMillis();
@@ -427,6 +437,7 @@ public class TableServiceMariaDbImpl extends DataConnector implements TableServi
         } catch (SQLException e) {
             try { connection.rollback(); } catch (SQLException rollback) { e.addSuppressed(rollback); }
             blobs.rethrowTransferFailure(e);
+            validateDatabaseValue(e, table, "data");
             log.error("Failed to create tuple: {}", e.getMessage());
             throw new QueryMalformedException("Failed to create tuple: " + e.getMessage(), e);
         } finally {
@@ -440,6 +451,8 @@ public class TableServiceMariaDbImpl extends DataConnector implements TableServi
     public void updateTuple(Database database, Table table, TupleUpdateDto data) throws SQLException,
             QueryMalformedException, TableMalformedException, StorageUnavailableException, StorageNotFoundException {
         log.trace("update tuple: {}", data);
+        validateColumns(table, data.getData(), "data");
+        validateColumns(table, data.getKeys(), "keys");
         /* prepare the statement */
         final ComboPooledDataSource dataSource = getDataSource(database);
         final Connection connection = dataSource.getConnection();
@@ -450,7 +463,7 @@ public class TableServiceMariaDbImpl extends DataConnector implements TableServi
             /* set data */
             for (Map.Entry<String, Object> entry : data.getData().entrySet()) {
                 mariaDbMapper.prepareStatementWithColumnTypeObject(blobs, statement,
-                        getColumnType(table.getColumns(), entry.getKey()), idx[0], entry.getKey(), entry.getValue());
+                        getColumnType(table.getColumns(), entry.getKey()), idx[0], "data." + entry.getKey(), entry.getValue());
                 idx[0]++;
             }
             /* set key(s) */
@@ -458,7 +471,7 @@ public class TableServiceMariaDbImpl extends DataConnector implements TableServi
                 final ColumnType type = getColumnType(table.getColumns(), entry.getKey());
                 if (entry.getValue() == null) continue;
                 mariaDbMapper.prepareStatementWithColumnTypeObject(blobs, statement,
-                        type, idx[0], entry.getKey(), entry.getValue());
+                        type, idx[0], "keys." + entry.getKey(), entry.getValue());
                 idx[0]++;
             }
             final long start = System.currentTimeMillis();
@@ -472,12 +485,39 @@ public class TableServiceMariaDbImpl extends DataConnector implements TableServi
         } catch (SQLException e) {
             try { connection.rollback(); } catch (SQLException rollback) { e.addSuppressed(rollback); }
             blobs.rethrowTransferFailure(e);
+            validateDatabaseValue(e, table, "data");
             log.error("Failed to update tuple: {}", e.getMessage());
             throw new QueryMalformedException("Failed to update tuple: " + e.getMessage(), e);
         } finally {
             try { connection.close(); } finally { dataSource.close(); }
         }
         log.info("Updated tuple(s) from table: {}.{}", database.getInternalName(), table.getInternalName());
+    }
+
+    static void validateColumns(Table table, Map<String, Object> values, String field) {
+        for (String column : values.keySet()) {
+            if (table.getColumns().stream().noneMatch(c -> c.getInternalName().equals(column)))
+                throw new RequestValidationException(field + "." + column, "does not name a column in this table");
+        }
+    }
+
+    private static void validateDatabaseValue(SQLException error, Table table, String field) {
+        String reason = switch (error.getErrorCode()) {
+            case 1048, 1364 -> "a non-null value is required";
+            case 1264 -> "is outside the range of the column type";
+            case 1406 -> "exceeds the maximum column length";
+            case 1265, 1292, 1366 -> "is not a valid value for the column type";
+            default -> null;
+        };
+        if (reason == null) return;
+        // Match only known schema names. Never relay the SQL statement or the rejected value.
+        for (Column col : table.getColumns()) {
+            String name = col.getInternalName();
+            if (error.getMessage() != null && (error.getMessage().contains("olumn '" + name + "'")
+                    || error.getMessage().contains("ield '" + name + "'")))
+                throw new RequestValidationException(field + "." + name, reason);
+        }
+        throw new RequestValidationException(field, reason);
     }
 
     @Override

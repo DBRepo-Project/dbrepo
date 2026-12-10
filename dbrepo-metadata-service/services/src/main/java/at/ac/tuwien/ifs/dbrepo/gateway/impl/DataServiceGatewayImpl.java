@@ -11,6 +11,9 @@ import at.ac.tuwien.ifs.dbrepo.core.api.database.table.TableUpdateDto;
 import at.ac.tuwien.ifs.dbrepo.core.api.user.internal.UpdateUserPasswordDto;
 import at.ac.tuwien.ifs.dbrepo.core.exception.*;
 import at.ac.tuwien.ifs.dbrepo.gateway.DataServiceGateway;
+import at.ac.tuwien.ifs.dbrepo.core.api.error.ApiErrorDto;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.io.IOException;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.http.HttpEntity;
@@ -30,6 +33,7 @@ import java.util.UUID;
 @Service
 public class DataServiceGatewayImpl implements DataServiceGateway {
 
+    private static final ObjectMapper JSON = new ObjectMapper();
     private final RestTemplate restTemplate;
     private final GatewayConfig gatewayConfig;
 
@@ -54,7 +58,9 @@ public class DataServiceGatewayImpl implements DataServiceGateway {
         } catch (HttpClientErrorException.NotFound e) {
             log.error("Failed to create access: not found: {}", e.getMessage());
             throw new DatabaseNotFoundException("Failed to create access: not found: " + e.getMessage(), e);
-        } catch (HttpClientErrorException.BadRequest | HttpClientErrorException.Unauthorized e) {
+        } catch (HttpClientErrorException.BadRequest e) {
+            throw validationError(e);
+        } catch (HttpClientErrorException.Unauthorized e) {
             log.error("Failed to create access: {}", e.getMessage());
             throw new DataServiceException("Failed to create access: " + e.getMessage(), e);
         }
@@ -79,7 +85,9 @@ public class DataServiceGatewayImpl implements DataServiceGateway {
         } catch (HttpClientErrorException.NotFound e) {
             log.error("Failed to update access: not found: {}", e.getMessage());
             throw new AccessNotFoundException("Failed to update access: not found: " + e.getMessage(), e);
-        } catch (HttpClientErrorException.BadRequest | HttpClientErrorException.Unauthorized e) {
+        } catch (HttpClientErrorException.BadRequest e) {
+            throw validationError(e);
+        } catch (HttpClientErrorException.Unauthorized e) {
             log.error("Failed to update access: {}", e.getMessage());
             throw new DataServiceException("Failed to update access: " + e.getMessage(), e);
         }
@@ -124,7 +132,9 @@ public class DataServiceGatewayImpl implements DataServiceGateway {
         } catch (HttpServerErrorException e) {
             log.error("Failed to create database: {}", e.getMessage());
             throw new DataServiceConnectionException("Failed to create database: " + e.getMessage(), e);
-        } catch (HttpClientErrorException.BadRequest | HttpClientErrorException.Unauthorized e) {
+        } catch (HttpClientErrorException.BadRequest e) {
+            throw validationError(e);
+        } catch (HttpClientErrorException.Unauthorized e) {
             log.error("Failed to create database: malformed: {}", e.getMessage());
             throw new DataServiceException("Failed to create database: malformed: " + e.getMessage(), e);
         } catch (HttpClientErrorException.NotFound e) {
@@ -151,7 +161,9 @@ public class DataServiceGatewayImpl implements DataServiceGateway {
         } catch (HttpClientErrorException.NotFound e) {
             log.error("Failed to update user password in database: not found: {}", e.getMessage());
             throw new DatabaseNotFoundException("Failed to update user password in database: not found: " + e.getMessage(), e);
-        } catch (HttpClientErrorException.BadRequest | HttpClientErrorException.Unauthorized e) {
+        } catch (HttpClientErrorException.BadRequest e) {
+            throw validationError(e);
+        } catch (HttpClientErrorException.Unauthorized e) {
             log.error("Failed to update user password in database: {}", e.getMessage());
             throw new DataServiceException("Failed to update user password in database: " + e.getMessage(), e);
         }
@@ -175,7 +187,9 @@ public class DataServiceGatewayImpl implements DataServiceGateway {
         } catch (HttpClientErrorException.NotFound e) {
             log.error("Failed to update table in database: not found: {}", e.getMessage());
             throw new DatabaseNotFoundException("Failed to update table in database: not found: " + e.getMessage(), e);
-        } catch (HttpClientErrorException.BadRequest | HttpClientErrorException.Unauthorized e) {
+        } catch (HttpClientErrorException.BadRequest e) {
+            throw validationError(e);
+        } catch (HttpClientErrorException.Unauthorized e) {
             log.error("Failed to update table in database: {}", e.getMessage());
             throw new DataServiceException("Failed to update table in database: " + e.getMessage(), e);
         }
@@ -202,7 +216,9 @@ public class DataServiceGatewayImpl implements DataServiceGateway {
         } catch (HttpClientErrorException.Conflict e) {
             log.error("Failed to create table: already exists: {}", e.getMessage());
             throw new TableExistsException("Failed to create table: already exists", e);
-        } catch (HttpClientErrorException.BadRequest | HttpClientErrorException.Unauthorized e) {
+        } catch (HttpClientErrorException.BadRequest e) {
+            throw validationError(e);
+        } catch (HttpClientErrorException.Unauthorized e) {
             log.error("Failed to create table: {}", e.getMessage());
             throw new DataServiceException("Failed to create table: " + e.getMessage(), e);
         }
@@ -247,7 +263,9 @@ public class DataServiceGatewayImpl implements DataServiceGateway {
         } catch (HttpServerErrorException e) {
             log.error("Failed to create view: {}", e.getMessage());
             throw new DataServiceConnectionException("Failed to create view: " + e.getMessage(), e);
-        } catch (HttpClientErrorException.BadRequest | HttpClientErrorException.Unauthorized e) {
+        } catch (HttpClientErrorException.BadRequest e) {
+            throw validationError(e);
+        } catch (HttpClientErrorException.Unauthorized e) {
             log.error("Failed to create view: {}", e.getMessage());
             throw new DataServiceException("Failed to create view: " + e.getMessage(), e);
         } catch (HttpClientErrorException.NotFound e) {
@@ -402,6 +420,19 @@ public class DataServiceGatewayImpl implements DataServiceGateway {
             throw new DataServiceException("Failed to analyse table statistic: wrong http code: " + response.getStatusCode());
         }
         return response.getBody();
+    }
+
+    private static RequestValidationException validationError(HttpClientErrorException.BadRequest error) {
+        try {
+            byte[] body = error.getResponseBodyAsByteArray();
+            ApiErrorDto problem = body == null || body.length == 0 ? null : JSON.readValue(body, ApiErrorDto.class);
+            if (problem != null && problem.getErrors() != null && !problem.getErrors().isEmpty()
+                    && problem.getErrors().stream().allMatch(v -> v != null && v.field() != null && v.reason() != null))
+                return new RequestValidationException(problem.getErrors());
+        } catch (IOException ignored) {
+            // Older data services did not provide field details.
+        }
+        return new RequestValidationException("body", "the data service rejected the submitted values");
     }
 
 }

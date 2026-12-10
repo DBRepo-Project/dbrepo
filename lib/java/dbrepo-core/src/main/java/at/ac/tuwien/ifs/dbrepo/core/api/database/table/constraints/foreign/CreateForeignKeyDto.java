@@ -1,8 +1,9 @@
 package at.ac.tuwien.ifs.dbrepo.core.api.database.table.constraints.foreign;
 
+import jakarta.validation.constraints.NotEmpty;
+import jakarta.validation.constraints.NotBlank;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import io.swagger.v3.oas.annotations.media.Schema;
-import jakarta.validation.constraints.NotNull;
 import lombok.*;
 import lombok.extern.jackson.Jacksonized;
 
@@ -17,19 +18,19 @@ import java.util.List;
 @ToString
 public class CreateForeignKeyDto {
 
-    @NotNull
+    @NotEmpty
     @Schema(description = "The list of local columns that reference a foreign set of columns", example = "[\"id\"]")
-    private List<String> columns;
+    private List<@NotBlank String> columns;
 
-    @NotNull
+    @NotBlank
     @Schema(description = "The name of the foreign table", example = "sensor")
     @JsonProperty("referenced_table")
     private String referencedTable;
 
-    @NotNull
+    @NotEmpty
     @Schema(description = "The list of foreign columns", example = "[\"other_id\"]")
     @JsonProperty("referenced_columns")
-    private List<String> referencedColumns;
+    private List<@NotBlank String> referencedColumns;
 
     @JsonProperty("on_update")
     @Schema(description = "The integrity action when updating tuples", example = "cascade")

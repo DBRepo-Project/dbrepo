@@ -116,8 +116,10 @@ public class TableEndpoint {
         /* check */
         if (data.getConstraints().getPrimaryKey().isEmpty()) {
             log.error("Table must have a primary key");
-            throw new TableMalformedException("Table must have a primary key");
+            throw new TableMalformedException("constraints.primary_key", "must contain at least one column");
         }
+        var error = TableDefinitionValidator.columnViolation(data);
+        if (error != null) throw new TableMalformedException(error.field(), error.reason());
         /* create */
         final Database database = metadataService.getDatabase(databaseId);
         try {
@@ -248,7 +250,7 @@ public class TableEndpoint {
                                      @NotNull HttpServletRequest request,
                                      Principal principal)
             throws DatabaseUnavailableException, RemoteUnavailableException, TableNotFoundException,
-            PaginationException, MetadataServiceException, NotAllowedException, DatabaseNotFoundException,
+            QueryMalformedException, PaginationException, MetadataServiceException, NotAllowedException, DatabaseNotFoundException,
             FormatNotAvailableException, MalformedException, ColumnNotFoundException, StorageNotFoundException, ImageInvalidException, AnalyseDataTypesException {
         log.debug("endpoint get table data, databaseId={}, tableId={}, timestamp={}, page={}, size={}, sortColumn={}, sortDirection={}, accept={}",
                 databaseId, tableId, timestamp, page, size, sortColumn, sortDirection, accept);
@@ -316,7 +318,7 @@ public class TableEndpoint {
                             .log();
                     throw new FormatNotAvailableException("Header 'Accept' must be one of: application/json, text/csv value");
             }
-        } catch (SQLException | QueryMalformedException e) {
+        } catch (SQLException e) {
             log.error("Failed to establish connection to database: {}", e.getMessage());
             throw new DatabaseUnavailableException("Failed to establish connection to database: " + e.getMessage(), e);
         }
@@ -336,7 +338,7 @@ public class TableEndpoint {
                 .map(at.ac.tuwien.ifs.dbrepo.core.entity.cache.Column::getInternalName)
                 .filter(sortColumn::equals)
                 .findFirst()
-                .orElseThrow(() -> new ColumnNotFoundException("Failed to find column: " + sortColumn));
+                .orElseThrow(() -> new RequestValidationException("sortColumn", "does not name a column in this table"));
     }
 
     private List<String> resolvePrimaryKeySortColumns(Database database, Table table)
@@ -546,7 +548,7 @@ public class TableEndpoint {
         log.debug("endpoint find table history, databaseId={}, tableId={}", databaseId, tableId);
         if (size != null && size <= 0) {
             log.error("Invalid size: must be > 0");
-            throw new PaginationException("Invalid size: must be bigger than zero");
+            throw new PaginationException("size", "must be greater than zero");
         } else if (size == null) {
             log.debug("size not set: default to 100L");
             size = 100L;
@@ -656,7 +658,9 @@ public class TableEndpoint {
         }
         try {
             tableService.importDataset(database, table, data);
-        } catch (SQLException | TableMalformedException e) {
+        } catch (TableMalformedException e) {
+            throw new MalformedException("location", "the uploaded CSV columns must match the target table");
+        } catch (SQLException e) {
             log.error("Failed to establish connection to database: {}", e.getMessage());
             throw new DatabaseUnavailableException("Failed to establish connection to database", e);
         }

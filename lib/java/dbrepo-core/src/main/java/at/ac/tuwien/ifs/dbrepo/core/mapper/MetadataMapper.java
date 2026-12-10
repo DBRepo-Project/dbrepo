@@ -76,16 +76,15 @@ import at.ac.tuwien.ifs.dbrepo.core.exception.ImageNotFoundException;
 import org.apache.commons.lang3.RandomStringUtils;
 import org.keycloak.representations.AccessTokenResponse;
 import org.keycloak.representations.idm.UserRepresentation;
+import at.ac.tuwien.ifs.dbrepo.core.exception.RequestValidationException;
 import org.mapstruct.*;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.text.Normalizer;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
-import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 @Mapper(componentModel = "spring", imports = {LinkedList.class, ExternalResultType.class, DataCiteDoiTypes.class},
@@ -1042,6 +1041,9 @@ public interface MetadataMapper {
                 .foreignKeys(data.getForeignKeys()
                         .stream()
                         .map(fk -> {
+                            String path = "constraints.foreign_keys[" + idx[1] + "]";
+                            if (fk.getReferencedColumns().size() != fk.getColumns().size())
+                                throw new RequestValidationException(path + ".referenced_columns", "must have one entry per local column");
                             final Optional<Table> optional = table.getInternalName().equals(nameToInternalName(fk.getReferencedTable())) ? Optional.of(table) : database.getTables()
                                     .stream()
                                     .filter(t -> t.getInternalName().equals(
@@ -1049,7 +1051,7 @@ public interface MetadataMapper {
                                     .findFirst();
                             if (optional.isEmpty()) {
                                 log.error("Failed to find foreign key referenced table {} in tables: {}", fk.getReferencedTable(), database.getTables().stream().map(Table::getInternalName).toList());
-                                throw new IllegalArgumentException("Failed to find foreign key referenced table");
+                                throw new RequestValidationException(path + ".referenced_table", "does not name a table in this database");
                             }
                             final List<ForeignKeyReference> references = new LinkedList<>();
                             for (int i = 0; i < fk.getColumns().size(); i++) {
@@ -1060,7 +1062,7 @@ public interface MetadataMapper {
                                         .findFirst();
                                 if (column.isEmpty()) {
                                     log.error("Failed to find foreign key column {}.{} in columns: {}", table.getInternalName(), fk.getColumns().get(k), optional.get().getColumns().stream().map(TableColumn::getInternalName).toList());
-                                    throw new IllegalArgumentException("Failed to find foreign key column");
+                                    throw new RequestValidationException(path + ".columns[" + k + "]", "does not name a column in this table");
                                 }
                                 final Optional<TableColumn> referencedColumn = optional.get()
                                         .getColumns()
@@ -1069,7 +1071,7 @@ public interface MetadataMapper {
                                         .findFirst();
                                 if (referencedColumn.isEmpty()) {
                                     log.error("Failed to find foreign key referenced column {} in referenced columns: {}", fk.getReferencedColumns().get(k), database.getTables().stream().filter(t -> t.getInternalName().equals(fk.getReferencedTable())).map(Table::getColumns).flatMap(List::stream).map(TableColumn::getInternalName).toList());
-                                    throw new IllegalArgumentException("Failed to find foreign key referenced column");
+                                    throw new RequestValidationException(path + ".referenced_columns[" + k + "]", "does not name a column in the referenced table");
                                 }
                                 references.add(ForeignKeyReference.builder()
                                         .column(column.get())
@@ -1096,7 +1098,7 @@ public interface MetadataMapper {
                                     .findFirst();
                             if (optional.isEmpty()) {
                                 log.error("Failed to find primary key column '{}' in columns: {}", pk, table.getColumns().stream().map(TableColumn::getInternalName).toList());
-                                throw new IllegalArgumentException("Failed to find primary key column");
+                                throw new RequestValidationException("constraints.primary_key[" + data.getPrimaryKey().indexOf(pk) + "]", "does not name a column in this table");
                             }
                             return PrimaryKey.builder()
                                     .table(table)
@@ -1166,16 +1168,7 @@ public interface MetadataMapper {
     /* keep */
     @Named("internalMapping")
     default String nameToInternalName(String data) {
-        if (data == null || data.isEmpty()) {
-            return data;
-        }
-        final Pattern NONLATIN = Pattern.compile("[^\\w-]");
-        final Pattern WHITESPACE = Pattern.compile("[\\s]");
-        String nowhitespace = WHITESPACE.matcher(data).replaceAll("_");
-        String normalized = Normalizer.normalize(nowhitespace, Normalizer.Form.NFD);
-        String slug = NONLATIN.matcher(normalized).replaceAll("_");
-        return slug.toLowerCase(Locale.ENGLISH)
-                .replaceAll("-", "_");
+        return DatabaseNames.internalName(data);
     }
 
     LanguageType languageTypeDtoToLanguageType(LanguageTypeDto data);

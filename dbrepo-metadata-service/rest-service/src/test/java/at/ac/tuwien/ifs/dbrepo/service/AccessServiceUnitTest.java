@@ -91,9 +91,9 @@ public class AccessServiceUnitTest extends BaseTest {
                 .exchange(anyString(), eq(HttpMethod.POST), any(HttpEntity.class), eq(Void.class));
 
         /* test */
-        assertThrows(DataServiceException.class, () -> {
-            accessService.create(DATABASE_1, USER_1_USERNAME, AccessTypeDto.WRITE_ALL);
-        });
+        var error = assertThrows(RequestValidationException.class,
+                () -> accessService.create(DATABASE_1, USER_1_USERNAME, AccessTypeDto.WRITE_ALL));
+        assertEquals("body", error.getErrors().getFirst().field());
     }
 
     @Test
@@ -241,9 +241,9 @@ public class AccessServiceUnitTest extends BaseTest {
                 .exchange(anyString(), eq(HttpMethod.PUT), any(HttpEntity.class), eq(Void.class));
 
         /* test */
-        assertThrows(DataServiceException.class, () -> {
-            accessService.update(DATABASE_1, USER_1_USERNAME, AccessTypeDto.WRITE_ALL);
-        });
+        var error = assertThrows(RequestValidationException.class,
+                () -> accessService.update(DATABASE_1, USER_1_USERNAME, AccessTypeDto.WRITE_ALL));
+        assertEquals("body", error.getErrors().getFirst().field());
     }
 
     @Test

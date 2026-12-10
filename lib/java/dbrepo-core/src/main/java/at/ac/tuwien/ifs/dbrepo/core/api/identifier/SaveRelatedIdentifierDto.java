@@ -17,7 +17,6 @@ import java.util.UUID;
 @ToString
 public class SaveRelatedIdentifierDto {
 
-    @NotNull
     @Schema(example = "5bb272c7-7421-4f74-83ac-0486812d0f44")
     private UUID id;
 

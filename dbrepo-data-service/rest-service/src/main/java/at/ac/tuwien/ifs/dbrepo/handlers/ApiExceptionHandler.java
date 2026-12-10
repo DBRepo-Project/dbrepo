@@ -1,6 +1,9 @@
 package at.ac.tuwien.ifs.dbrepo.handlers;
 
 import at.ac.tuwien.ifs.dbrepo.core.api.error.ApiErrorDto;
+import at.ac.tuwien.ifs.dbrepo.core.api.error.FieldViolation;
+import org.springframework.web.context.request.WebRequest;
+import java.util.List;
 import at.ac.tuwien.ifs.dbrepo.core.exception.*;
 import io.swagger.v3.oas.annotations.Hidden;
 import lombok.extern.slf4j.Slf4j;
@@ -12,11 +15,16 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.web.bind.annotation.ControllerAdvice;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.ResponseStatus;
-import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
+import at.ac.tuwien.ifs.dbrepo.core.api.error.RequestValidationHandler;
 
 @Slf4j
 @ControllerAdvice
-public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
+public class ApiExceptionHandler extends RequestValidationHandler {
+
+    @ExceptionHandler(AnalyseDataTypesException.class)
+    public ResponseEntity<ApiErrorDto> handle(AnalyseDataTypesException error, WebRequest request) {
+        return validation("error.analyse.malformed", List.of(new FieldViolation("key", error.getMessage())), request);
+    }
 
     @Hidden
     @ResponseStatus(code = HttpStatus.UNAUTHORIZED)
@@ -246,6 +254,7 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
     @ResponseStatus(code = HttpStatus.BAD_REQUEST)
     @ExceptionHandler(MalformedException.class)
     public ResponseEntity<ApiErrorDto> handle(MalformedException e) {
+        if (e.getField() != null) return validation(e);
         for (Throwable cause = e; cause != null; cause = cause.getCause()) {
             if (cause instanceof java.sql.SQLException sql && sql.getErrorCode() == 1048) {
                 final java.util.regex.Matcher column = java.util.regex.Pattern
@@ -253,7 +262,9 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
                 if (column.find()) {
                     return ResponseEntity.badRequest().contentType(org.springframework.http.MediaType.APPLICATION_PROBLEM_JSON)
                             .body(ApiErrorDto.builder().status(HttpStatus.BAD_REQUEST)
-                                    .code("error.import.required").message(column.group(1)).build());
+                                    .code("error.import.required").message(column.group(1))
+                                    .errors(java.util.List.of(new at.ac.tuwien.ifs.dbrepo.core.api.error.FieldViolation(
+                                            "file." + column.group(1), "a non-null value is required"))).build());
                 }
             }
         }
@@ -306,6 +317,7 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
     @ResponseStatus(code = HttpStatus.BAD_REQUEST)
     @ExceptionHandler(PaginationException.class)
     public ResponseEntity<ApiErrorDto> handle(PaginationException e) {
+        if (e.getField() != null) return validation(e);
         return generic_handle(e.getClass(), e.getLocalizedMessage());
     }
 
@@ -313,6 +325,7 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
     @ResponseStatus(code = HttpStatus.BAD_REQUEST)
     @ExceptionHandler(QueryMalformedException.class)
     public ResponseEntity<ApiErrorDto> handle(QueryMalformedException e) {
+        if (e.getField() != null) return validation(e);
         return generic_handle(e.getClass(), e.getLocalizedMessage());
     }
 
@@ -418,6 +431,7 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
     @ResponseStatus(code = HttpStatus.BAD_REQUEST)
     @ExceptionHandler(SortException.class)
     public ResponseEntity<ApiErrorDto> handle(SortException e) {
+        if (e.getField() != null) return validation(e);
         return generic_handle(e.getClass(), e.getLocalizedMessage());
     }
 
@@ -446,6 +460,7 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
     @ResponseStatus(code = HttpStatus.BAD_REQUEST)
     @ExceptionHandler(TableMalformedException.class)
     public ResponseEntity<ApiErrorDto> handle(TableMalformedException e) {
+        if (e.getField() != null) return validation(e);
         return generic_handle(e.getClass(), e.getLocalizedMessage());
     }
 

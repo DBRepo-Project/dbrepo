@@ -144,13 +144,21 @@ public class ViewEndpoint {
             ColumnNotFoundException {
         log.debug("endpoint create view, databaseId={}, data.name={}", databaseId, data.getName());
         /* check */
-        endpointValidator.validateSubsetParams(data.getQuery());
+        try {
+            endpointValidator.validateSubsetParams(data.getQuery());
+        } catch (QueryMalformedException e) {
+            if (e.getField() == null) throw e;
+            throw new QueryMalformedException("query." + e.getField(), e.getMessage());
+        }
         /* create */
         final Database database = metadataService.getDatabase(databaseId);
         try {
             return ResponseEntity.status(HttpStatus.CREATED)
                     .body(viewService.create(database, mariaDbMapper.nameToInternalName(data.getName()),
                             mariaDbMapper.subsetDtoToNormalizedQuery(context, database, data.getQuery())));
+        } catch (RequestValidationException e) {
+            var field = e.getErrors().getFirst();
+            throw new RequestValidationException("query." + field.field(), field.reason());
         } catch (SQLException e) {
             log.error("Failed to establish connection to database: {}", e.getMessage());
             throw new DatabaseUnavailableException("Failed to establish connection to database: " + e.getMessage(), e);

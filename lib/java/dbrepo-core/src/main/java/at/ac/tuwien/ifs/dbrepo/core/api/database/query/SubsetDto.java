@@ -1,5 +1,7 @@
 package at.ac.tuwien.ifs.dbrepo.core.api.database.query;
 
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotEmpty;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotNull;
@@ -22,18 +24,22 @@ public class SubsetDto {
 
     @NotNull
     @Schema(description = "The id(s) of the column(s)")
-    private Set<SubsetColumnDto> columns;
+    @com.fasterxml.jackson.databind.annotation.JsonDeserialize(as = java.util.LinkedHashSet.class)
+    private Set<@NotNull @Valid SubsetColumnDto> columns;
 
-    @NotNull
+    @NotEmpty
     @JsonProperty("datasource_ids")
     @Schema(description = "The table(s) that are selected")
-    private Set<UUID> datasourceIds;
+    @com.fasterxml.jackson.databind.annotation.JsonDeserialize(as = java.util.LinkedHashSet.class)
+    private Set<@NotNull UUID> datasourceIds;
 
     @Schema(description = "The join(s) that are applied")
-    private Set<JoinDto> joins;
+    @com.fasterxml.jackson.databind.annotation.JsonDeserialize(as = java.util.LinkedHashSet.class)
+    private Set<@NotNull @Valid JoinDto> joins;
 
-    private List<FilterDto> filters;
+    private List<@NotNull @Valid FilterDto> filters;
 
-    private Set<OrderDto> orders;
+    @com.fasterxml.jackson.databind.annotation.JsonDeserialize(as = java.util.LinkedHashSet.class)
+    private Set<@NotNull @Valid OrderDto> orders;
 
 }

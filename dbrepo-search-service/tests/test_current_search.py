@@ -143,7 +143,7 @@ def test_mapped_extra_field_removed_from_current_body_stops_matching(indexed, cr
     assert backend.get(index='database', id=indexed.id)['_source']['extra_current_field'] == 'authorizedextramarker'
 
 
-def test_unmapped_fields_remain_no_match_after_mapping_growth(indexed, credentials, requests_mock):
+def test_unmapped_fields_are_named_and_newly_mapped_fields_remain_searchable(indexed, credentials, requests_mock):
     payload = current_payload(indexed, 'anonymous')
     payload['never_indexed_field'] = 'currentonlytoken'
     authority(requests_mock, [payload])
@@ -155,10 +155,19 @@ def test_unmapped_fields_remain_no_match_after_mapping_growth(indexed, credentia
     with app.test_client() as client:
         response = client.post('/api/v1/search/database', json={'never_indexed_field': 'currentonlytoken'})
         mapped = client.post('/api/v1/search/database', json={'later_mapped_field': 'mappedcurrenttoken'})
-    assert response.status_code == mapped.status_code == 200
-    assert response.get_json() == []
+    assert response.status_code == 400
+    assert response.get_json()['errors'] == [{'field': 'never_indexed_field', 'reason': 'is not a searchable field'}]
+    assert mapped.status_code == 200
     assert [item['id'] for item in mapped.get_json()] == [indexed.id]
     assert 'never_indexed_field' not in mapped.get_json()[0]
+
+
+def test_misspelled_field_with_no_visible_databases(credentials, requests_mock):
+    authority(requests_mock, [])
+    with app.test_client() as client:
+        response = client.post('/api/v1/search/database', json={'internal_nmae': 'lab'})
+    assert response.status_code == 400
+    assert response.get_json()['errors'] == [{'field': 'internal_nmae', 'reason': 'is not a searchable field'}]
 
 
 @pytest.mark.parametrize('kind', TYPES)
@@ -477,7 +486,8 @@ def test_keyword_field_and_none_filters_remain_supported(indexed, credentials, r
         invalid = client.post('/api/v1/search/database', json={'tables.columns.val_min': 'not-a-number'})
     assert response.status_code == 200
     assert [item['id'] for item in response.get_json()] == [indexed.id]
-    assert invalid.status_code == 503
+    assert invalid.status_code == 400
+    assert invalid.json["errors"] == [{"field": "tables.columns.val_min", "reason": "must be a finite number"}]
 
 
 @pytest.mark.parametrize('failure', ['timeout', 'connection', 'server'])
@@ -540,3 +550,30 @@ def test_date_normalization_keeps_text_and_custom_formats():
     assert result == {**value, 'created': '2026-11-06T10:44:58',
                       'nanos': '2026-11-06T10:44:58.123456789'}
     assert value['created'] == '2026-11-06 10:44:58'
+
+
+@pytest.mark.parametrize("method,path,body,field", [
+    ("GET", "/api/v1/search?q=%20%20", None, "q"),
+    ("GET", "/api/v1/search/database?page=word", None, "page"),
+    ("GET", "/api/v1/search?q=term&results_per_page=501", None, "results_per_page"),
+    ("POST", "/api/v1/search/database", "{", "body"),
+    ("POST", "/api/v1/search/database", "[]", "body"),
+    ("POST", "/api/v1/search/database", '{"tables.columns.val_min":"invalid"}', "tables.columns.val_min"),
+    ("POST", "/api/v1/search/database?t1=0", "{}", "t2"),
+    ("POST", "/api/v1/search/database?t1=2&t2=1", "{}", "t2"),
+    ("POST", "/api/v1/search/database?t1=0&t2=1", "{}", "tables.columns.concept.uri"),
+    ("PUT", "/api/v1/search/database/00000000-0000-4000-8000-000000000001", "{}", "name"),
+    ("PUT", "/api/v1/search/database/invalid-id", "{}", "database_id"),
+    ("DELETE", "/api/v1/search/database/invalid-id", None, "database_id"),
+])
+def test_invalid_input(method, path, body, field, credentials):
+    response = app.test_client().open(path, method=method, data=body, content_type="application/json; charset=utf-8",
+                                      headers=credentials("system"))
+    assert response.status_code == 400
+    assert response.is_json
+    assert any(e["field"] == field and e["reason"] for e in response.json["errors"])
+
+
+def test_wrong_media_type_stays_unsupported():
+    response = app.test_client().post("/api/v1/search/database", data="{}", content_type="text/plain")
+    assert response.status_code == 415

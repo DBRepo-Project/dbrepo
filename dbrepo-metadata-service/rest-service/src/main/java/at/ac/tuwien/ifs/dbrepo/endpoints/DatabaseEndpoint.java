@@ -32,13 +32,12 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
-import org.springframework.web.server.ResponseStatusException;
+
 
 import java.security.Principal;
 import java.util.List;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
-import java.util.Objects;
 import java.util.UUID;
 
 @Slf4j
@@ -126,8 +125,11 @@ public class DatabaseEndpoint extends RestEndpoint {
     @Operation(summary = "Find current database metadata in a batch",
             description = "Accepts 1 to 100 database IDs. Duplicate IDs are read once; missing or inaccessible databases are omitted.")
     public ResponseEntity<List<DatabaseDto>> findBatch(@RequestParam("id") List<UUID> ids, Principal principal) {
-        if (ids == null || ids.isEmpty() || ids.size() > 100 || ids.stream().anyMatch(Objects::isNull)) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Provide 1 to 100 database IDs");
+        if (ids == null || ids.isEmpty() || ids.size() > 100) {
+            throw new RequestValidationException("id", "provide 1 to 100 database IDs");
+        }
+        for (int i = 0; i < ids.size(); i++) {
+            if (ids.get(i) == null) throw new RequestValidationException("id[" + i + "]", "must be a UUID");
         }
         final List<DatabaseDto> result = new ArrayList<>();
         for (UUID id : new LinkedHashSet<>(ids)) {

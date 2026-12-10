@@ -94,7 +94,7 @@ paths:
                 type: string
             text/csv: {}
         '400':
-          description: Request pagination is malformed
+          $ref: '#/components/responses/ValidationError'
         '403':
           description: Not allowed to retrieve view data
         '404':
@@ -175,7 +175,7 @@ paths:
                 type: string
             text/csv: {}
         '400':
-          description: Request pagination is malformed
+          $ref: '#/components/responses/HeadValidationError'
         '403':
           description: Not allowed to retrieve view data
         '404':
@@ -259,7 +259,7 @@ paths:
                 type: string
             text/csv: {}
         '400':
-          description: Request pagination or table data select query is malformed
+          $ref: '#/components/responses/ValidationError'
         '403':
           description: Not allowed to get table data
         '404':
@@ -303,7 +303,7 @@ paths:
         '202':
           description: Updated table data
         '400':
-          description: Request pagination or table data select query is malformed
+          $ref: '#/components/responses/ValidationError'
         '403':
           description: Update table data not allowed
         '404':
@@ -345,7 +345,7 @@ paths:
         '201':
           description: Created table data
         '400':
-          description: Request pagination or table data select query is malformed
+          $ref: '#/components/responses/ValidationError'
         '403':
           description: Create table data not allowed
         '404':
@@ -389,7 +389,7 @@ paths:
         '202':
           description: Deleted table data
         '400':
-          description: Request pagination or table data select query is malformed
+          $ref: '#/components/responses/ValidationError'
         '403':
           description: Delete table data not allowed
         '404':
@@ -468,7 +468,7 @@ paths:
                 type: string
             text/csv: {}
         '400':
-          description: Request pagination or table data select query is malformed
+          $ref: '#/components/responses/HeadValidationError'
         '403':
           description: Not allowed to get table data
         '404':
@@ -569,7 +569,7 @@ paths:
                 type: string
             text/csv: {}
         '400':
-          description: Invalid pagination
+          $ref: '#/components/responses/ValidationError'
         '403':
           description: Not allowed to retrieve subset data
         '404':
@@ -673,7 +673,7 @@ paths:
                 type: string
             text/csv: {}
         '400':
-          description: Invalid pagination
+          $ref: '#/components/responses/HeadValidationError'
         '403':
           description: Not allowed to retrieve subset data
         '404':
@@ -709,6 +709,8 @@ paths:
           schema:
             type: string
       responses:
+        '400':
+          $ref: '#/components/responses/ValidationError'
         '200':
           description: Access found
           content:
@@ -747,6 +749,8 @@ paths:
           schema:
             type: string
       responses:
+        '400':
+          $ref: '#/components/responses/HeadValidationError'
         '200':
           description: Access found
           content:
@@ -800,7 +804,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/QueryDto'
         '400':
-          description: Malformed select query
+          $ref: '#/components/responses/ValidationError'
         '403':
           description: Not allowed to persist subset
         '404':
@@ -836,6 +840,8 @@ paths:
                 - file
         required: true
       responses:
+        '400':
+          $ref: '#/components/responses/ValidationError'
         '201':
           description: Uploaded the file
           headers:
@@ -910,7 +916,7 @@ paths:
         '202':
           description: Imported dataset successfully
         '400':
-          description: Dataset and/or query are malformed
+          $ref: '#/components/responses/ValidationError'
         '403':
           description: Import table dataset not allowed
         '404':
@@ -945,6 +951,8 @@ paths:
           schema:
             type: boolean
       responses:
+        '400':
+          $ref: '#/components/responses/ValidationError'
         '200':
           description: Found subsets
           content:
@@ -1013,7 +1021,7 @@ paths:
               schema:
                 type: string
         '400':
-          description: Malformed select query
+          $ref: '#/components/responses/ValidationError'
         '403':
           description: Not allowed to find subset
         '404':
@@ -1062,7 +1070,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/SchemaAnalysisResultDto'
         '400':
-          description: Schema is malformed or does not fit the image
+          $ref: '#/components/responses/ValidationError'
         '404':
           description: Failed to find image or dataset
         '503':
@@ -1108,7 +1116,7 @@ paths:
                 items:
                   $ref: '#/components/schemas/TableHistoryDto'
         '400':
-          description: 'Invalid pagination size request, must be > 0'
+          $ref: '#/components/responses/ValidationError'
         '403':
           description: Find table history not allowed
         '404':
@@ -1158,7 +1166,7 @@ paths:
                 $ref: '#/components/schemas/QueryDto'
             text/csv: {}
         '400':
-          description: Malformed select query
+          $ref: '#/components/responses/ValidationError'
         '403':
           description: Not allowed to find subset
         '404':
@@ -1190,6 +1198,8 @@ paths:
           schema:
             type: string
       responses:
+        '400':
+          $ref: '#/components/responses/ValidationError'
         '200':
           description: Found user
           content:
@@ -1231,7 +1241,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/UserDto'
         '400':
-          description: Modify user query is malformed
+          $ref: '#/components/responses/ValidationError'
         '403':
           description: Not allowed to modify user metadata
         '404':
@@ -1258,6 +1268,8 @@ paths:
           schema:
             type: string
       responses:
+        '400':
+          $ref: '#/components/responses/HeadValidationError'
         '200':
           description: Found user
           content:
@@ -1288,6 +1300,8 @@ paths:
           schema:
             type: string
       responses:
+        '400':
+          $ref: '#/components/responses/ValidationError'
         '200':
           description: List of databases
           headers:
@@ -1332,7 +1346,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/DatabaseBriefDto'
         '400':
-          description: Database create query is malformed or image is not supported
+          $ref: '#/components/responses/ValidationError'
         '403':
           description: >-
             Database create permission is missing or grant permissions at broker
@@ -1366,6 +1380,8 @@ paths:
           schema:
             type: string
       responses:
+        '400':
+          $ref: '#/components/responses/HeadValidationError'
         '200':
           description: List of databases
           headers:
@@ -1413,6 +1429,8 @@ paths:
           schema:
             type: string
       responses:
+        '400':
+          $ref: '#/components/responses/ValidationError'
         '200':
           description: Found database access
           content:
@@ -1456,7 +1474,7 @@ paths:
         '202':
           description: Modified access
         '400':
-          description: Modify access query or database connection is malformed
+          $ref: '#/components/responses/ValidationError'
         '403':
           description: >-
             Modify access not permitted when no access is granted in the first
@@ -1506,7 +1524,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/DatabaseAccessDto'
         '400':
-          description: Granting access query or database connection is malformed
+          $ref: '#/components/responses/ValidationError'
         '403':
           description: Failed giving access
         '404':
@@ -1542,7 +1560,7 @@ paths:
         '202':
           description: Deleted access
         '400':
-          description: Modify access query or database connection is malformed
+          $ref: '#/components/responses/ValidationError'
         '403':
           description: Revoke of access not permitted as no access was found
         '404':
@@ -1578,6 +1596,8 @@ paths:
           schema:
             type: string
       responses:
+        '400':
+          $ref: '#/components/responses/HeadValidationError'
         '200':
           description: Found database access
           content:
@@ -1612,6 +1632,8 @@ paths:
               $ref: '#/components/schemas/BannerMessageUpdateDto'
         required: true
       responses:
+        '400':
+          $ref: '#/components/responses/ValidationError'
         '202':
           description: Updated message
           content:
@@ -1637,6 +1659,8 @@ paths:
             type: string
             format: uuid
       responses:
+        '400':
+          $ref: '#/components/responses/ValidationError'
         '202':
           description: Deleted message
           content:
@@ -1661,6 +1685,8 @@ paths:
             type: string
             format: uuid
       responses:
+        '400':
+          $ref: '#/components/responses/ValidationError'
         '200':
           description: Found image
           content:
@@ -1691,6 +1717,8 @@ paths:
               $ref: '#/components/schemas/ImageChangeDto'
         required: true
       responses:
+        '400':
+          $ref: '#/components/responses/ValidationError'
         '202':
           description: Updated image successfully
           content:
@@ -1718,6 +1746,8 @@ paths:
             type: string
             format: uuid
       responses:
+        '400':
+          $ref: '#/components/responses/ValidationError'
         '202':
           description: Deleted image successfully
         '404':
@@ -1762,7 +1792,7 @@ paths:
             text/bibliography; style=ieee: {}
             text/bibliography; style=bibtex: {}
         '400':
-          description: 'Identifier could not be exported, the requested style is not known'
+          $ref: '#/components/responses/ValidationError'
         '403':
           description: Not allowed to view identifier
         '404':
@@ -1808,7 +1838,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/IdentifierDto'
         '400':
-          description: Identifier form contains invalid request data
+          $ref: '#/components/responses/ValidationError'
         '403':
           description: Insufficient access rights or authorities
         '404':
@@ -1834,6 +1864,8 @@ paths:
             type: string
             format: uuid
       responses:
+        '400':
+          $ref: '#/components/responses/ValidationError'
         '202':
           description: Deleted identifier
         '403':
@@ -1871,7 +1903,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/IdentifierDto'
         '400':
-          description: Identifier form contains invalid request data
+          $ref: '#/components/responses/ValidationError'
         '403':
           description: Insufficient access rights or authorities
         '404':
@@ -1913,7 +1945,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/DatabaseBriefDto'
         '400':
-          description: The visibility payload is malformed
+          $ref: '#/components/responses/ValidationError'
         '403':
           description: Visibility modification is not permitted
         '404':
@@ -1946,6 +1978,8 @@ paths:
             type: string
             format: uuid
       responses:
+        '400':
+          $ref: '#/components/responses/ValidationError'
         '200':
           description: Find view successfully
           content:
@@ -1994,7 +2028,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ViewBriefDto'
         '400':
-          description: Update view query is malformed
+          $ref: '#/components/responses/ValidationError'
         '403':
           description: Update not allowed
         '404':
@@ -2029,7 +2063,7 @@ paths:
         '202':
           description: Delete view successfully
         '400':
-          description: Delete view query is malformed
+          $ref: '#/components/responses/ValidationError'
         '403':
           description: Deletion not allowed
         '404':
@@ -2068,6 +2102,8 @@ paths:
             type: string
             format: uuid
       responses:
+        '400':
+          $ref: '#/components/responses/ValidationError'
         '200':
           description: Find table successfully
           content:
@@ -2116,7 +2152,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/TableBriefDto'
         '400':
-          description: Update table visibility payload is malformed
+          $ref: '#/components/responses/ValidationError'
         '403':
           description: Update table visibility not permitted
         '404':
@@ -2154,7 +2190,7 @@ paths:
         '202':
           description: Delete table successfully
         '400':
-          description: Delete table query resulted in an invalid query statement
+          $ref: '#/components/responses/ValidationError'
         '403':
           description: Access to the database is forbidden
         '404':
@@ -2193,7 +2229,7 @@ paths:
         '202':
           description: Updated table statistics successfully
         '400':
-          description: Failed to map column statistic to known columns
+          $ref: '#/components/responses/ValidationError'
         '403':
           description: Not the owner
         '404':
@@ -2249,9 +2285,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ColumnDto'
         '400':
-          description: >-
-            Update semantic concept query is malformed or update unit of
-            measurement query is malformed
+          $ref: '#/components/responses/ValidationError'
         '403':
           description: Access to the database is forbidden
         '404':
@@ -2293,7 +2327,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/DatabaseBriefDto'
         '400':
-          description: Owner payload is malformed
+          $ref: '#/components/responses/ValidationError'
         '403':
           description: Transfer of ownership is not permitted
         '404':
@@ -2323,6 +2357,8 @@ paths:
             type: string
             format: uuid
       responses:
+        '400':
+          $ref: '#/components/responses/ValidationError'
         '200':
           description: Refreshed database views metadata
           content:
@@ -2365,7 +2401,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/DatabaseBriefDto'
         '400':
-          description: Failed to parse payload at search service
+          $ref: '#/components/responses/ValidationError'
         '403':
           description: Not allowed to refresh table metadata
         '404':
@@ -2392,6 +2428,8 @@ paths:
             type: string
             format: uuid
       responses:
+        '400':
+          $ref: '#/components/responses/ValidationError'
         '200':
           description: View of image was successful
           content:
@@ -2426,6 +2464,8 @@ paths:
               $ref: '#/components/schemas/DatabaseModifyImageDto'
         required: true
       responses:
+        '400':
+          $ref: '#/components/responses/ValidationError'
         '202':
           description: Modify of image was successful
           content:
@@ -2464,6 +2504,8 @@ paths:
           schema:
             type: boolean
       responses:
+        '400':
+          $ref: '#/components/responses/ValidationError'
         '200':
           description: List messages
           content:
@@ -2487,6 +2529,8 @@ paths:
               $ref: '#/components/schemas/BannerMessageCreateDto'
         required: true
       responses:
+        '400':
+          $ref: '#/components/responses/ValidationError'
         '201':
           description: Created message
           content:
@@ -2534,7 +2578,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ImageDto'
         '400':
-          description: Image specification is invalid
+          $ref: '#/components/responses/ValidationError'
         '409':
           description: Image already exists
       security:
@@ -2596,6 +2640,8 @@ paths:
           schema:
             type: string
       responses:
+        '400':
+          $ref: '#/components/responses/ValidationError'
         '200':
           description: Found identifiers successfully
           content:
@@ -2635,7 +2681,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/IdentifierDto'
         '400':
-          description: Identifier form contains invalid request data
+          $ref: '#/components/responses/ValidationError'
         '403':
           description: Insufficient access rights or authorities
         '404':
@@ -2662,6 +2708,8 @@ paths:
             type: string
             format: uuid
       responses:
+        '400':
+          $ref: '#/components/responses/ValidationError'
         '200':
           description: Find views successfully
           content:
@@ -2704,7 +2752,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ViewBriefDto'
         '400':
-          description: Create view query is malformed
+          $ref: '#/components/responses/ValidationError'
         '403':
           description: Credentials missing
         '404':
@@ -2738,6 +2786,8 @@ paths:
             type: string
             format: uuid
       responses:
+        '400':
+          $ref: '#/components/responses/ValidationError'
         '200':
           description: List tables
           content:
@@ -2780,7 +2830,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/TableBriefDto'
         '400':
-          description: Create table query is malformed
+          $ref: '#/components/responses/ValidationError'
         '403':
           description: Create table not permitted
         '404':
@@ -2809,6 +2859,8 @@ paths:
             type: integer
             format: int32
       responses:
+        '400':
+          $ref: '#/components/responses/ValidationError'
         '200':
           description: List containers
           content:
@@ -2839,7 +2891,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ContainerDto'
         '400':
-          description: Container payload malformed
+          $ref: '#/components/responses/ValidationError'
         '403':
           description: 'Create container not permitted, need authority `create-container`'
         '404':
@@ -2867,6 +2919,8 @@ paths:
           schema:
             type: string
       responses:
+        '400':
+          $ref: '#/components/responses/ValidationError'
         '200':
           description: List users
           content:
@@ -2917,6 +2971,8 @@ paths:
             type: string
             format: uuid
       responses:
+        '400':
+          $ref: '#/components/responses/ValidationError'
         '200':
           description: Get messages
           content:
@@ -2957,6 +3013,8 @@ paths:
           schema:
             type: string
       responses:
+        '400':
+          $ref: '#/components/responses/ValidationError'
         '200':
           description: Retrieved metadata from identifier
           content:
@@ -2980,6 +3038,8 @@ paths:
             type: string
             format: uuid
       responses:
+        '400':
+          $ref: '#/components/responses/ValidationError'
         '200':
           description: Database found successfully
           headers:
@@ -3024,6 +3084,8 @@ paths:
             type: string
             format: uuid
       responses:
+        '400':
+          $ref: '#/components/responses/ValidationError'
         '200':
           description: Found container
           content:
@@ -3048,6 +3110,8 @@ paths:
             type: string
             format: uuid
       responses:
+        '400':
+          $ref: '#/components/responses/ValidationError'
         '202':
           description: Deleted container
         '403':
@@ -3072,6 +3136,8 @@ paths:
       produces:
         - application/json
       responses:
+        '400':
+          $ref: '#/components/responses/ValidationError'
         '200':
           content:
             application/json:
@@ -3124,6 +3190,8 @@ paths:
       produces:
         - application/json
       responses:
+        '400':
+          $ref: '#/components/responses/ValidationError'
         '200':
           content:
             application/json:
@@ -3170,6 +3238,8 @@ paths:
               - unit
             type: string
       responses:
+        '400':
+          $ref: '#/components/responses/ValidationError'
         '200':
           content:
             application/json:
@@ -3223,6 +3293,8 @@ paths:
       produces:
         - application/json
       responses:
+        '400':
+          $ref: '#/components/responses/ValidationError'
         '200':
           content:
             application/json:
@@ -3233,6 +3305,22 @@ paths:
       tags:
         - search-endpoint
 components:
+  responses:
+    ValidationError:
+      description: Invalid request. Each entry identifies a request field and its constraint.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ValidationProblem'
+    HeadValidationError:
+      description: Invalid request. HEAD returns the first field and reason in URL-encoded headers.
+      headers:
+        X-Validation-Field:
+          schema:
+            type: string
+        X-Validation-Reason:
+          schema:
+            type: string
   securitySchemes:
     basicAuth:
       in: header
@@ -3244,6 +3332,30 @@ components:
       scheme: bearer
       type: http
   schemas:
+    ValidationProblem:
+      type: object
+      required: [status, code, message, errors]
+      properties:
+        status:
+          type: string
+          enum: [BAD_REQUEST]
+        code:
+          type: string
+        message:
+          type: string
+        errors:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required: [field, reason]
+            properties:
+              field:
+                type: string
+                example: 'columns[0].name'
+              reason:
+                type: string
+                example: must not be blank
     DatabaseAccessDto:
       type: object
       properties:
@@ -4391,12 +4503,15 @@ components:
           example: Brown University
         orcid:
           type: string
+          pattern: "^(?:|(?:https?://orcid[.]org/)?[0-9]{4}-[0-9]{4}-[0-9]{4}-[0-9]{3}[0-9X])$"
           example: 0000-0002-1825-0097
         theme:
           type: string
+          enum: [light, dark, light-contrast, dark-contrast]
           example: dark
         language:
           type: string
+          enum: [en, de]
           example: en
       required:
         - language
@@ -4954,7 +5069,6 @@ components:
           example: 'https://ror.org/04d836q62'
       required:
         - creator_name
-        - id
     SaveIdentifierDescriptionDto:
       type: object
       properties:
@@ -5039,8 +5153,7 @@ components:
             - is
             - io
             - ig
-            - id
-            - ia
+                - ia
             - ie
             - iu
             - ik
@@ -5165,7 +5278,6 @@ components:
           example: Abstract
       required:
         - description
-        - id
     SaveIdentifierFunderDto:
       type: object
       properties:
@@ -5199,7 +5311,6 @@ components:
           example: EOSC-Life
       required:
         - funder_name
-        - id
     SaveIdentifierTitleDto:
       type: object
       properties:
@@ -5284,8 +5395,7 @@ components:
             - is
             - io
             - ig
-            - id
-            - ia
+                - ia
             - ie
             - iu
             - ik
@@ -5407,7 +5517,6 @@ components:
             - Other
           example: Subtitle
       required:
-        - id
         - title
     SaveRelatedIdentifierDto:
       type: object
@@ -5480,7 +5589,6 @@ components:
             - Obsoletes
           example: Cites
       required:
-        - id
         - relation
         - type
         - value

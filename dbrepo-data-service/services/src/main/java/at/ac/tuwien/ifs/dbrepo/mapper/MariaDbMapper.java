@@ -22,12 +22,12 @@ import org.mapstruct.Named;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import at.ac.tuwien.ifs.dbrepo.core.mapper.DatabaseNames;
 import java.io.InputStream;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Types;
-import java.text.Normalizer;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
@@ -48,16 +48,7 @@ public interface MariaDbMapper {
 
     @Named("internalMapping")
     default String nameToInternalName(String data) {
-        if (data == null || data.isEmpty()) {
-            return data;
-        }
-        final Pattern NONLATIN = Pattern.compile("[^\\w-]");
-        final Pattern WHITESPACE = Pattern.compile("[\\s]");
-        String nowhitespace = WHITESPACE.matcher(data).replaceAll("_");
-        String normalized = Normalizer.normalize(nowhitespace, Normalizer.Form.NFD);
-        String slug = NONLATIN.matcher(normalized).replaceAll("_")
-                .replaceAll("-", "_");
-        return slug.toLowerCase(Locale.ENGLISH);
+        return DatabaseNames.internalName(data);
     }
 
     default String databaseSetPasswordQuery(String username, String password) {
@@ -714,6 +705,23 @@ public interface MariaDbMapper {
     default void prepareStatementWithColumnTypeObject(BlobParameters blobs, PreparedStatement statement,
                                                       ColumnType columnType, int idx, String columnName, Object value)
             throws SQLException, StorageUnavailableException, StorageNotFoundException {
+        if (value instanceof Map<?, ?> || value instanceof Collection<?>)
+            throw new RequestValidationException(columnName, "must be a scalar value for this column");
+        try {
+            bindValue(blobs, statement, columnType, idx, columnName, value);
+        } catch (IllegalArgumentException ex) {
+            String reason = switch (columnType) {
+                case BINARY, VARBINARY -> "must be a Base64-encoded string";
+                case DECIMAL, FLOAT, DOUBLE -> "must be a finite number";
+                default -> "must be an integer within the range of " + columnType;
+            };
+            throw new RequestValidationException(columnName, reason);
+        }
+    }
+
+    private void bindValue(BlobParameters blobs, PreparedStatement statement, ColumnType columnType,
+                           int idx, String columnName, Object value)
+            throws SQLException, StorageUnavailableException, StorageNotFoundException {
         switch (columnType) {
             case BLOB, TINYBLOB, MEDIUMBLOB, LONGBLOB:
                 if (value == null) {
@@ -769,35 +777,47 @@ public interface MariaDbMapper {
                     statement.setNull(idx, Types.DECIMAL);
                     break;
                 }
-                statement.setDouble(idx, Double.parseDouble(String.valueOf(value)));
+                statement.setBigDecimal(idx, new java.math.BigDecimal(String.valueOf(value)));
                 break;
             case FLOAT:
                 if (value == null) {
                     statement.setNull(idx, Types.FLOAT);
                     break;
                 }
-                statement.setDouble(idx, Double.parseDouble(String.valueOf(value)));
+                double number = Double.parseDouble(String.valueOf(value));
+                if (!Double.isFinite(number)) throw new NumberFormatException();
+                statement.setDouble(idx, number);
                 break;
             case DOUBLE:
                 if (value == null) {
                     statement.setNull(idx, Types.DOUBLE);
                     break;
                 }
-                statement.setDouble(idx, Double.parseDouble(String.valueOf(value)));
+                double doubleValue = Double.parseDouble(String.valueOf(value));
+                if (!Double.isFinite(doubleValue)) throw new NumberFormatException();
+                statement.setDouble(idx, doubleValue);
                 break;
-            case BINARY, VARBINARY, BIT:
+            case BINARY, VARBINARY:
                 if (value == null) {
                     statement.setNull(idx, Types.DECIMAL);
                     break;
                 }
-                statement.setBinaryStream(idx, (InputStream) value);
+                if (value instanceof InputStream stream) statement.setBinaryStream(idx, stream);
+                else statement.setBytes(idx, Base64.getDecoder().decode(String.valueOf(value)));
+                break;
+            case BIT:
+                if (value == null) statement.setNull(idx, Types.BIT);
+                else statement.setLong(idx, Long.parseUnsignedLong(String.valueOf(value)));
                 break;
             case BOOL:
                 if (value == null) {
                     statement.setNull(idx, Types.BOOLEAN);
                     break;
                 }
-                statement.setBoolean(idx, Boolean.parseBoolean(String.valueOf(value)));
+                String bool = String.valueOf(value);
+                if (!List.of("true", "false", "0", "1").contains(bool.toLowerCase(Locale.ROOT)))
+                    throw new RequestValidationException(columnName, "must be true, false, 1 or 0");
+                statement.setBoolean(idx, bool.equalsIgnoreCase("true") || bool.equals("1"));
                 break;
             case TIMESTAMP, DATETIME:
                 if (value == null) {
@@ -1078,6 +1098,34 @@ public interface MariaDbMapper {
                                                          Instant timestamp) throws ColumnNotFoundException,
             ImageNotFoundException {
         final Map<UUID, at.ac.tuwien.ifs.dbrepo.api.Column> columns = databaseToColumnsKV(database);
+        var sources = databaseToDatasourceKV(database);
+        int i = 0;
+        for (var selected : data.getColumns())
+            requireReference(columns, selected.getId(), "columns[" + i++ + "].id");
+        i = 0;
+        for (var source : data.getDatasourceIds())
+            requireReference(sources, source, "datasource_ids[" + i++ + "]");
+        i = 0;
+        if (data.getJoins() != null) for (var join : data.getJoins()) {
+            String path = "joins[" + i++ + "]";
+            requireReference(sources, join.getDatasourceId(), path + ".datasource_id");
+            int j = 0;
+            for (var pair : join.getConditionals()) {
+                String condition = path + ".conditionals[" + j++ + "]";
+                requireReference(columns, pair.getColumnId(), condition + ".column_id");
+                requireReference(columns, pair.getForeignColumnId(), condition + ".foreign_column_id");
+            }
+        }
+        i = 0;
+        if (data.getOrders() != null) for (var order : data.getOrders())
+            requireReference(columns, order.getColumnId(), "orders[" + i++ + "].column_id");
+        if (data.getFilters() != null) for (int j = 0; j < data.getFilters().size(); j++) {
+            var filter = data.getFilters().get(j);
+            if (filter.getType() != FilterTypeDto.WHERE) continue;
+            requireReference(columns, filter.getColumnId(), "filters[" + j + "].column_id");
+            if (database.getContainer().getImage().getOperators().stream().noneMatch(op -> op.getId().equals(filter.getOperatorId())))
+                throw new RequestValidationException("filters[" + j + "].operator_id", "operator is not available for this database image");
+        }
         final List<Field<Object>> filteredColumns = columns.entrySet()
                 .stream()
                 .filter(entry -> data.getColumns().stream().anyMatch(column -> column.getId().equals(entry.getKey())))
@@ -1091,7 +1139,7 @@ public interface MariaDbMapper {
                     return field;
                 })
                 .toList();
-        final List<Map.Entry<UUID, String>> tables = databaseToDatasourceKV(database)
+        final List<Map.Entry<UUID, String>> tables = sources
                 .entrySet()
                 .stream()
                 .filter(entry -> data.getDatasourceIds().contains(entry.getKey()))
@@ -1138,6 +1186,10 @@ public interface MariaDbMapper {
             case RIGHT -> JoinType.RIGHT_OUTER_JOIN;
             case CROSS -> JoinType.CROSS_JOIN;
         };
+    }
+
+    private static void requireReference(Map<UUID, ?> known, UUID id, String path) {
+        if (!known.containsKey(id)) throw new RequestValidationException(path, "does not reference an available item in this database");
     }
 
     default Operator operatorIdToOperatorDto(Database database, UUID operatorId) throws ImageNotFoundException {

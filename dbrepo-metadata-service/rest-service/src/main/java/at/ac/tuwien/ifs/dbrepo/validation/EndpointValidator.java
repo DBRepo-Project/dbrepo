@@ -2,8 +2,10 @@ package at.ac.tuwien.ifs.dbrepo.validation;
 
 import at.ac.tuwien.ifs.dbrepo.core.api.database.table.CreateTableDto;
 import at.ac.tuwien.ifs.dbrepo.core.api.database.table.SortType;
+import at.ac.tuwien.ifs.dbrepo.core.api.database.table.TableDefinitionValidator;
 import at.ac.tuwien.ifs.dbrepo.core.api.database.table.columns.ColumnTypeDto;
-import at.ac.tuwien.ifs.dbrepo.core.api.database.table.columns.CreateTableColumnDto;
+import java.util.List;
+import at.ac.tuwien.ifs.dbrepo.core.api.error.FieldViolation;
 import at.ac.tuwien.ifs.dbrepo.core.api.identifier.IdentifierSaveDto;
 import at.ac.tuwien.ifs.dbrepo.endpoints.RestEndpoint;
 import at.ac.tuwien.ifs.dbrepo.core.entity.database.AccessType;
@@ -15,24 +17,20 @@ import at.ac.tuwien.ifs.dbrepo.service.AccessService;
 import at.ac.tuwien.ifs.dbrepo.service.UserService;
 import at.ac.tuwien.ifs.dbrepo.utils.AuthUtil;
 import lombok.extern.slf4j.Slf4j;
-import org.apache.commons.validator.GenericValidator;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.security.Principal;
-import java.util.List;
-import java.util.Objects;
-import java.util.Optional;
 
 @Slf4j
 @Component
 public class EndpointValidator extends RestEndpoint {
 
-    public static final List<ColumnTypeDto> NEED_NOTHING = List.of(ColumnTypeDto.BOOL, ColumnTypeDto.SERIAL);
-    public static final List<ColumnTypeDto> NEED_SIZE = List.of(ColumnTypeDto.VARCHAR, ColumnTypeDto.BINARY, ColumnTypeDto.VARBINARY);
-    public static final List<ColumnTypeDto> CAN_HAVE_SIZE = List.of(ColumnTypeDto.CHAR, ColumnTypeDto.VARCHAR, ColumnTypeDto.BINARY, ColumnTypeDto.VARBINARY, ColumnTypeDto.BIT, ColumnTypeDto.TINYINT, ColumnTypeDto.SMALLINT, ColumnTypeDto.MEDIUMINT, ColumnTypeDto.INT);
-    public static final List<ColumnTypeDto> CAN_HAVE_SIZE_AND_D = List.of(ColumnTypeDto.DOUBLE, ColumnTypeDto.DECIMAL);
+    public static final List<ColumnTypeDto> NEED_NOTHING = TableDefinitionValidator.NEED_NOTHING;
+    public static final List<ColumnTypeDto> NEED_SIZE = TableDefinitionValidator.NEED_SIZE;
+    public static final List<ColumnTypeDto> CAN_HAVE_SIZE = TableDefinitionValidator.CAN_HAVE_SIZE;
+    public static final List<ColumnTypeDto> CAN_HAVE_SIZE_AND_D = TableDefinitionValidator.CAN_HAVE_SIZE_AND_D;
 
     private final UserService userService;
     private final AccessService accessService;
@@ -74,97 +72,8 @@ public class EndpointValidator extends RestEndpoint {
     }
 
     public void validateColumnCreateConstraints(CreateTableDto data) throws MalformedException {
-        if (data == null) {
-            throw new ColumnValidationException("Validation failed: table data is null");
-        }
-        /* check size */
-        final Optional<CreateTableColumnDto> optional0 = data.getColumns()
-                .stream()
-                .filter(c -> Objects.isNull(c.getSize()))
-                .filter(c -> NEED_SIZE.contains(c.getType()))
-                .findFirst();
-        if (optional0.isPresent()) {
-            log.error("Validation failed: column {} need size parameter", optional0.get().getName());
-            throw new ColumnValidationException("Validation failed: column " + optional0.get().getName() + " need size parameter");
-        }
-        final Optional<CreateTableColumnDto> optional0a = data.getColumns()
-                .stream()
-                .filter(c -> !Objects.isNull(c.getSize()))
-                .filter(c -> CAN_HAVE_SIZE.contains(c.getType()) || CAN_HAVE_SIZE_AND_D.contains(c.getType()))
-                .filter(c -> c.getSize() < 0)
-                .findFirst();
-        if (optional0a.isPresent()) {
-            log.error("Validation failed: column {} needs positive size parameter", optional0a.get().getName());
-            throw new ColumnValidationException("Validation failed: column " + optional0a.get().getName() + " needs positive size parameter");
-        }
-        final Optional<CreateTableColumnDto> optional0b = data.getColumns()
-                .stream()
-                .filter(c -> !Objects.isNull(c.getD()))
-                .filter(c -> CAN_HAVE_SIZE_AND_D.contains(c.getType()))
-                .filter(c -> c.getD() < 0)
-                .findFirst();
-        if (optional0b.isPresent()) {
-            log.error("Validation failed: column {} needs positive d parameter", optional0b.get().getName());
-            throw new ColumnValidationException("Validation failed: column " + optional0b.get().getName() + " needs positive d parameter");
-        }
-        /* check size and d */
-        final Optional<CreateTableColumnDto> optional1 = data.getColumns()
-                .stream()
-                .filter(c -> Objects.isNull(c.getSize()) ^ Objects.isNull(c.getD()))
-                .filter(c -> CAN_HAVE_SIZE_AND_D.contains(c.getType()))
-                .findFirst();
-        if (optional1.isPresent()) {
-            log.error("Validation failed: column {} either needs both size and d parameter or none (use default)", optional1.get().getName());
-            throw new ColumnValidationException("Validation failed: column " + optional1.get().getName() + " either needs both size and d parameter or none (use default)");
-        }
-        for (CreateTableColumnDto column : data.getColumns()) {
-            if (!CAN_HAVE_SIZE_AND_D.contains(column.getType()) || column.getSize() == null) continue;
-            final long maxSize = column.getType() == ColumnTypeDto.DECIMAL ? 65 : 255;
-            final long maxD = column.getType() == ColumnTypeDto.DECIMAL ? 38 : 30;
-            if (column.getSize() < 1 || column.getSize() > maxSize || column.getD() > maxD
-                    || column.getD() > column.getSize()) {
-                throw new ColumnValidationException("Column " + column.getName() + ": size must be between 1 and "
-                        + maxSize + ", and d between 0 and " + maxD + " without exceeding size.");
-            }
-        }
-        /* check enum */
-        final Optional<CreateTableColumnDto> optional2 = data.getColumns()
-                .stream()
-                .filter(c -> c.getType().equals(ColumnTypeDto.ENUM))
-                .filter(c -> c.getEnums() == null || c.getEnums().isEmpty())
-                .findFirst();
-        if (optional2.isPresent()) {
-            log.error("Validation failed: column {} needs at least 1 allowed enum value", optional2.get().getName());
-            throw new ColumnValidationException("Validation failed: column " + optional2.get().getName() + " needs at least 1 allowed enum value");
-        }
-        /* check set */
-        final Optional<CreateTableColumnDto> optional3 = data.getColumns()
-                .stream()
-                .filter(c -> c.getType().equals(ColumnTypeDto.SET))
-                .filter(c -> c.getSets() == null || c.getSets().isEmpty())
-                .findFirst();
-        if (optional3.isPresent()) {
-            log.error("Validation failed: column {} needs at least 1 allowed set value", optional3.get().getName());
-            throw new ColumnValidationException("Validation failed: column " + optional3.get().getName() + " needs at least 1 allowed set value");
-        }
-        /* check serial */
-        final List<CreateTableColumnDto> list4a = data.getColumns()
-                .stream()
-                .filter(c -> c.getType().equals(ColumnTypeDto.SERIAL))
-                .toList();
-        if (list4a.size() > 1) {
-            log.error("Validation failed: only one column of type serial allowed");
-            throw new ColumnValidationException("Validation failed: only one column of type serial allowed");
-        }
-        final Optional<CreateTableColumnDto> optional4a = data.getColumns()
-                .stream()
-                .filter(c -> c.getType().equals(ColumnTypeDto.SERIAL))
-                .filter(CreateTableColumnDto::getNullAllowed)
-                .findFirst();
-        if (optional4a.isPresent()) {
-            log.error("Validation failed: column {} type serial demands non-null", optional4a.get().getName());
-            throw new ColumnValidationException("Validation failed: column " + optional4a.get().getName() + " type serial demands non-null");
-        }
+        var error = TableDefinitionValidator.columnViolation(data);
+        if (error != null) throw new ColumnValidationException(error.field(), error.reason());
     }
 
     public boolean validateOnlyMineOrWriteAccessOrHasRole(String ownedBy, Principal principal, DatabaseAccess access, String role) {
@@ -251,15 +160,15 @@ public class EndpointValidator extends RestEndpoint {
         log.trace("validate data params, page={}, size={}", page, size);
         if ((page == null && size != null) || (page != null && size == null)) {
             log.error("Failed to validate page and/or size number, either both are present or none");
-            throw new PaginationException("Failed to validate page and/or size number");
+            throw new PaginationException(page == null ? "page" : "size", "must be supplied together with its pagination partner");
         }
         if (page != null && page < 0) {
             log.error("Failed to validate page number, is lower than zero");
-            throw new PaginationException("Failed to validate page number");
+            throw new PaginationException("page", "must be zero or greater");
         }
         if (size != null && size <= 0) {
             log.error("Failed to validate size number, is lower or equal than zero");
-            throw new PaginationException("Failed to validate size number");
+            throw new PaginationException("size", "must be greater than zero");
         }
     }
 
@@ -270,7 +179,7 @@ public class EndpointValidator extends RestEndpoint {
         validateDataParams(page, size);
         if ((sortDirection == null && sortColumn != null) || (sortDirection != null && sortColumn == null)) {
             log.error("Failed to validate sort direction and/or sort column, either both are present or none");
-            throw new SortException("Failed to validate sort direction and/or sort column");
+            throw new SortException(sortColumn == null ? "sortColumn" : "sortDirection", "sortColumn and sortDirection must be supplied together");
         }
     }
 
@@ -313,27 +222,19 @@ public class EndpointValidator extends RestEndpoint {
      * @return True if the publication date is valid, false otherwise.
      */
     public boolean validatePublicationDate(IdentifierSaveDto identifier) {
-        if (identifier.getPublicationMonth() != null && (identifier.getPublicationMonth() < 1 || identifier.getPublicationMonth() > 12)) {
-            log.trace("publication month {} needs to fulfill: 1 >= publicationMonth <= 12", identifier.getPublicationMonth());
-            return false;
+        return publicationDateError(identifier.getPublicationYear(), identifier.getPublicationMonth(), identifier.getPublicationDay()) == null;
+    }
+
+    public static FieldViolation publicationDateError(Integer year, Integer month, Integer day) {
+        if (year == null) return new FieldViolation("publication_year", "is required");
+        if (month != null && (month < 1 || month > 12)) return new FieldViolation("publication_month", "must be between 1 and 12");
+        if (day != null && (day < 1 || day > 31)) return new FieldViolation("publication_day", "must be between 1 and 31");
+        if (month != null && day != null) {
+            // YearMonth uses the proleptic Gregorian calendar. Leap years repeat every 400 years.
+            if (!java.time.YearMonth.of(Math.floorMod(year, 400), month).isValidDay(day))
+                return new FieldViolation("publication_day", "must be a valid day of the publication month and year");
         }
-        if (identifier.getPublicationDay() != null && (identifier.getPublicationDay() < 1 || identifier.getPublicationDay() > 31)) {
-            log.trace("publication day {} needs to fulfill: 1 >= publicationDay <= 31", identifier.getPublicationDay());
-            return false;
-        }
-        if (identifier.getPublicationMonth() != null && identifier.getPublicationDay() != null) {
-            final String paddedMonth = identifier.getPublicationMonth() <= 9 ? "0" + identifier.getPublicationMonth() : "" + identifier.getPublicationMonth();
-            final String paddedDay = identifier.getPublicationDay() <= 9 ? "0" + identifier.getPublicationDay() : "" + identifier.getPublicationDay();
-            final boolean result = GenericValidator.isDate(identifier.getPublicationYear() + "-" + paddedMonth + "-" + paddedDay, "yyyy-MM-dd", true);
-            if (!result) {
-                log.trace("publication date {}-{}-{} needs to be valid", identifier.getPublicationYear(), paddedMonth,
-                        identifier.getPublicationDay());
-                return false;
-            }
-            return true;
-        }
-        log.trace("publication date is valid");
-        return true;
+        return null;
     }
 
 }

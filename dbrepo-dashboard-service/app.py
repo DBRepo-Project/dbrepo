@@ -12,6 +12,8 @@ from grafana_client.client import GrafanaClientError
 from http import HTTPStatus
 from json import dumps
 from prometheus_flask_exporter import PrometheusMetrics
+from dbrepo.api.exceptions import ValidationException
+from werkzeug.exceptions import BadRequest
 from pydantic import ValidationError
 from typing import List, Any
 from requests import RequestException
@@ -202,6 +204,16 @@ def get_user_roles(user: User) -> List[str]:
     return auth_client().get_user_roles(user)
 
 
+@app.errorhandler(BadRequest)
+def invalid_json(error):
+    return validation_error(ValidationException.field("body", "must contain valid JSON"))
+
+
+@app.errorhandler(ValidationException)
+def validation_error(error):
+    return error.as_problem(), 400, {**headers, **error.headers(head=request.method == "HEAD")}
+
+
 @app.route("/health", methods=["GET"], endpoint="actuator_health")
 def health():
     return dict({"status": "UP"}), 200
@@ -209,6 +221,8 @@ def health():
 
 @app.errorhandler(DashboardAccessError)
 def dashboard_access_error(error):
+    if error.status_code == 400:
+        return validation_error(ValidationException.field("permission", "use View, Edit, Editor, Admin or an empty string to revoke access", "error.dashboard.access"))
     return Response(ApiError(status=HTTPStatus(error.status_code).phrase.upper(), message=str(error),
                              code='error.dashboard.access').model_dump_json(), error.status_code, headers)
 
@@ -234,19 +248,19 @@ def check_dashboard_user(username: str):
 @swag_from("/app/ds-yml/create_dashboard.yml")
 @auth.login_required(role=['system'])
 def create_dashboard():
-    if not isinstance(request.get_json(), dict):
-        return Response(ApiError(status='BAD_REQUEST', message='A dashboard object is required',
-                                 code='error.dashboard.malformed').model_dump_json(), 400, headers)
-    for parameter in [param for param in ['is_public', 'is_schema_public', 'owner_username', 'database_name'] if
-                      param not in request.json]:
-        return Response(ApiError(status='BAD_REQUEST', message=f'Missing required parameter: {parameter}',
-                                 code="error.dashboard.malformed").model_dump_json(), 400, headers)
-
-    if (any(type(request.json[key]) is not bool for key in ('is_public', 'is_schema_public')) or
-            any(not isinstance(request.json[key], str) or not request.json[key].strip()
-                for key in ('database_name', 'owner_username'))):
-        return Response(ApiError(status='BAD_REQUEST', message='Invalid dashboard parameters',
-                                 code='error.dashboard.malformed').model_dump_json(), 400, headers)
+    data = request.get_json()
+    if not isinstance(data, dict):
+        raise ValidationException.field("body", "must be an object", "error.dashboard.malformed")
+    errors = []
+    for key in ("is_public", "is_schema_public", "owner_username", "database_name"):
+        if key not in data:
+            errors.append({"field": key, "reason": "is required"})
+        elif key in ("is_public", "is_schema_public") and type(data[key]) is not bool:
+            errors.append({"field": key, "reason": "must be true or false"})
+        elif key in ("database_name", "owner_username") and (not isinstance(data[key], str) or not data[key].strip()):
+            errors.append({"field": key, "reason": "must be a non-empty string"})
+    if errors:
+        raise ValidationException(errors, "error.dashboard.malformed")
     is_public = request.json['is_public']
     is_schema_public = request.json['is_schema_public']
     owner_username = request.json['owner_username']
@@ -277,12 +291,9 @@ def update_dashboard(uid: str, content_only: bool = False):
     try:
         database = Database.model_validate(request.json)
     except ValidationError as e:
-        logging.error(f'Model malformed: {str(e).strip()}')
-        return Response(ApiError(status='BAD_REQUEST', message='Invalid database format',
-                                 code='error.database.malformed').model_dump_json(), 400, headers)
+        raise ValidationException.from_pydantic(e, "error.database.malformed") from None
     if database.dashboard_uid != uid:
-        return Response(ApiError(status='BAD_REQUEST', message='Dashboard UID does not match the path',
-                                 code='error.dashboard.malformed').model_dump_json(), 400, headers)
+        raise ValidationException.field("dashboard_uid", "must match the UID in the path", "error.dashboard.malformed")
     if content_only:
         dashboard_client().update_content(database)
     else:
@@ -299,7 +310,6 @@ def update_dashboard_access(uid: str, username: str):
     logging.debug(f'endpoint update dashboard access, uid={uid}, username={username}')
     data = request.get_json()
     if not isinstance(data, dict) or not isinstance(data.get('permission'), str):
-        return Response(ApiError(status='BAD_REQUEST', message='A dashboard permission is required',
-                                 code='error.dashboard.malformed').model_dump_json(), 400, headers)
+        raise ValidationException.field("permission", "a permission string is required", "error.dashboard.malformed")
     dashboard_client().update_access(uid, username, data['permission'])
     return Response(), 202, headers

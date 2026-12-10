@@ -5,8 +5,8 @@
 </metadataFormat>
 <metadataFormat>
     <metadataPrefix>datacite</metadataPrefix>
-    <schema>http://schema.datacite.org/meta/nonexistant/nonexistant.xsd</schema>
-    <metadataNamespace>http://datacite.org/schema/nonexistant</metadataNamespace>
+    <schema>http://schema.datacite.org/meta/kernel-4.4/metadata.xsd</schema>
+    <metadataNamespace>http://datacite.org/schema/kernel-4/</metadataNamespace>
 </metadataFormat>
 <metadataFormat>
     <metadataPrefix>oai_datacite</metadataPrefix>

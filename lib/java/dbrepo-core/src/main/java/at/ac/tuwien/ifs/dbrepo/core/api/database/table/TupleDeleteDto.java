@@ -1,7 +1,7 @@
 package at.ac.tuwien.ifs.dbrepo.core.api.database.table;
 
 import io.swagger.v3.oas.annotations.media.Schema;
-import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.NotEmpty;
 import lombok.*;
 import lombok.extern.jackson.Jacksonized;
 
@@ -17,7 +17,7 @@ import java.util.Map;
 @ToString
 public class TupleDeleteDto {
 
-    @NotNull
+    @NotEmpty
     @Schema(description = "The map of conditions", example = "{\"id\": 1}")
     private Map<String, Object> keys;
 

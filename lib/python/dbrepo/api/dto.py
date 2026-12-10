@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import datetime
+import re
 from dataclasses import field
 from enum import Enum
-from typing import List, Optional, Annotated
+from typing import List, Optional, Annotated, Literal
 
-from pydantic import BaseModel, PlainSerializer, model_validator, field_validator
+from pydantic import StrictBool, BaseModel, PlainSerializer, model_validator, field_validator
 
 Timestamp = Annotated[
     datetime.datetime, PlainSerializer(lambda v: v.strftime('%Y-%m-%dT%H:%M:%S.%f')[:-3] + 'Z', return_type=str)
@@ -38,13 +39,13 @@ class ImageBrief(BaseModel):
 class CreateDatabase(BaseModel):
     name: str
     container_id: str
-    is_public: bool
-    is_schema_public: bool
+    is_public: StrictBool
+    is_schema_public: StrictBool
 
 
 class UpdateView(BaseModel):
-    is_public: bool
-    is_schema_public: bool
+    is_public: StrictBool
+    is_schema_public: StrictBool
 
 
 class CreateContainer(BaseModel):
@@ -68,12 +69,19 @@ class CreateUser(BaseModel):
 
 
 class UpdateUser(BaseModel):
-    theme: str
-    language: str
+    theme: Literal["light", "dark", "light-contrast", "dark-contrast"]
+    language: Literal["en", "de"]
     firstname: Optional[str] = None
     lastname: Optional[str] = None
     affiliation: Optional[str] = None
     orcid: Optional[str] = None
+
+    @field_validator("orcid")
+    @classmethod
+    def validate_orcid(cls, value):
+        if value and not re.fullmatch(r"(?:https?://orcid[.]org/)?[0-9]{4}-[0-9]{4}-[0-9]{4}-[0-9]{3}[0-9X]", value):
+            raise ValueError("must be an ORCID iD such as 0000-0002-1825-0097 or its orcid.org URL")
+        return value
 
 
 class UserBrief(BaseModel):
@@ -421,7 +429,7 @@ class CreateIdentifierTitle(BaseModel):
 
 
 class SaveIdentifierTitle(CreateIdentifierTitle):
-    id: str
+    id: Optional[str] = None
 
 
 class IdentifierDescription(BaseModel):
@@ -438,7 +446,7 @@ class CreateIdentifierDescription(BaseModel):
 
 
 class SaveIdentifierDescription(CreateIdentifierDescription):
-    id: str
+    id: Optional[str] = None
 
 
 class IdentifierFunder(BaseModel):
@@ -461,7 +469,7 @@ class CreateIdentifierFunder(BaseModel):
 
 
 class SaveIdentifierFunder(CreateIdentifierFunder):
-    id: str
+    id: Optional[str] = None
 
 
 class License(BaseModel):
@@ -495,7 +503,7 @@ class TupleDelete(BaseModel):
 class Import(BaseModel):
     location: str
     separator: str
-    header: bool
+    header: StrictBool
     quote: Optional[str] = None
     line_termination: Optional[str] = None
 
@@ -510,9 +518,9 @@ class DatabaseModifyDashboard(BaseModel):
 
 
 class ModifyVisibility(BaseModel):
-    is_public: bool
-    is_schema_public: bool
-    is_dashboard_enabled: bool
+    is_public: StrictBool
+    is_schema_public: StrictBool
+    is_dashboard_enabled: StrictBool
 
 
 class ModifyOwner(BaseModel):
@@ -521,8 +529,8 @@ class ModifyOwner(BaseModel):
 
 class CreateTable(BaseModel):
     name: str
-    is_public: bool
-    is_schema_public: bool
+    is_public: StrictBool
+    is_schema_public: StrictBool
     constraints: CreateTableConstraints
     columns: List[CreateTableColumn] = field(default_factory=list)
     description: Optional[str] = None
@@ -531,7 +539,7 @@ class CreateTable(BaseModel):
 class CreateTableColumn(BaseModel):
     name: str
     type: ColumnType
-    null_allowed: bool
+    null_allowed: StrictBool
     description: Optional[str] = None
     concept_uri: Optional[str] = None
     unit_uri: Optional[str] = None
@@ -605,7 +613,7 @@ class CreateIdentifierCreator(BaseModel):
 
 
 class SaveIdentifierCreator(CreateIdentifierCreator):
-    id: str
+    id: Optional[str] = None
 
 
 class RelatedIdentifier(BaseModel):
@@ -622,7 +630,7 @@ class CreateRelatedIdentifier(BaseModel):
 
 
 class SaveRelatedIdentifier(CreateRelatedIdentifier):
-    id: str
+    id: Optional[str] = None
 
 
 class CreateIdentifier(BaseModel):
@@ -647,6 +655,11 @@ class CreateIdentifier(BaseModel):
 
 class IdentifierSave(CreateIdentifier):
     id: str
+    titles: List[SaveIdentifierTitle]
+    descriptions: Optional[List[SaveIdentifierDescription]] = None
+    creators: List[SaveIdentifierCreator]
+    funders: Optional[List[SaveIdentifierFunder]] = None
+    related_identifiers: Optional[List[SaveRelatedIdentifier]] = None
 
 
 class Identifier(BaseModel):
@@ -720,8 +733,8 @@ class View(BaseModel):
 class CreateView(BaseModel):
     name: str
     query: Subset
-    is_public: bool
-    is_schema_public: bool
+    is_public: StrictBool
+    is_schema_public: StrictBool
 
 
 class History(BaseModel):
@@ -1097,7 +1110,7 @@ class Links(BaseModel):
 
 
 class UpdateQuery(BaseModel):
-    persist: bool
+    persist: StrictBool
 
 
 class ColumnEnum(BaseModel):

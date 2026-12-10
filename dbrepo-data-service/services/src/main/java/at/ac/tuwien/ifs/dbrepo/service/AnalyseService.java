@@ -11,6 +11,11 @@ import java.util.Map;
 
 public interface AnalyseService {
 
+    static void validateObjectKey(String key) throws AnalyseDataTypesException {
+        if (key == null || key.isBlank() || key.indexOf('*') >= 0 || key.indexOf('?') >= 0 || key.indexOf('[') >= 0)
+            throw new AnalyseDataTypesException("must name a single uploaded CSV file without wildcard characters");
+    }
+
     /**
      * Determines the data types for a given dataset S3 key and maps it to the given database engine image.
      *

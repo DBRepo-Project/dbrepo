@@ -64,6 +64,8 @@ public interface MetadataService {
      */
     String error(OaiErrorType type);
 
+    String error(OaiErrorType type, String message);
+
     /**
      * Finds creator user metadata by remote service and user identifier.
      *

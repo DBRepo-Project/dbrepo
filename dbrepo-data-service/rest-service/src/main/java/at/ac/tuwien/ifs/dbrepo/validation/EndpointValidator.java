@@ -28,15 +28,15 @@ public class EndpointValidator {
         log.trace("validate data params, page={}, size={}", page, size);
         if ((page == null && size != null) || (page != null && size == null)) {
             log.error("Failed to validate page and/or size number, either both are present or none");
-            throw new PaginationException("Failed to validate page and/or size number");
+            throw new PaginationException(page == null ? "page" : "size", "must be supplied together with its pagination partner");
         }
         if (page != null && page < 0) {
             log.error("Failed to validate page number, is lower than zero");
-            throw new PaginationException("Failed to validate page number");
+            throw new PaginationException("page", "must be zero or greater");
         }
         if (size != null && size <= 0) {
             log.error("Failed to validate size number, is lower or equal than zero");
-            throw new PaginationException("Failed to validate size number");
+            throw new PaginationException("size", "must be greater than zero");
         }
     }
 
@@ -44,71 +44,66 @@ public class EndpointValidator {
         log.trace("validate data sort params, sortColumn={}, sortDirection={}", sortColumn, sortDirection);
         if (sortColumn != null && !StringUtils.hasText(sortColumn)) {
             log.error("Failed to validate sort column, must not be blank");
-            throw new PaginationException("Failed to validate sort column");
+            throw new PaginationException("sortColumn", "must not be blank");
         }
         if (!StringUtils.hasText(sortColumn) && sortDirection != null) {
             log.error("Failed to validate sort column and/or sort direction, either both are present or none");
-            throw new PaginationException("Failed to validate sort column and/or sort direction");
+            throw new PaginationException(sortColumn == null ? "sortColumn" : "sortDirection", "sortColumn and sortDirection must be supplied together");
         }
         if (StringUtils.hasText(sortColumn) && sortDirection == null) {
             log.error("Failed to validate sort column and/or sort direction, either both are present or none");
-            throw new PaginationException("Failed to validate sort column and/or sort direction");
+            throw new PaginationException(sortColumn == null ? "sortColumn" : "sortDirection", "sortColumn and sortDirection must be supplied together");
         }
         if (sortDirection != null && !sortDirection.equals("asc") && !sortDirection.equals("desc")) {
             log.error("Failed to validate sort direction, must be asc or desc");
-            throw new PaginationException("Failed to validate sort direction");
+            throw new PaginationException("sortDirection", "must be asc or desc");
         }
     }
 
     public void validateSubsetParams(SubsetDto subset) throws QueryMalformedException {
-        if (subset == null) {
-            log.error("Failed to validate subset: missing subset");
-            throw new QueryMalformedException("Failed to validate subset: missing subset");
-        }
+        if (subset == null) throw new QueryMalformedException("body", "a query is required");
         if (subset.getOrders() != null) {
+            int i = 0;
             for (OrderDto order : subset.getOrders()) {
-                if (order == null || order.getColumnId() == null) {
-                    log.error("Failed to validate subset: missing order column");
-                    throw new QueryMalformedException("Failed to validate subset: missing order column");
-                }
+                if (order == null || order.getColumnId() == null)
+                    throw new QueryMalformedException("orders[" + i + "].column_id", "is required");
+                i++;
             }
         }
         if (subset.getJoins() != null) {
+            int i = 0;
             for (JoinDto join : subset.getJoins()) {
-                if (join == null || join.getType() == null || join.getDatasourceId() == null || join.getConditionals() == null) {
-                    log.error("Failed to validate subset: incomplete join");
-                    throw new QueryMalformedException("Failed to validate subset: incomplete join");
-                }
+                String path = "joins[" + i++ + "]";
+                if (join == null) throw new QueryMalformedException(path, "must be an object");
+                if (join.getType() == null) throw new QueryMalformedException(path + ".type", "is required");
+                if (join.getDatasourceId() == null) throw new QueryMalformedException(path + ".datasource_id", "is required");
+                if (join.getConditionals() == null) throw new QueryMalformedException(path + ".conditionals", "is required");
+                int j = 0;
                 for (ConditionalDto conditional : join.getConditionals()) {
-                    if (conditional == null || conditional.getColumnId() == null || conditional.getForeignColumnId() == null) {
-                        log.error("Failed to validate subset: incomplete join conditional");
-                        throw new QueryMalformedException("Failed to validate subset: incomplete join conditional");
-                    }
+                    String pair = path + ".conditionals[" + j++ + "]";
+                    if (conditional == null || conditional.getColumnId() == null)
+                        throw new QueryMalformedException(pair + ".column_id", "is required");
+                    if (conditional.getForeignColumnId() == null)
+                        throw new QueryMalformedException(pair + ".foreign_column_id", "is required");
                 }
             }
         }
-        if (subset.getFilters() != null) {
-            final List<FilterDto> filters = subset.getFilters();
-            boolean expectWhere = true;
-            for (FilterDto filter : filters) {
-                if (filter == null || filter.getType() == null) {
-                    log.error("Failed to validate subset: incomplete filter");
-                    throw new QueryMalformedException("Failed to validate subset: incomplete filter");
-                }
-                final boolean connector = filter.getType().equals(FilterTypeDto.AND) || filter.getType().equals(FilterTypeDto.OR);
-                if ((expectWhere && !filter.getType().equals(FilterTypeDto.WHERE)) || (!expectWhere && !connector)) {
-                    log.error("Failed to validate subset: invalid specification, must be where-[(and|or)-where] but is: {}", filter);
-                    throw new QueryMalformedException("Failed to validate subset: invalid specification, must be where-[(and|or)-where]");
-                }
-                if (filter.getType().equals(FilterTypeDto.WHERE) && (filter.getColumnId() == null || filter.getOperatorId() == null)) {
-                    log.error("Failed to validate subset: incomplete filter");
-                    throw new QueryMalformedException("Failed to validate subset: incomplete filter");
-                }
-                expectWhere = connector;
-            }
-            if (expectWhere && !filters.isEmpty()) {
-                log.error("Failed to validate subset: invalid specification, must be where-[(and|or)-where] but ends with a connector");
-                throw new QueryMalformedException("Failed to validate subset: invalid specification, must be where-[(and|or)-where]");
+        List<FilterDto> filters = subset.getFilters();
+        if (filters == null) return;
+        for (int i = 0; i < filters.size(); i++) {
+            FilterDto filter = filters.get(i);
+            String path = "filters[" + i + "]";
+            if (filter == null || filter.getType() == null)
+                throw new QueryMalformedException(path + ".type", "is required");
+            if ((i % 2 == 0) != (filter.getType() == FilterTypeDto.WHERE))
+                throw new QueryMalformedException(path + ".type", "alternate WHERE filters with AND or OR");
+            if (filter.getType() == FilterTypeDto.WHERE) {
+                if (filter.getColumnId() == null)
+                    throw new QueryMalformedException(path + ".column_id", "is required for a WHERE filter");
+                if (filter.getOperatorId() == null)
+                    throw new QueryMalformedException(path + ".operator_id", "is required for a WHERE filter");
+            } else if (i == filters.size() - 1) {
+                throw new QueryMalformedException(path + ".type", "a connector must be followed by a WHERE filter");
             }
         }
     }

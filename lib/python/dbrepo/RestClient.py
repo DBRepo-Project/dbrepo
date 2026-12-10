@@ -1,22 +1,48 @@
+import datetime
 import logging
 import os
 import sys
 from io import BytesIO
 from uuid import uuid4
-from urllib.parse import quote
+from urllib.parse import quote, unquote_plus
 
 import requests
 from pandas import DataFrame
-from pydantic import TypeAdapter
+from pydantic import TypeAdapter, ValidationError
 
 from dbrepo.api.dto import *
 from dbrepo.api.exceptions import ResponseCodeError, NotExistsError, \
-    ForbiddenError, MalformedError, NameExistsError, QueryStoreError, ExternalSystemError, \
-    AuthenticationError, FormatNotAvailable, RequestError, ServiceError, ServiceConnectionError
+    ForbiddenError, MalformedError, RequestError, ValidationException, NameExistsError, QueryStoreError, ExternalSystemError, \
+    AuthenticationError, FormatNotAvailable, ServiceError, ServiceConnectionError
 from dbrepo.api.mapper import query_to_subset, dataframe_to_table_definition
 
 logging.basicConfig(format='%(asctime)s %(name)-12s %(levelname)-6s %(message)s', level=logging.INFO,
                     stream=sys.stdout)
+
+
+def _request_model(model, **fields):
+    try:
+        return model(**fields)
+    except ValidationError as error:
+        raise ValidationException.from_pydantic(error) from None
+
+
+def _pagination(page, size):
+    if page is None and size is None:
+        return []
+    if type(page) is not int or page < 0:
+        raise ValidationException.field("page", "must be an integer of zero or greater when size is supplied")
+    if type(size) is not int or size < 1:
+        raise ValidationException.field("size", "must be a positive integer when page is supplied")
+    return [("page", page), ("size", size)]
+
+
+def _timestamp(value):
+    if not isinstance(value, datetime.datetime):
+        raise ValidationException.field("timestamp", "must be a datetime")
+    if value.tzinfo is not None:
+        value = value.astimezone(datetime.timezone.utc)
+    return value.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 class RestClient:
@@ -66,6 +92,14 @@ class RestClient:
         else:
             headers = dict()
             logging.debug(f'no headers set')
+        if isinstance(payload, CreateContainer):
+            missing = [{"field": field, "reason": "a non-empty string is required"}
+                       for field in ("readonly_username", "readonly_password")
+                       if not getattr(payload, field) or not getattr(payload, field).strip()]
+            if missing:
+                raise ValidationException(missing)
+        if isinstance(payload, CreateIdentifier) and not payload.descriptions:
+            raise ValidationException.field("descriptions", "provide at least one description")
         if payload is not None:
             payload = payload.model_dump(by_alias=True)
         auth = None
@@ -75,8 +109,28 @@ class RestClient:
         elif self.username is not None and self.password is not None:
             auth = (self.username, self.password)
             logging.debug(f'configured for basic auth: username={self.username}, password=(hidden)')
-        return requests.request(method=method, url=url, auth=auth, verify=self.secure,
-                                json=payload, headers=headers, params=params, files=files)
+        response = requests.request(method=method, url=url, auth=auth, verify=self.secure,
+                                    json=payload, headers=headers, params=params, files=files)
+        if response.status_code in (400, 422):
+            try:
+                problem = response.json()
+            except ValueError:
+                problem = {}
+            if not isinstance(problem, dict):
+                problem = {}
+            errors = problem.get("errors")
+            if isinstance(errors, list) and errors and all(isinstance(e, dict) and
+                    isinstance(e.get("field"), str) and isinstance(e.get("reason"), str) for e in errors):
+                raise ValidationException(errors, problem.get("code", "error.validation"))
+            if response.status_code == 400:
+                if method.lower() == "head" and response.headers.get("X-Validation-Field"):
+                    raise ValidationException.field(unquote_plus(response.headers["X-Validation-Field"]),
+                                                    unquote_plus(response.headers.get("X-Validation-Reason", "is invalid")))
+                # An older server may provide only a message and no field path.
+                raise ValidationException.field("request", problem.get("message") or problem.get("detail")
+                                                or response.text or "the server rejected the request",
+                                                problem.get("code", "error.validation"))
+        return response
 
     def whoami(self) -> str | None:
         """
@@ -153,20 +207,18 @@ class RestClient:
 
         :returns: The user, if successful.
 
-        :raises MalformedError: If the payload was rejected by the service.
+        :raises ValidationException: If a request field is invalid. See errors for each field and reason.
         :raises ForbiddenError: If something went wrong with the authorization.
         :raises NotExistsError: If the user does not exist.
         :raises ResponseCodeError: If something went wrong with the update.
         """
         url = f'/api/v1/user/{username}'
         response = self._wrapper(method="put", url=url, force_auth=True,
-                                 payload=UpdateUser(theme=theme, language=language, firstname=firstname,
+                                 payload=_request_model(UpdateUser, theme=theme, language=language, firstname=firstname,
                                                     lastname=lastname, affiliation=affiliation, orcid=orcid))
         if response.status_code == 202:
             body = response.json()
             return UserBrief.model_validate(body)
-        if response.status_code == 400:
-            raise MalformedError(f'Failed to update user: {response.text}')
         if response.status_code == 403:
             raise ForbiddenError(f'Failed to update user password: not allowed')
         if response.status_code == 404:
@@ -274,7 +326,7 @@ class RestClient:
 
         :returns: The database, if successful.
 
-        :raises MalformedError: If the payload was rejected by the service.
+        :raises ValidationException: If a request field is invalid. See errors for each field and reason.
         :raises ForbiddenError: If something went wrong with the authorization.
         :raises NotExistsError: If the container does not exist.
         :raises QueryStoreError: If something went wrong with the query store.
@@ -284,13 +336,11 @@ class RestClient:
         """
         url = f'/api/v1/database'
         response = self._wrapper(method="post", url=url, force_auth=True,
-                                 payload=CreateDatabase(name=name, container_id=container_id, is_public=is_public,
+                                 payload=_request_model(CreateDatabase, name=name, container_id=container_id, is_public=is_public,
                                                         is_schema_public=is_schema_public))
         if response.status_code == 201:
             body = response.json()
             return self.get_database(body['id'])
-        if response.status_code == 400:
-            raise MalformedError(f'Failed to create database: {response.text}')
         if response.status_code == 403:
             raise ForbiddenError(f'Failed to create database: not allowed')
         if response.status_code == 404:
@@ -327,7 +377,7 @@ class RestClient:
 
         :returns: The container, if successful.
 
-        :raises MalformedError: If the payload was rejected by the service.
+        :raises ValidationException: If a request field is invalid. See errors for each field and reason.
         :raises ForbiddenError: If something went wrong with the authorization.
         :raises NotExistsError: If the container does not exist.
         :raises NameExistsError: If a container with this name already exists.
@@ -335,7 +385,7 @@ class RestClient:
         """
         url = f'/api/v1/container'
         response = self._wrapper(method="post", url=url, force_auth=True,
-                                 payload=CreateContainer(name=name, host=host, image_id=image_id,
+                                 payload=_request_model(CreateContainer, name=name, host=host, image_id=image_id,
                                                          privileged_username=privileged_username,
                                                          privileged_password=privileged_password, port=port,
                                                          ui_host=ui_host, ui_port=ui_port, quota=quota,
@@ -344,8 +394,6 @@ class RestClient:
         if response.status_code == 201:
             body = response.json()
             return Container.model_validate(body)
-        if response.status_code == 400:
-            raise MalformedError(f'Failed to create container: {response.text}')
         if response.status_code == 403:
             raise ForbiddenError(f'Failed to create container: not allowed')
         if response.status_code == 404:
@@ -367,7 +415,7 @@ class RestClient:
 
         :returns: The database, if successful.
 
-        :raises MalformedError: If the payload was rejected by the service.
+        :raises ValidationException: If a request field is invalid. See errors for each field and reason.
         :raises ForbiddenError: If something went wrong with the authorization.
         :raises NotExistsError: If the database does not exist.
         :raises ServiceConnectionError: If something went wrong with the connection to the search service.
@@ -376,12 +424,10 @@ class RestClient:
         """
         url = f'/api/v1/database/{database_id}/visibility'
         response = self._wrapper(method="put", url=url, force_auth=True,
-                                 payload=ModifyVisibility(is_public=is_public, is_schema_public=is_schema_public,
+                                 payload=_request_model(ModifyVisibility, is_public=is_public, is_schema_public=is_schema_public,
                                                           is_dashboard_enabled=is_dashboard_enabled))
         if response.status_code == 202:
             return self.get_database(database_id)
-        if response.status_code == 400:
-            raise MalformedError(f'Failed to update database visibility: {response.text}')
         if response.status_code == 403:
             raise ForbiddenError(f'Failed to update database visibility: not allowed')
         if response.status_code == 404:
@@ -403,7 +449,7 @@ class RestClient:
 
         :returns: The brief database response, if successful.
 
-        :raises MalformedError: If the payload was rejected by the service.
+        :raises ValidationException: If a request field is invalid. See errors for each field and reason.
         :raises ForbiddenError: If something went wrong with the authorization.
         :raises NotExistsError: If the database does not exist.
         :raises ServiceConnectionError: If something went wrong with the connection to the search service.
@@ -411,12 +457,10 @@ class RestClient:
         :raises ResponseCodeError: If something went wrong with the update.
         """
         url = f'/api/v1/database/{database_id}/owner'
-        response = self._wrapper(method="put", url=url, force_auth=True, payload=ModifyOwner(username=username))
+        response = self._wrapper(method="put", url=url, force_auth=True, payload=_request_model(ModifyOwner, username=username))
         if response.status_code == 202:
             body = response.json()
             return DatabaseBrief.model_validate(body)
-        if response.status_code == 400:
-            raise MalformedError(f'Failed to update database owner: {response.text}')
         if response.status_code == 403:
             raise ForbiddenError(f'Failed to update database owner: not allowed')
         if response.status_code == 404:
@@ -438,7 +482,7 @@ class RestClient:
 
         :returns: The updated database, if successful.
 
-        :raises MalformedError: If the payload was rejected by the service.
+        :raises ValidationException: If a request field is invalid. See errors for each field and reason.
         :raises ForbiddenError: If something went wrong with the authorization.
         :raises NotExistsError: If the database does not exist.
         :raises ServiceConnectionError: If something went wrong with the connection to the data service.
@@ -454,8 +498,6 @@ class RestClient:
             if response.status_code == 200:
                 body = response.json()
                 return DatabaseBrief.model_validate(body)
-        if response.status_code == 400:
-            raise MalformedError(f'Failed to update database schema: {response.text}')
         if response.status_code == 403:
             raise ForbiddenError(f'Failed to update database schema: not allowed')
         if response.status_code == 404:
@@ -483,7 +525,7 @@ class RestClient:
 
         :returns: The table, if successful.
 
-        :raises MalformedError: If the payload is rejected by the service.
+        :raises ValidationException: If a request field is invalid. See the field and reason in errors.
         :raises ForbiddenError: If something went wrong with the authorization.
         :raises NotExistsError: If the database does not exist.
         :raises NameExistsError: If a table with this name already exists.
@@ -494,7 +536,7 @@ class RestClient:
         url = f'/api/v1/database/{database_id}/table'
         columns, constraints = dataframe_to_table_definition(dataframe)
         response = self._wrapper(method="post", url=url, force_auth=True,
-                                 payload=CreateTable(name=name, is_public=is_public, is_schema_public=is_schema_public,
+                                 payload=_request_model(CreateTable, name=name, is_public=is_public, is_schema_public=is_schema_public,
                                                      description=description, columns=columns, constraints=constraints))
         if response.status_code == 201:
             body = response.json()
@@ -504,8 +546,6 @@ class RestClient:
                                        table_id=table.id,
                                        dataframe=dataframe.reset_index())
             return table
-        if response.status_code == 400:
-            raise MalformedError(f'Failed to create table: {response.text}')
         if response.status_code == 403:
             raise ForbiddenError(f'Failed to create table: not allowed')
         if response.status_code == 404:
@@ -575,7 +615,7 @@ class RestClient:
         :param database_id: The database id.
         :param table_id: The table id.
 
-        :raises MalformedError: If the payload is rejected by the service.
+        :raises ValidationException: If a request field is invalid. See the field and reason in errors.
         :raises ForbiddenError: If something went wrong with the authorization.
         :raises NotExistsError: If the container does not exist.
         :raises ServiceConnectionError: If something went wrong with the connection to the data service.
@@ -586,8 +626,6 @@ class RestClient:
         response = self._wrapper(method="delete", url=url, force_auth=True)
         if response.status_code == 202:
             return
-        if response.status_code == 400:
-            raise MalformedError(f'Failed to delete table: {response.text}')
         if response.status_code == 403:
             raise ForbiddenError(f'Failed to delete table: not allowed')
         if response.status_code == 404:
@@ -607,7 +645,7 @@ class RestClient:
 
         :param container_id: The container id.
 
-        :raises MalformedError: If the payload is rejected by the service.
+        :raises ValidationException: If a request field is invalid. See the field and reason in errors.
         :raises ForbiddenError: If something went wrong with the authorization.
         :raises NotExistsError: If the container does not exist.
         :raises ResponseCodeError: If something went wrong with the deletion.
@@ -616,8 +654,6 @@ class RestClient:
         response = self._wrapper(method="delete", url=url, force_auth=True)
         if response.status_code == 202:
             return
-        if response.status_code == 400:
-            raise MalformedError(f'Failed to delete container: {response.text}')
         if response.status_code == 403:
             raise ForbiddenError(f'Failed to delete container: not allowed')
         if response.status_code == 404:
@@ -633,19 +669,19 @@ class RestClient:
         :param table_id: The table id.
         :param size: The number of operations. Optional. Default: `100`.
 
-        :raises MalformedError: If the payload is rejected by the service.
+        :raises ValidationException: If a request field is invalid. See the field and reason in errors.
         :raises ForbiddenError: If something went wrong with the authorization.
         :raises NotExistsError: If the table does not exist.
         :raises ServiceError: If something went wrong with obtaining the information in the data service.
         :raises ResponseCodeError: If something went wrong with the retrieval.
         """
+        if type(size) is not int or size < 1:
+            raise ValidationException.field("size", "must be a positive integer")
         url = f'/api/v1/database/{database_id}/table/{table_id}/history?size={size}'
         response = self._wrapper(method="get", url=url)
         if response.status_code == 200:
             body = response.json()
             return TypeAdapter(List[History]).validate_python(body)
-        if response.status_code == 400:
-            raise MalformedError(f'Failed to get table history: {response.text}')
         if response.status_code == 403:
             raise ForbiddenError(f'Failed to get table history: not allowed')
         if response.status_code == 404:
@@ -717,7 +753,7 @@ class RestClient:
         :raises ResponseCodeError: If something went wrong with the retrieval.
         """
         url = f'/api/v1/database/{database_id}/view/{view_id}'
-        response = self._wrapper(method="put", url=url, force_auth=True, payload=UpdateView(is_public=is_public,
+        response = self._wrapper(method="put", url=url, force_auth=True, payload=_request_model(UpdateView, is_public=is_public,
                                                                                             is_schema_public=is_schema_public))
         if response.status_code == 202:
             body = response.json()
@@ -742,7 +778,7 @@ class RestClient:
 
         :returns: The created view, if successful.
 
-        :raises MalformedError: If the payload is rejected by the service.
+        :raises ValidationException: If a request field is invalid. See the field and reason in errors.
         :raises ForbiddenError: If something went wrong with the authorization.
         :raises NotExistsError: If the database does not exist.
         :raises ExternalSystemError: If the mapped view creation query is erroneous.
@@ -754,13 +790,11 @@ class RestClient:
         subset = query_to_subset(database, self.get_image(database.container.image.id), query)
         url = f'/api/v1/database/{database_id}/view'
         response = self._wrapper(method="post", url=url, force_auth=True,
-                                 payload=CreateView(name=name, query=subset, is_public=is_public,
+                                 payload=_request_model(CreateView, name=name, query=subset, is_public=is_public,
                                                     is_schema_public=is_schema_public))
         if response.status_code == 201:
             body = response.json()
             return ViewBrief.model_validate(body)
-        if response.status_code == 400:
-            raise MalformedError(f'Failed to create view: {response.text}')
         if response.status_code == 403:
             raise ForbiddenError(f'Failed to create view: not allowed')
         if response.status_code == 404:
@@ -781,7 +815,7 @@ class RestClient:
         :param database_id: The database id.
         :param view_id: The view id.
 
-        :raises MalformedError: If the payload is rejected by the service.
+        :raises ValidationException: If a request field is invalid. See the field and reason in errors.
         :raises ForbiddenError: If something went wrong with the authorization.
         :raises NotExistsError: If the container does not exist.
         :raises ExternalSystemError: If the mapped view deletion query is erroneous.
@@ -793,8 +827,6 @@ class RestClient:
         response = self._wrapper(method="delete", url=url, force_auth=True)
         if response.status_code == 202:
             return
-        if response.status_code == 400:
-            raise MalformedError(f'Failed to delete view: {response.text}')
         if response.status_code == 403:
             raise ForbiddenError(f'Failed to delete view: not allowed')
         if response.status_code == 404:
@@ -819,7 +851,7 @@ class RestClient:
 
         :returns: The view data, if successful.
 
-        :raises MalformedError: If the payload is rejected by the service.
+        :raises ValidationException: If a request field is invalid. See the field and reason in errors.
         :raises ForbiddenError: If something went wrong with the authorization.
         :raises NotExistsError: If the view does not exist.
         :raises ExternalSystemError: If the mapped view selection query is erroneous.
@@ -827,15 +859,10 @@ class RestClient:
         :raises ResponseCodeError: If something went wrong with the retrieval.
         """
         url = f'/api/v1/database/{database_id}/view/{view_id}/data'
-        params = []
-        if page is not None and size is not None:
-            params.append(('page', page))
-            params.append(('size', size))
+        params = _pagination(page, size)
         response = self._wrapper(method="get", url=url, params=params, headers={'Accept': 'application/json'})
         if response.status_code == 200:
             return DataFrame.from_records(response.json())
-        if response.status_code == 400:
-            raise MalformedError(f'Failed to get view data: {response.text}')
         if response.status_code == 403:
             raise ForbiddenError(f'Failed to get view data: not allowed')
         if response.status_code == 404:
@@ -861,24 +888,19 @@ class RestClient:
 
         :returns: The table data, if successful.
 
-        :raises MalformedError: If the payload is rejected by the service.
+        :raises ValidationException: If a request field is invalid. See the field and reason in errors.
         :raises ForbiddenError: If something went wrong with the authorization.
         :raises NotExistsError: If the table does not exist.
         :raises ServiceError: If something went wrong with obtaining the information in the metadata service.
         :raises ResponseCodeError: If something went wrong with the retrieval.
         """
         url = f'/api/v1/database/{database_id}/table/{table_id}/data'
-        params = []
-        if page is not None and size is not None:
-            params.append(('page', page))
-            params.append(('size', size))
+        params = _pagination(page, size)
         if timestamp is not None:
-            params.append(('timestamp', timestamp.strftime("%Y-%m-%dT%H:%M:%SZ")))
+            params.append(('timestamp', _timestamp(timestamp)))
         response = self._wrapper(method="get", url=url, params=params, headers={'Accept': 'application/json'})
         if response.status_code == 200:
             return DataFrame.from_records(response.json())
-        if response.status_code == 400:
-            raise MalformedError(f'Failed to get table data: {response.text}')
         if response.status_code == 403:
             raise ForbiddenError(f'Failed to get table data: not allowed')
         if response.status_code == 404:
@@ -904,11 +926,9 @@ class RestClient:
         :raises ResponseCodeError: If something went wrong with the insert.
         """
         url = f'/api/v1/database/{database_id}/table/{table_id}/data'
-        response = self._wrapper(method="post", url=url, force_auth=True, payload=Tuple(data=data))
+        response = self._wrapper(method="post", url=url, force_auth=True, payload=_request_model(Tuple, data=data))
         if response.status_code == 201:
             return
-        if response.status_code == 400:
-            raise MalformedError(f'Failed to insert table data: {response.text}')
         if response.status_code == 403:
             raise ForbiddenError(f'Failed to insert table data: not allowed')
         if response.status_code == 404:
@@ -930,6 +950,8 @@ class RestClient:
         :raises ResponseCodeError: If something went wrong with the insert.
         """
         buffer = BytesIO()
+        if not isinstance(dataframe, DataFrame):
+            raise ValidationException.field("dataframe", "must be a pandas DataFrame")
         dataframe.to_csv(path_or_buf=buffer, header=True, index=False)
         filename = f'{uuid4()}.csv'
         url = f'/api/v1/upload'
@@ -965,12 +987,10 @@ class RestClient:
 
         url = f'/api/v1/database/{database_id}/table/{table_id}/data/import'
         response = self._wrapper(method="post", url=url, force_auth=True,
-                                 payload=Import(location=self._upload(dataframe), separator=',', quote='"', header=True,
+                                 payload=_request_model(Import, location=self._upload(dataframe), separator=',', quote='"', header=True,
                                                 line_termination='\n'))
         if response.status_code == 202:
             return
-        if response.status_code == 400:
-            raise MalformedError(f'Failed to import table data: {response.text}')
         if response.status_code == 403:
             raise ForbiddenError(f'Failed to import table data: not allowed')
         if response.status_code == 404:
@@ -995,15 +1015,13 @@ class RestClient:
             elif not defaults and len(images) == 1:
                 image_id = images[0].id
             else:
-                raise RequestError('Select image_id explicitly: no unambiguous default image is available')
+                raise ValidationException.field('image_id', 'select an image explicitly because no unambiguous default is available')
         key = self._upload(dataframe)
         response = self._wrapper(method="get",
                                  url=f'/api/v1/image/{quote(image_id, safe="")}/analyse/schema/{quote(key, safe="")}',
                                  force_auth=True)
         if response.status_code == 200:
             return SchemaAnalysis.model_validate(response.json())
-        if response.status_code == 400:
-            raise MalformedError('Failed to analyse schema: invalid dataset or image')
         if response.status_code == 403:
             raise ForbiddenError('Failed to analyse schema: access denied')
         if response.status_code == 404:
@@ -1020,7 +1038,8 @@ class RestClient:
         Use analyse_schema to read the CSV settings and detected constraints.
         """
         if enum is not None or enum_tol is not None:
-            raise RequestError('enum/enum_tol are unsupported by the schema API; use analyse_schema()')
+            raise ValidationException([{"field": key, "reason": "is unsupported by the schema API"}
+                                       for key, value in (("enum", enum), ("enum_tol", enum_tol)) if value is not None])
         schema = self.analyse_schema(dataframe, image_id)
         return DatatypeAnalysis(separator=schema.delimiter, line_termination=schema.newline_delimiter,
                                 columns={column.name: column.datatype for column in schema.columns})
@@ -1031,8 +1050,10 @@ class RestClient:
         Use analyse_schema for the complete constraint information. Column names
         must be unique strings so that the server result maps back to the dataframe.
         """
+        if not isinstance(dataframe, DataFrame):
+            raise ValidationException.field("dataframe", "must be a pandas DataFrame")
         if not dataframe.columns.is_unique or not all(isinstance(name, str) for name in dataframe.columns):
-            raise RequestError('Key analysis requires unique string column names')
+            raise ValidationException.field('dataframe.columns', 'key analysis requires unique string column names')
         schema = self.analyse_schema(dataframe, image_id)
         keys = {}
         for column in schema.columns:
@@ -1051,7 +1072,7 @@ class RestClient:
 
         :returns: The table statistics, if successful.
 
-        :raises MalformedError: If the payload is rejected by the service.
+        :raises ValidationException: If a request field is invalid. See the field and reason in errors.
         :raises NotExistsError: If the file was not found by the Analyse Service.
         :raises ServiceConnectionError: If something went wrong with the connection to the metadata service.
         :raises ServiceError: If something went wrong with obtaining the information in the search service.
@@ -1062,8 +1083,6 @@ class RestClient:
         if response.status_code == 200:
             body = response.json()
             return TableStatistics.model_validate(body)
-        if response.status_code == 400:
-            raise MalformedError(f'Failed to analyse table statistics: {response.text}')
         if response.status_code == 403:
             raise ForbiddenError('Failed to analyse table statistics: not allowed')
         if response.status_code == 404:
@@ -1083,7 +1102,7 @@ class RestClient:
         :param database_id: The database id.
         :param table_id: The table id.
 
-        :raises MalformedError: If the payload is rejected by the service.
+        :raises ValidationException: If a request field is invalid. See the field and reason in errors.
         :raises NotExistsError: If the file was not found by the Analyse Service.
         :raises ServiceConnectionError: If something went wrong with the connection to the metadata service.
         :raises ServiceError: If something went wrong with obtaining the information in the search service.
@@ -1093,8 +1112,6 @@ class RestClient:
         response = self._wrapper(method="put", url=url)
         if response.status_code == 202:
             return None
-        if response.status_code == 400:
-            raise MalformedError(f'Failed to update table statistics: {response.text}')
         if response.status_code == 404:
             raise NotExistsError(f'Failed to update table statistics: not found')
         if response.status_code == 502:
@@ -1121,11 +1138,9 @@ class RestClient:
         :raises ResponseCodeError: If something went wrong with the update.
         """
         url = f'/api/v1/database/{database_id}/table/{table_id}/data'
-        response = self._wrapper(method="put", url=url, force_auth=True, payload=TupleUpdate(data=data, keys=keys))
+        response = self._wrapper(method="put", url=url, force_auth=True, payload=_request_model(TupleUpdate, data=data, keys=keys))
         if response.status_code == 202:
             return
-        if response.status_code == 400:
-            raise MalformedError(f'Failed to update table data: {response.text}')
         if response.status_code == 403:
             raise ForbiddenError(f'Failed to update table data: not allowed')
         if response.status_code == 404:
@@ -1144,18 +1159,16 @@ class RestClient:
         :param table_id: The table id.
         :param keys: The key dictionary matching the rows in the form column=value.
 
-        :raises MalformedError: If the payload is rejected by the service.
+        :raises ValidationException: If a request field is invalid. See the field and reason in errors.
         :raises ForbiddenError: If something went wrong with the authorization.
         :raises NotExistsError: If the table does not exist.
         :raises ServiceError: If something went wrong with obtaining the information in the metadata service.
         :raises ResponseCodeError: If something went wrong with the deletion.
         """
         url = f'/api/v1/database/{database_id}/table/{table_id}/data'
-        response = self._wrapper(method="delete", url=url, force_auth=True, payload=TupleDelete(keys=keys))
+        response = self._wrapper(method="delete", url=url, force_auth=True, payload=_request_model(TupleDelete, keys=keys))
         if response.status_code == 202:
             return
-        if response.status_code == 400:
-            raise MalformedError(f'Failed to delete table data: {response.text}')
         if response.status_code == 403:
             raise ForbiddenError(f'Failed to delete table data: not allowed')
         if response.status_code == 404:
@@ -1176,7 +1189,7 @@ class RestClient:
 
         :returns: The result of the view query, if successful.
 
-        :raises MalformedError: If the payload is rejected by the service.
+        :raises ValidationException: If a request field is invalid. See the field and reason in errors.
         :raises ForbiddenError: If something went wrong with the authorization.
         :raises NotExistsError: If the table does not exist.
         :raises ExternalSystemError: If the mapped view selection query is erroneous.
@@ -1186,12 +1199,10 @@ class RestClient:
         url = f'/api/v1/database/{database_id}/table/{table_id}/data'
         params = []
         if timestamp is not None:
-            params.append(('timestamp', timestamp.strftime("%Y-%m-%dT%H:%M:%SZ")))
+            params.append(('timestamp', _timestamp(timestamp)))
         response = self._wrapper(method="head", url=url, params=params)
         if response.status_code == 200:
             return int(response.headers.get('X-Count'))
-        if response.status_code == 400:
-            raise MalformedError(f'Failed to count table data: {response.text}')
         if response.status_code == 403:
             raise ForbiddenError(f'Failed to count table data: not allowed')
         if response.status_code == 404:
@@ -1213,7 +1224,7 @@ class RestClient:
 
         :returns: The result count of the view query, if successful.
 
-        :raises MalformedError: If the payload is rejected by the service.
+        :raises ValidationException: If a request field is invalid. See the field and reason in errors.
         :raises ForbiddenError: If something went wrong with the authorization.
         :raises NotExistsError: If the view does not exist.
         :raises ExternalSystemError: If the mapped view selection query is erroneous.
@@ -1224,8 +1235,6 @@ class RestClient:
         response = self._wrapper(method="head", url=url)
         if response.status_code == 200:
             return int(response.headers.get('X-Count'))
-        if response.status_code == 400:
-            raise MalformedError(f'Failed to count view data: {response.text}')
         if response.status_code == 403:
             raise ForbiddenError(f'Failed to count view data: not allowed')
         if response.status_code == 404:
@@ -1272,7 +1281,7 @@ class RestClient:
 
         :returns: The access type, if successful.
 
-        :raises MalformedError: If the payload is rejected by the service.
+        :raises ValidationException: If a request field is invalid. See the field and reason in errors.
         :raises ForbiddenError: If something went wrong with the authorization.
         :raises NotExistsError: If the database or user does not exist.
         :raises ServiceConnectionError: If something went wrong with the connection to the data service.
@@ -1280,11 +1289,9 @@ class RestClient:
         :raises ResponseCodeError: If something went wrong with the retrieval.
         """
         url = f'/api/v1/database/{database_id}/access/{username}'
-        response = self._wrapper(method="post", url=url, force_auth=True, payload=CreateAccess(type=type))
+        response = self._wrapper(method="post", url=url, force_auth=True, payload=_request_model(CreateAccess, type=type))
         if response.status_code == 202:
             return type
-        if response.status_code == 400:
-            raise MalformedError(f'Failed to create database access: {response.text}')
         if response.status_code == 403:
             raise ForbiddenError(f'Failed to create database access: not allowed')
         if response.status_code == 404:
@@ -1307,7 +1314,7 @@ class RestClient:
 
         :returns: The access type, if successful.
 
-        :raises MalformedError: If the payload is rejected by the service.
+        :raises ValidationException: If a request field is invalid. See the field and reason in errors.
         :raises ForbiddenError: If something went wrong with the authorization.
         :raises NotExistsError: If the database or user does not exist.
         :raises ServiceConnectionError: If something went wrong with the connection to the data service.
@@ -1315,11 +1322,9 @@ class RestClient:
         :raises ResponseCodeError: If something went wrong with the retrieval.
         """
         url = f'/api/v1/database/{database_id}/access/{username}'
-        response = self._wrapper(method="put", url=url, force_auth=True, payload=UpdateAccess(type=type))
+        response = self._wrapper(method="put", url=url, force_auth=True, payload=_request_model(UpdateAccess, type=type))
         if response.status_code == 202:
             return type
-        if response.status_code == 400:
-            raise MalformedError(f'Failed to update database access: {response.text}')
         if response.status_code == 403:
             raise ForbiddenError(f'Failed to update database access: not allowed')
         if response.status_code == 404:
@@ -1339,7 +1344,7 @@ class RestClient:
         :param database_id: The database id.
         :param username: The username.
 
-        :raises MalformedError: If the payload is rejected by the service.
+        :raises ValidationException: If a request field is invalid. See the field and reason in errors.
         :raises ForbiddenError: If something went wrong with the authorization.
         :raises NotExistsError: If the database or user does not exist.
         :raises ServiceConnectionError: If something went wrong with the connection to the data service.
@@ -1350,8 +1355,6 @@ class RestClient:
         response = self._wrapper(method="delete", url=url, force_auth=True)
         if response.status_code == 202:
             return
-        if response.status_code == 400:
-            raise MalformedError(f'Failed to delete database access: {response.text}')
         if response.status_code == 403:
             raise ForbiddenError(f'Failed to delete database access: not allowed')
         if response.status_code == 404:
@@ -1404,7 +1407,7 @@ class RestClient:
 
         :returns: The result set, if successful.
 
-        :raises MalformedError: If the payload is rejected by the service.
+        :raises ValidationException: If a request field is invalid. See the field and reason in errors.
         :raises ForbiddenError: If something went wrong with the authorization.
         :raises NotExistsError: If the database, table or user does not exist.
         :raises QueryStoreError: The query store rejected the query.
@@ -1412,22 +1415,17 @@ class RestClient:
         :raises ServiceError: If something went wrong with obtaining the information in the data service.
         :raises ResponseCodeError: If something went wrong with the retrieval.
         """
+        params = _pagination(page, size)
         database = self.get_database(database_id=database_id)
         subset = query_to_subset(database, self.get_image(database.container.image.id), query)
-        params = []
-        if page is not None and size is not None:
-            params.append(('page', page))
-            params.append(('size', size))
         if timestamp is not None:
-            params.append(('timestamp', timestamp.strftime("%Y-%m-%dT%H:%M:%SZ")))
+            params.append(('timestamp', _timestamp(timestamp)))
         url = f'/api/v1/database/{database_id}/subset'
         response = self._wrapper(method="post", url=url, headers={"Accept": "application/json"}, params=params,
                                  payload=subset)
         if response.status_code == 201:
             logging.info(f'Created subset with id: {response.headers["X-Id"]}')
             return DataFrame.from_records(response.json())
-        if response.status_code == 400:
-            raise MalformedError(f'Failed to create subset: {response.text}')
         if response.status_code == 403:
             raise ForbiddenError(f'Failed to create subset: not allowed')
         if response.status_code == 404:
@@ -1452,7 +1450,7 @@ class RestClient:
 
         :returns: The subset data, if successful.
 
-        :raises MalformedError: If the payload is rejected by the service.
+        :raises ValidationException: If a request field is invalid. See the field and reason in errors.
         :raises ForbiddenError: If something went wrong with the authorization.
         :raises NotExistsError: If the database, query or user does not exist.
         :raises ServiceError: If something went wrong with obtaining the information in the data service.
@@ -1464,8 +1462,6 @@ class RestClient:
         response = self._wrapper(method="get", url=url, headers={'Accept': 'application/json'})
         if response.status_code == 200:
             return DataFrame.from_records(response.json())
-        if response.status_code == 400:
-            raise MalformedError(f'Failed to get query data: {response.text}')
         if response.status_code == 403:
             raise ForbiddenError(f'Failed to get query data: not allowed')
         if response.status_code == 404:
@@ -1484,7 +1480,7 @@ class RestClient:
 
         :returns: The result set, if successful.
 
-        :raises MalformedError: If the payload is rejected by the service.
+        :raises ValidationException: If a request field is invalid. See the field and reason in errors.
         :raises ForbiddenError: If something went wrong with the authorization.
         :raises NotExistsError: If the database, query or user does not exist.
         :raises ServiceError: If something went wrong with obtaining the information in the data service.
@@ -1494,8 +1490,6 @@ class RestClient:
         response = self._wrapper(method="head", url=url)
         if response.status_code == 200:
             return int(response.headers.get('X-Count'))
-        if response.status_code == 400:
-            raise MalformedError(f'Failed to get query count: {response.text}')
         if response.status_code == 403:
             raise ForbiddenError(f'Failed to get query count: not allowed')
         if response.status_code == 404:
@@ -1574,7 +1568,7 @@ class RestClient:
 
         :returns: The query, if successful.
 
-        :raises MalformedError: If the payload is rejected by the service.
+        :raises ValidationException: If a request field is invalid. See the field and reason in errors.
         :raises ForbiddenError: If something went wrong with the authorization.
         :raises NotExistsError: If the database or user does not exist.
         :raises QueryStoreError: The query store rejected the update.
@@ -1582,12 +1576,10 @@ class RestClient:
         :raises ResponseCodeError: If something went wrong with the retrieval.
         """
         url = f'/api/v1/database/{database_id}/subset/{subset_id}'
-        response = self._wrapper(method="put", url=url, force_auth=True, payload=UpdateQuery(persist=persist))
+        response = self._wrapper(method="put", url=url, force_auth=True, payload=_request_model(UpdateQuery, persist=persist))
         if response.status_code == 202:
             body = response.json()
             return Query.model_validate(body)
-        if response.status_code == 400:
-            raise MalformedError(f'Failed to update query: {response.text}')
         if response.status_code == 403:
             raise ForbiddenError(f'Failed to update query: not allowed')
         if response.status_code == 404:
@@ -1615,7 +1607,7 @@ class RestClient:
         :param publisher: The publisher of the created identifier.
         :param creators: The creator(s) of the created identifier.
         :param publication_year: The publication year of the created identifier.
-        :param descriptions: The description(s) of the created identifier. Optional.
+        :param descriptions: The descriptions of the identifier. At least one is required.
         :param funders: The funders(s) of the created identifier. Optional.
         :param licenses: The license(s) of the created identifier. Optional.
         :param language: The language of the created identifier. Optional.
@@ -1628,7 +1620,7 @@ class RestClient:
 
         :returns: The identifier, if successful.
 
-        :raises MalformedError: If the payload is rejected by the service.
+        :raises ValidationException: If a request field is invalid. See the field and reason in errors.
         :raises ForbiddenError: If something went wrong with the authorization.
         :raises NotExistsError: If the database, table/view/subset or user does not exist.
         :raises ServiceConnectionError: If something went wrong with the connection to the search service.
@@ -1636,17 +1628,15 @@ class RestClient:
         :raises ResponseCodeError: If something went wrong with the creation of the identifier.
         """
         url = f'/api/v1/identifier'
-        payload = CreateIdentifier(database_id=database_id, type=type, titles=titles, publisher=publisher,
+        payload = _request_model(CreateIdentifier, database_id=database_id, type=type, titles=titles, publisher=publisher,
                                    creators=creators, publication_year=publication_year, descriptions=descriptions,
-                                   funders=funders, licenses=licenses, language=language, query_id=subset_id,
+                                   funders=funders or [], licenses=licenses or [], language=language, query_id=subset_id,
                                    view_id=view_id, table_id=table_id, publication_day=publication_day,
-                                   publication_month=publication_month, related_identifiers=related_identifiers)
+                                   publication_month=publication_month, related_identifiers=related_identifiers or [])
         response = self._wrapper(method="post", url=url, force_auth=True, payload=payload)
         if response.status_code == 201:
             body = response.json()
             return Identifier.model_validate(body)
-        if response.status_code == 400:
-            raise MalformedError(f'Failed to create identifier: {response.text}')
         if response.status_code == 403:
             raise ForbiddenError(f'Failed to create identifier: not allowed')
         if response.status_code == 404:
@@ -1676,7 +1666,7 @@ class RestClient:
         :param publisher: The publisher of the created identifier.
         :param creators: The creator(s) of the created identifier.
         :param publication_year: The publication year of the created identifier.
-        :param descriptions: The description(s) of the created identifier. Optional.
+        :param descriptions: The descriptions of the identifier. At least one is required.
         :param funders: The funders(s) of the created identifier. Optional.
         :param licenses: The license(s) of the created identifier. Optional.
         :param language: The language of the created identifier. Optional.
@@ -1689,7 +1679,7 @@ class RestClient:
 
         :returns: The identifier, if successful.
 
-        :raises MalformedError: If the payload is rejected by the service.
+        :raises ValidationException: If a request field is invalid. See the field and reason in errors.
         :raises ForbiddenError: If something went wrong with the authorization.
         :raises NotExistsError: If the database, table/view/subset or user does not exist.
         :raises ServiceConnectionError: If something went wrong with the connection to the search service.
@@ -1697,18 +1687,16 @@ class RestClient:
         :raises ResponseCodeError: If something went wrong with the creation of the identifier.
         """
         url = f'/api/v1/identifier/{identifier_id}'
-        payload = IdentifierSave(id=identifier_id, database_id=database_id, type=type, titles=titles,
+        payload = _request_model(IdentifierSave, id=identifier_id, database_id=database_id, type=type, titles=titles,
                                  publisher=publisher, creators=creators, publication_year=publication_year,
-                                 descriptions=descriptions, funders=funders, licenses=licenses, language=language,
+                                 descriptions=descriptions, funders=funders or [], licenses=licenses or [], language=language,
                                  query_id=subset_id, view_id=view_id, table_id=table_id,
                                  publication_day=publication_day, publication_month=publication_month,
-                                 related_identifiers=related_identifiers)
+                                 related_identifiers=related_identifiers or [])
         response = self._wrapper(method="put", url=url, force_auth=True, payload=payload)
         if response.status_code == 202:
             body = response.json()
             return Identifier.model_validate(body)
-        if response.status_code == 400:
-            raise MalformedError(f'Failed to save identifier: {response.text}')
         if response.status_code == 403:
             raise ForbiddenError(f'Failed to save identifier: not allowed')
         if response.status_code == 404:
@@ -1729,7 +1717,7 @@ class RestClient:
 
         :returns: The identifier, if successful.
 
-        :raises MalformedError: If the payload is rejected by the service.
+        :raises ValidationException: If a request field is invalid. See the field and reason in errors.
         :raises ForbiddenError: If something went wrong with the authorization.
         :raises NotExistsError: If the database, table/view/subset or user does not exist.
         :raises ServiceConnectionError: If something went wrong with the connection to the search service.
@@ -1741,8 +1729,6 @@ class RestClient:
         if response.status_code == 202:
             body = response.json()
             return Identifier.model_validate(body)
-        if response.status_code == 400:
-            raise MalformedError(f'Failed to publish identifier: {response.text}')
         if response.status_code == 403:
             raise ForbiddenError(f'Failed to publish identifier: not allowed')
         if response.status_code == 404:
@@ -1814,15 +1800,15 @@ class RestClient:
             params.append(('dbid', database_id))
         if subset_id is not None:
             if database_id is None:
-                raise RequestError(f'Filtering by subset_id requires database_id to be set')
+                raise ValidationException.field("database_id", "is required when filtering by subset_id")
             params.append(('qid', subset_id))
         if view_id is not None:
             if database_id is None:
-                raise RequestError(f'Filtering by view_id requires database_id to be set')
+                raise ValidationException.field("database_id", "is required when filtering by view_id")
             params.append(('vid', view_id))
         if table_id is not None:
             if database_id is None:
-                raise RequestError(f'Filtering by table_id requires database_id to be set')
+                raise ValidationException.field("database_id", "is required when filtering by table_id")
             params.append(('tid', table_id))
         if type is not None:
             params.append(('type', type))
@@ -1958,7 +1944,7 @@ class RestClient:
 
         :returns: The column, if successful.
 
-        :raises MalformedError: If the payload is rejected by the service.
+        :raises ValidationException: If a request field is invalid. See the field and reason in errors.
         :raises ForbiddenError: If something went wrong with the authorization.
         :raises NotExistsError: If the accept header is neither application/json nor application/ld+json.
         :raises ServiceConnectionError: If something went wrong with the connection to the search service.
@@ -1967,7 +1953,7 @@ class RestClient:
         """
         url = f'/api/v1/database/{database_id}/table/{table_id}/column/{column_id}'
         response = self._wrapper(method="put", url=url, force_auth=True,
-                                 payload=UpdateColumn(concept_uri=concept_uri, unit_uri=unit_uri))
+                                 payload=_request_model(UpdateColumn, concept_uri=concept_uri, unit_uri=unit_uri))
         if response.status_code == 202:
             if response.text.strip():
                 body = response.json()
@@ -1977,8 +1963,6 @@ class RestClient:
                 if column.id == column_id:
                     return column
             raise NotExistsError(f'Failed to update column: column not found after update')
-        if response.status_code == 400:
-            raise MalformedError(f'Failed to update column: {response.text}')
         if response.status_code == 403:
             raise ForbiddenError(f'Failed to update column: not allowed')
         if response.status_code == 404:

@@ -44,6 +44,11 @@ public class SwaggerConfig {
     }
 
     @Bean
+    public at.ac.tuwien.ifs.dbrepo.core.api.error.RequestValidationOpenApi validationResponses() {
+        return new at.ac.tuwien.ifs.dbrepo.core.api.error.RequestValidationOpenApi();
+    }
+
+    @Bean
     public GroupedOpenApi publicApi() {
         return GroupedOpenApi.builder()
                 .group("data-service")

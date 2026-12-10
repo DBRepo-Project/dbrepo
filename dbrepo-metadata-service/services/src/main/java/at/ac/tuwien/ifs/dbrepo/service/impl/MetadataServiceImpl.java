@@ -79,9 +79,8 @@ public class MetadataServiceImpl implements MetadataService {
     @Transactional(readOnly = true)
     public String listIdentifiers(OaiListIdentifiersParameters parameters) {
         final StringBuilder builder = new StringBuilder("<ListIdentifiers>");
-        final List<Identifier> identifiers = identifierService.findAll().stream()
-                .filter(identifier -> IdentifierStatusType.PUBLISHED.equals(identifier.getStatus()))
-                .toList();
+        final List<Identifier> identifiers = publishedRecords(parameters.getFrom(), parameters.getUntil(), parameters.getSet());
+        if (identifiers.isEmpty()) return error(OaiErrorType.NO_RECORDS_MATCH);
         log.debug("found {} identifiers", identifiers.size());
         identifiers.forEach(identifier -> {
             final Context context = new Context();
@@ -99,20 +98,23 @@ public class MetadataServiceImpl implements MetadataService {
     @Override
     public String listRecords(OaiListRecordsParameters parameters) {
         final StringBuilder builder = new StringBuilder("<ListRecords>");
-        final List<Identifier> identifiers = identifierService.findAll().stream()
-                .filter(identifier -> IdentifierStatusType.PUBLISHED.equals(identifier.getStatus()))
-                .toList();
+        final List<Identifier> identifiers = publishedRecords(parameters.getFrom(), parameters.getUntil(), parameters.getSet());
+        if (identifiers.isEmpty()) return error(OaiErrorType.NO_RECORDS_MATCH);
         log.debug("found {} identifiers", identifiers.size());
-        identifiers.forEach(identifier -> {
-            final Context context = new Context();
-            context.setVariable("identifier", identifier);
-            context.setVariable("pid", identifier.getDoi() != null ? ("doi:" + identifier.getDoi()) : ("oai:" + identifier.getId()));
-            context.setVariable("datestamp", metadataMapper.instantToDatestamp(identifier.getCreated()));
-            context.setVariable("setspec", "openaire_data");
-            builder.append(templateEngine.process("record.xml", context));
-        });
+        identifiers.forEach(identifier -> builder.append(renderRecord(identifier, parameters.getMetadataPrefix(), true)));
         builder.append("</ListRecords>");
         return parseResponse(parameters.getParametersString(), builder.toString());
+    }
+
+    private List<Identifier> publishedRecords(String from, String until, String set) {
+        if (set != null && !set.equals("openaire_data")) return List.of();
+        Instant first = from == null ? null : at.ac.tuwien.ifs.dbrepo.oaipmh.RequestParameters.datestamp(from, false);
+        Instant last = until == null ? null : at.ac.tuwien.ifs.dbrepo.oaipmh.RequestParameters.datestamp(until, true);
+        return identifierService.findAll().stream()
+                .filter(i -> IdentifierStatusType.PUBLISHED.equals(i.getStatus()))
+                .filter(i -> first == null || !i.getCreated().isBefore(first))
+                .filter(i -> last == null || i.getCreated().isBefore(last))
+                .toList();
     }
 
     @Override
@@ -132,16 +134,19 @@ public class MetadataServiceImpl implements MetadataService {
         if (!IdentifierStatusType.PUBLISHED.equals(identifier.getStatus())) {
             throw new IdentifierNotFoundException("Identifier is not available through OAI-PMH");
         }
-        final String templateFileName = "record_" + (parameters.getMetadataPrefix() == null ? "oai_datacite" : parameters.getMetadataPrefix()) + ".xml";
+        return parseResponse(parameters.getParametersString(), renderRecord(identifier, parameters.getMetadataPrefix(), false));
+    }
+
+    private String renderRecord(Identifier identifier, String prefix, boolean list) {
         final Context context = new Context();
+        context.setVariable("list", list);
+        context.setVariable("bareDatacite", "datacite".equals(prefix));
         context.setVariable("identifier", identifier);
         context.setVariable("identifierType", identifier.getDoi() != null ? "DOI" : "OAI");
-        context.setVariable("setspec", "oai_datacite");
-        context.setVariable("pid", identifier.getDoi() != null ? ("doi:" + identifier.getDoi()) : ("oai:" + identifier.getId()));
+        context.setVariable("setspec", "openaire_data");
+        context.setVariable("pid", identifier.getDoi() != null ? "doi:" + identifier.getDoi() : "oai:" + identifier.getId());
         context.setVariable("datestamp", metadataMapper.instantToDatestamp(identifier.getCreated()));
-        final String body = parseResponse(parameters.getParametersString(), templateEngine.process(templateFileName, context));
-        log.trace("mapped body {}", body);
-        return body;
+        return templateEngine.process("oai_dc".equals(prefix) ? "record_oai_dc.xml" : "record_oai_datacite.xml", context);
     }
 
     @Override
@@ -160,9 +165,14 @@ public class MetadataServiceImpl implements MetadataService {
 
     @Override
     public String error(OaiErrorType type) {
+        return error(type, type.getErrorText());
+    }
+
+    @Override
+    public String error(OaiErrorType type, String message) {
         final Context context = new Context();
         context.setVariable("code", type.getErrorCode());
-        context.setVariable("message", type.getErrorText());
+        context.setVariable("message", message);
         final String body = templateEngine.process("error.xml", context);
         log.trace("mapped error {}", type);
         return parseResponse(body);

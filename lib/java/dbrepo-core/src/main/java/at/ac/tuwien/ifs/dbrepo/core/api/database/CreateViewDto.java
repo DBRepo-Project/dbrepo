@@ -1,5 +1,6 @@
 package at.ac.tuwien.ifs.dbrepo.core.api.database;
 
+import jakarta.validation.Valid;
 import at.ac.tuwien.ifs.dbrepo.core.api.database.query.SubsetDto;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -25,6 +26,7 @@ public class CreateViewDto {
     private String name;
 
     @NotNull
+    @Valid
     private SubsetDto query;
 
     @NotNull

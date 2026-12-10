@@ -51,17 +51,14 @@ class ContainerUnitTest(unittest.TestCase):
             self.assertEqual(443, mock.last_request.json()['ui_port'])
 
     def test_create_container_default_quota_is_sent(self):
-        from unittest.mock import patch
-        from requests import Response
-        response = Response()
-        response.status_code = 400
-        with patch.object(RestClient, '_wrapper', return_value=response) as wrapper:
+        with requests_mock.Mocker() as mock:
+            mock.post('/api/v1/container', status_code=400)
             with self.assertRaises(MalformedError):
                 RestClient(username='fixture', password='fixture-password').create_container(
                     name='fixture', host='db', image_id='fixture-image', privileged_username='root',
                     privileged_password='fixture-root', readonly_username='fixture_reader',
                     readonly_password='fixture-reader')
-            self.assertEqual(50, wrapper.call_args.kwargs['payload'].quota)
+            self.assertEqual(50, mock.last_request.json()['quota'])
 
     def test_create_container_anonymous_fails(self):
         # test
@@ -84,6 +81,7 @@ class ContainerUnitTest(unittest.TestCase):
                                                                                        image_id="b104648b-54d2-4d72-9834-8e0e6d428b39",
                                                                                        privileged_username='root',
                                                                                        privileged_password='dbrepo',
+                                                                                       readonly_username='reader', readonly_password='fixture-reader',
                                                                                        port=3306)
             except MalformedError:
                 pass
@@ -99,6 +97,7 @@ class ContainerUnitTest(unittest.TestCase):
                                                                                        image_id="b104648b-54d2-4d72-9834-8e0e6d428b39",
                                                                                        privileged_username='root',
                                                                                        privileged_password='dbrepo',
+                                                                                       readonly_username='reader', readonly_password='fixture-reader',
                                                                                        port=3306)
             except ForbiddenError:
                 pass
@@ -114,6 +113,7 @@ class ContainerUnitTest(unittest.TestCase):
                                                                                        image_id="b104648b-54d2-4d72-9834-8e0e6d428b39",
                                                                                        privileged_username='root',
                                                                                        privileged_password='dbrepo',
+                                                                                       readonly_username='reader', readonly_password='fixture-reader',
                                                                                        port=3306)
             except NotExistsError:
                 pass
@@ -129,6 +129,7 @@ class ContainerUnitTest(unittest.TestCase):
                                                                                        image_id="b104648b-54d2-4d72-9834-8e0e6d428b39",
                                                                                        privileged_username='root',
                                                                                        privileged_password='dbrepo',
+                                                                                       readonly_username='reader', readonly_password='fixture-reader',
                                                                                        port=3306)
             except NameExistsError:
                 pass
@@ -144,6 +145,7 @@ class ContainerUnitTest(unittest.TestCase):
                                                                                        image_id="b104648b-54d2-4d72-9834-8e0e6d428b39",
                                                                                        privileged_username='root',
                                                                                        privileged_password='dbrepo',
+                                                                                       readonly_username='reader', readonly_password='fixture-reader',
                                                                                        port=3306)
             except ResponseCodeError:
                 pass

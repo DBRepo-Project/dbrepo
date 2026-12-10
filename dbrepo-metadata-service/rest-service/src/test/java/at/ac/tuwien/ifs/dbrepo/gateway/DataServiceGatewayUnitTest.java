@@ -24,6 +24,7 @@ import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.HttpServerErrorException;
 import org.springframework.web.client.RestTemplate;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.doThrow;
@@ -90,7 +91,7 @@ public class DataServiceGatewayUnitTest extends BaseTest {
                 .exchange(anyString(), eq(HttpMethod.POST), any(HttpEntity.class), eq(Void.class));
 
         /* test */
-        assertThrows(DataServiceException.class, () -> {
+        assertThrows(RequestValidationException.class, () -> {
             dataServiceGateway.createAccess(DATABASE_1_ID, USER_1_USERNAME, AccessTypeDto.READ);
         });
     }
@@ -158,7 +159,7 @@ public class DataServiceGatewayUnitTest extends BaseTest {
                 .exchange(anyString(), eq(HttpMethod.PUT), any(HttpEntity.class), eq(Void.class));
 
         /* test */
-        assertThrows(DataServiceException.class, () -> {
+        assertThrows(RequestValidationException.class, () -> {
             dataServiceGateway.updateAccess(DATABASE_1_ID, USER_1_USERNAME, AccessTypeDto.READ);
         });
     }
@@ -295,7 +296,7 @@ public class DataServiceGatewayUnitTest extends BaseTest {
                 .exchange(anyString(), eq(HttpMethod.POST), any(HttpEntity.class), eq(DatabaseDto.class));
 
         /* test */
-        assertThrows(DataServiceException.class, () -> {
+        assertThrows(RequestValidationException.class, () -> {
             dataServiceGateway.createDatabase(DATABASE_1_CREATE_INTERNAL);
         });
     }
@@ -392,7 +393,7 @@ public class DataServiceGatewayUnitTest extends BaseTest {
                 .exchange(anyString(), eq(HttpMethod.PUT), any(HttpEntity.class), eq(Void.class));
 
         /* test */
-        assertThrows(DataServiceException.class, () -> {
+        assertThrows(RequestValidationException.class, () -> {
             dataServiceGateway.updateDatabase(DATABASE_1_ID, USER_1_UPDATE_PASSWORD_DTO);
         });
     }
@@ -489,7 +490,7 @@ public class DataServiceGatewayUnitTest extends BaseTest {
                 .exchange(anyString(), eq(HttpMethod.POST), any(HttpEntity.class), eq(Void.class));
 
         /* test */
-        assertThrows(DataServiceException.class, () -> {
+        assertThrows(RequestValidationException.class, () -> {
             dataServiceGateway.createTable(DATABASE_1_ID, TABLE_1_CREATE_DTO);
         });
     }
@@ -627,7 +628,7 @@ public class DataServiceGatewayUnitTest extends BaseTest {
                 .exchange(anyString(), eq(HttpMethod.POST), any(HttpEntity.class), eq(ViewDto.class));
 
         /* test */
-        assertThrows(DataServiceException.class, () -> {
+        assertThrows(RequestValidationException.class, () -> {
             dataServiceGateway.createView(DATABASE_1_ID, VIEW_1_CREATE_DTO);
         });
     }
@@ -1096,7 +1097,7 @@ public class DataServiceGatewayUnitTest extends BaseTest {
                 .exchange(anyString(), eq(HttpMethod.PUT), any(HttpEntity.class), eq(Void.class));
 
         /* test */
-        assertThrows(DataServiceException.class, () -> {
+        assertThrows(RequestValidationException.class, () -> {
             dataServiceGateway.updateTable(DATABASE_3_ID, TABLE_8_ID, TABLE_8_UPDATE_DTO);
         });
     }
@@ -1127,6 +1128,19 @@ public class DataServiceGatewayUnitTest extends BaseTest {
         assertThrows(DataServiceException.class, () -> {
             dataServiceGateway.updateTable(DATABASE_3_ID, TABLE_8_ID, TABLE_8_UPDATE_DTO);
         });
+    }
+
+    @Test
+    void createViewPreservesDownstreamFieldAndReason() {
+        var error = HttpClientErrorException.create(org.springframework.http.HttpStatus.BAD_REQUEST, "Bad Request",
+                org.springframework.http.HttpHeaders.EMPTY, """
+                {"status":"BAD_REQUEST","code":"error.query.invalid","message":"ignored",
+                 "errors":[{"field":"query.filters[0].operator_id","reason":"is required for a WHERE filter"}]}
+                """.getBytes(java.nio.charset.StandardCharsets.UTF_8), java.nio.charset.StandardCharsets.UTF_8);
+        doThrow(error).when(dataServiceRestTemplate).exchange(anyString(), eq(HttpMethod.POST), any(HttpEntity.class), eq(ViewDto.class));
+        var result = assertThrows(RequestValidationException.class, () -> dataServiceGateway.createView(DATABASE_1_ID, null));
+        assertEquals("query.filters[0].operator_id", result.getErrors().getFirst().field());
+        assertEquals("is required for a WHERE filter", result.getErrors().getFirst().reason());
     }
 
 }

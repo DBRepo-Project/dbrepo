@@ -146,8 +146,11 @@ public class TableServiceImpl implements TableService {
             }
             /* set constraints */
             table.setConstraints(metadataMapper.constraintsCreateDtoToConstraints(data.getConstraints(), database, table));
+        } catch (RequestValidationException e) {
+            var field = e.getErrors().getFirst();
+            throw new MalformedException(field.field(), field.reason());
         } catch (IllegalArgumentException e) {
-            throw new MalformedException(e);
+            throw new MalformedException("constraints", "must reference existing columns and tables");
         }
         log.debug("map constraints: {}", table.getConstraints());
         for (int i = 0; i < data.getConstraints().getUniques().size(); i++) {
@@ -155,7 +158,7 @@ public class TableServiceImpl implements TableService {
                 log.error("Failed to create table: some unique constraint(s) reference non-existing table columns: {}", data.getConstraints().getUniques().get(i));
                 log.debug("payload uniques: {}", data.getConstraints().getUniques());
                 log.debug("mapped table uniques: {}", table.getConstraints().getUniques().stream().map(u -> List.of(u.getColumns().stream().map(TableColumn::getInternalName).toList())).toList());
-                throw new MalformedException("Failed to create table: some unique constraint(s) reference non-existing table columns");
+                throw new MalformedException("constraints.uniques[" + i + "]", "must name distinct columns in this table");
             }
         }
         database.getTables()
