@@ -58,6 +58,37 @@ class DistributedPurgeWorkerTest {
     }
 
     @Test
+    void retryCommitsExpandedInventoryBeforePreparingAgain() throws Exception {
+        var job = job(replica);
+        var worker = worker(replica);
+        var report = mock(TablePurgePreflightService.Report.class);
+        when(report.physicalId()).thenReturn(41L);
+        when(preflight.inspectCoordinated(job.getDatabaseId(), job.getTableId(), job.getSites())).thenReturn(report);
+        expect(job, "prepare", HttpStatus.CONFLICT);
+        expect(job, "prepare", HttpStatus.NO_CONTENT);
+        worker.advance(job);
+        worker.advance(job);
+        assertNotNull(job.getLastError());
+
+        var subset = UUID.randomUUID();
+        var citation = UUID.randomUUID();
+        when(report.affectedSubsetIds()).thenReturn(List.of(subset));
+        when(report.affectedIdentifierIds()).thenReturn(List.of(citation));
+        when(report.physicalId()).thenReturn(42L, 41L);
+        worker.advance(job);
+        assertTrue(job.getAffectedSubsets().isEmpty());
+        worker.advance(job);
+        assertEquals(Status.FENCING, job.getStatus());
+        assertTrue(job.getAffectedSubsets().contains(subset));
+        assertTrue(job.getAffectedIdentifiers().contains(citation));
+        worker.advance(job);
+        assertEquals(Status.PREPARED, job.getStatus());
+        deliveries.verify();
+        storage.verify();
+        verifyNoInteractions(pids);
+    }
+
+    @Test
     void missingReplicaStopsCommitAndCompletionRequiresEveryReceipt() throws Exception {
         var job = job(source);
         var worker = worker(source);

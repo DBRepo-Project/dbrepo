@@ -189,8 +189,16 @@ public class FileReplicationOutboxService implements ReplicationOutboxService, A
         var entries = readEntries();
         for (var fence : fences) {
             if (database.equals(fence.databaseId()) && table.equals(fence.tableId())) {
-                if (operation.equals(fence.operationId()) && fence.affectedSubsets().equals(affectedSubsets) && java.util.Objects.equals(fence.internalName(), internalName)) return;
-                throw new IllegalStateException("Conflicting replication purge operation");
+                if (!operation.equals(fence.operationId()) || !java.util.Objects.equals(fence.internalName(), internalName)
+                        || !affectedSubsets.containsAll(fence.affectedSubsets())) {
+                    throw new IllegalStateException("Conflicting replication purge operation");
+                }
+                if (fence.affectedSubsets().equals(affectedSubsets)) return;
+                if (fence.committed()) throw new IllegalStateException("Cannot extend a committed purge");
+                fences.set(fences.indexOf(fence), new ReplicationPurgeFence(database, table, operation, false,
+                        affectedSubsets, internalName));
+                writeEntries(entries);
+                return;
             }
             if (operation.equals(fence.operationId())) throw new IllegalStateException("Replication purge identity reused");
         }

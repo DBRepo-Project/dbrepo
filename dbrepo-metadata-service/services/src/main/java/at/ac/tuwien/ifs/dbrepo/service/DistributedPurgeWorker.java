@@ -56,6 +56,8 @@ public class DistributedPurgeWorker {
             switch (job.getStatus()) {
                 case INVENTORY -> inspect(job, local);
                 case FENCING -> {
+                    // A subset may have arrived after inventory but before Data installed its fence.
+                    if (job.getLastError() != null && !inspect(job, local)) return;
                     deliver(job, true);
                     var sealed = preflight.inspectCoordinated(job.getDatabaseId(), job.getTableId(), job.getSites());
                     if (!sealed.blockers().isEmpty() || !Objects.equals(job.getPhysicalId(), sealed.physicalId())
@@ -95,7 +97,7 @@ public class DistributedPurgeWorker {
         }
     }
 
-    private void inspect(TablePurgeJob job, PurgeSite local) throws TableNotFoundException {
+    private boolean inspect(TablePurgeJob job, PurgeSite local) throws TableNotFoundException {
         var inventory = preflight.inspectCoordinated(job.getDatabaseId(), job.getTableId(), job.getSites());
         // A legacy DBRepo replication login can have the stock SQL writer grant on its own
         // replica schema. Data verifies provenance and reconciles this grant during prepare.
@@ -105,10 +107,22 @@ public class DistributedPurgeWorker {
         if (!blockers.isEmpty()) {
             local.acknowledge(Phase.WAITING, String.join(", ", blockers));
             job.retry(local.getDetail());
-            return;
+            return false;
+        }
+        if (job.getStatus() == Status.FENCING) {
+            if (!Objects.equals(job.getPhysicalId(), inventory.physicalId())
+                    || !inventory.affectedSubsetIds().containsAll(job.getAffectedSubsets())
+                    || !inventory.affectedIdentifierIds().containsAll(job.getAffectedIdentifiers())) {
+                local.acknowledge(Phase.WAITING, "Purge inventory lost an authorized dependency or changed table identity");
+                job.retry(local.getDetail());
+                return false;
+            }
+            if (job.getAffectedSubsets().equals(Set.copyOf(inventory.affectedSubsetIds()))
+                    && job.getAffectedIdentifiers().equals(Set.copyOf(inventory.affectedIdentifierIds()))) return true;
         }
         job.authorize(inventory.physicalId(), inventory.affectedSubsetIds(), inventory.affectedIdentifierIds());
         job.advance(Status.FENCING);
+        return false; // Commit the updated grant before either participant reads it.
     }
 
     private boolean refreshParticipants(TablePurgeJob job, PurgeSite local) {

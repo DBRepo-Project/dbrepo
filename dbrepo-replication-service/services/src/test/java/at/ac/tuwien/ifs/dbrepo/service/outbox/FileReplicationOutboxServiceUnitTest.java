@@ -147,13 +147,17 @@ public class FileReplicationOutboxServiceUnitTest {
                 Map.of("database", Map.of("id", database, "tables", java.util.List.of("old-catalog")), "table", Map.of("id", other), "tuple", "another-row"),
                 database, other, null, null, null);
         assertThrows(IllegalStateException.class, () -> before.commitPurge(database, table, operation));
+        before.preparePurge(database, table, operation, java.util.Set.of(), "archived");
         before.preparePurge(database, table, operation, subsets, "archived");
+        assertThrows(IllegalStateException.class, () ->
+                before.preparePurge(database, table, operation, java.util.Set.of(), "archived"));
         assertTrue(before.findById(subject.getId()).orElseThrow().getPayloadJson().contains("sensitive-row"));
         assertTrue(before.findDue(Instant.now(), 10).stream().noneMatch(e -> e.getId().equals(pending.getId())));
         before.close();
 
         var prepared = service();
         assertTrue(prepared.hasPreparedPurge(database));
+        assertEquals(subsets, prepared.purgeFences().getFirst().affectedSubsets());
         assertEquals(operation, prepared.findById(pending.getId()).orElseThrow().getPurgeOperationId());
         prepared.markFailed(pending.getId(), "stale", Duration.ZERO, 1);
         assertThrows(IllegalStateException.class, () -> prepared.preparePurge(database, table, UUID.randomUUID(), subsets, "archived"));
@@ -166,6 +170,8 @@ public class FileReplicationOutboxServiceUnitTest {
         var completed = service();
         completed.commitPurge(database, table, operation);
         completed.preparePurge(database, table, operation, subsets, "archived");
+        assertThrows(IllegalStateException.class, () -> completed.preparePurge(database, table, operation,
+                java.util.Set.of(subsets.iterator().next(), UUID.randomUUID()), "archived"));
         assertTrue(completed.isPurgeCommitted(database, table));
         assertFalse(completed.hasPreparedPurge(database));
         assertEquals(ReplicationOutboxStatus.CANCELLED, completed.findById(subject.getId()).orElseThrow().getStatus());
