@@ -100,11 +100,23 @@ public class ReplicationServiceImpl implements ReplicationService {
     public UUID prepareDatabase(UUID databaseId, String targetSite) {
         final String target = bootstrapTarget(targetSite);
         requirePrimaryDatabase(fetchDatabase(databaseId));
-        final UUID requestId = DatabaseBootstrapDto.idFor(databaseId, target);
-        final ReplicationOutboxEntry job = bootstrapJob(requestId, target,
-                ReplicationOutboxOperationType.DATABASE_PREPARE, databaseId, null, null, List.of(), null);
+        final var job = preparationJob(databaseId, target);
         outboxService.enqueueAll(List.of(job));
         return job.getId();
+    }
+
+    private ReplicationOutboxEntry preparationJob(UUID databaseId, String target) {
+        UUID attempt = DatabaseBootstrapDto.idFor(databaseId, target);
+        while (true) {
+            final var job = bootstrapJob(attempt, target, ReplicationOutboxOperationType.DATABASE_PREPARE,
+                    databaseId, null, null, List.of(), null);
+            if (outboxService.findById(job.getId()).map(ReplicationOutboxEntry::getStatus)
+                    .orElse(null) != ReplicationOutboxStatus.CANCELLED) {
+                return job;
+            }
+            // Repeated requests and bootstrap callbacks must agree on the next attempt after a restart.
+            attempt = job.getId();
+        }
     }
 
     @Override
@@ -120,8 +132,7 @@ public class ReplicationServiceImpl implements ReplicationService {
         }
         requirePrimaryDatabase(fetchDatabase(databaseId));
         final List<ReplicationOutboxEntry> jobs = new ArrayList<>();
-        final UUID preparation = bootstrapJob(DatabaseBootstrapDto.idFor(databaseId, target), target,
-                ReplicationOutboxOperationType.DATABASE_PREPARE, databaseId, null, null, List.of(), null).getId();
+        final UUID preparation = preparationJob(databaseId, target).getId();
         final ReplicationOutboxEntry database = bootstrapJob(request.requestId(), target,
                 ReplicationOutboxOperationType.DATABASE_CREATE, databaseId, null, request.database(), List.of(preparation), null);
         jobs.add(database);
