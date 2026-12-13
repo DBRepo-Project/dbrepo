@@ -13,6 +13,28 @@ Requests are accepted only on the primary and only for allowlisted, non-local
 sites. Repeating a request reuses the existing jobs and target IDs. Removing a
 replica is a separate operation and is not supported by this endpoint.
 
+## HTTP credentials for each replica
+
+On the source, list trusted origins in `REPLICATION_ALLOWED_SITES`. If two
+sites expect different credentials, set `REPLICATION_PEER_CREDENTIALS` on
+the Replication Service to a JSON object like this one. Supply it through
+your deployment's secret store. In Helm, use the same object as the value
+of `replicationservice.auth.peers`.
+
+```json
+{
+  "https://a.example": {"username": "sender-a", "password": "<password for A>"},
+  "https://b.example:8443": {"username": "sender-b", "password": "<password for B>"}
+}
+```
+
+Restart the service after changing credentials. Each HTTP attempt, including
+a retry, uses the entry for the destination origin. The service ignores host
+case, a trailing slash and the default port. Origins must be unique and
+allowed. Other allowed sites use `REPLICATION_USERNAME` and
+`REPLICATION_PASSWORD`. If a site rejects its configured credentials, the
+request fails and the next retry uses that same site's configuration.
+
 ## Activation and initial transfer
 
 1. The metadata transaction writes a preparation notification to its existing

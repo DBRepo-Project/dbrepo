@@ -779,6 +779,8 @@ replicationservice:
     username: replication
     ## @param replicationservice.auth.password Shared password used exclusively for cross-site replication. Override in production.
     password: replication
+    ## @param replicationservice.auth.peers Outbound HTTP credentials keyed by allowed site origin.
+    peers: {}
   image:
     ## @skip replicationservice.image.name
     name: ghcr.io/dbrepo-project/dbrepo/replication-service:1.14.1
