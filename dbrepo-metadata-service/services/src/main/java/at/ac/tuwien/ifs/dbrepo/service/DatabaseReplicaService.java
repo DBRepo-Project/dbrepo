@@ -138,9 +138,6 @@ public class DatabaseReplicaService {
 
     // Foreign-key parents must exist before the ordinary table-create endpoint can create their children.
     private List<Table> orderedTables(Database database, List<DatabaseBootstrapDto.Tombstone> tombstones) {
-        if (!tombstones.isEmpty() && !database.getViews().isEmpty()) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "Cannot verify view dependencies for purged tables");
-        }
         final var purged = tombstones.stream().map(DatabaseBootstrapDto.Tombstone::sourceTableId).collect(Collectors.toSet());
         final List<Table> remaining = new ArrayList<>(database.getTables().stream()
                 .filter(t -> !purged.contains(t.getId())).toList());

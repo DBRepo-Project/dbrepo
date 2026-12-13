@@ -71,6 +71,18 @@ class ViewReplicationSqlUnitTest {
         when(external.exchange(anyString(), eq(HttpMethod.POST), any(HttpEntity.class), eq(ViewBriefDto.class)))
                 .thenReturn(ResponseEntity.ok(ViewBriefDto.builder().id(viewId).build()));
 
+        final UUID table = UUID.randomUUID(), operation = UUID.randomUUID();
+        when(outbox.purgeFences()).thenReturn(List.of(new ReplicationPurgeFence(sourceId, table, operation,
+                false, java.util.Set.of(), "removed")));
+        assertThrows(IllegalStateException.class, () -> service.replicateView(notification));
+        when(outbox.purgeFences()).thenReturn(List.of(new ReplicationPurgeFence(sourceId, table, operation,
+                true, java.util.Set.of(), "removed")));
+        when(metadata.exchange(eq("/api/v1/database/" + sourceId + "?include_archived=true"), eq(HttpMethod.GET),
+                eq(HttpEntity.EMPTY), eq(DatabaseDto.class))).thenReturn(ResponseEntity.ok(DatabaseDto.builder()
+                .id(sourceId).internalName(SOURCE).views(List.of(notification.getViewDto())).build()));
+        var stale = ViewNotificationDto.builder().databaseId(sourceId).creationId(viewId).replicas(notification.getReplicas())
+                .viewDto(ViewDto.builder().id(viewId).query("select * from removed").build()).build();
+        assertThrows(IllegalStateException.class, () -> service.replicateView(stale));
         assertEquals(1, service.replicateView(notification));
         final String retainedPayload = json.writeValueAsString(notification);
         final var entry = ReplicationOutboxEntry.builder().id(UUID.randomUUID()).operationType(ReplicationOutboxOperationType.VIEW_CREATE)

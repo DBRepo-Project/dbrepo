@@ -146,6 +146,9 @@ public class FileReplicationOutboxService implements ReplicationOutboxService, A
 
     private void requireEnqueueAllowed(ReplicationOutboxEntry entry) {
         for (var fence : fences) {
+            // The sender checks the current catalog again on every view delivery, including retries.
+            if (fence.committed() && entry.getOperationType() == ReplicationOutboxOperationType.VIEW_CREATE
+                    && fence.databaseId().equals(entry.getLocalDatabaseId()) && validPayloadIdentity(entry)) continue;
             if (scope(entry, fence.databaseId(), fence.tableId(), fence.internalName()) != Scope.UNRELATED
                     || !fence.committed() && fence.databaseId().equals(entry.getLocalDatabaseId())
                     && entry.getLocalTableId() == null)

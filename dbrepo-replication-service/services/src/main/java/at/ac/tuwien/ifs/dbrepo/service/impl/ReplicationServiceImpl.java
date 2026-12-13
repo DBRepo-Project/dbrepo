@@ -167,11 +167,13 @@ public class ReplicationServiceImpl implements ReplicationService {
                 throw new IllegalArgumentException("Invalid bootstrap tombstone identity");
             }
         }
-        if (request.tables().stream().anyMatch(t -> purged.contains(t.getCreationId()))
-                || !purged.isEmpty() && !request.views().isEmpty()) {
-            throw new IllegalArgumentException("Bootstrap includes purged tables or unresolved views");
+        if (request.tables().stream().anyMatch(t -> purged.contains(t.getCreationId()))) {
+            throw new IllegalArgumentException("Bootstrap includes purged tables");
         }
-        requirePrimaryDatabase(fetchDatabase(databaseId));
+        final DatabaseDto source = !purged.isEmpty() && !request.views().isEmpty()
+                ? viewCatalog(databaseId) : fetchDatabase(databaseId);
+        requirePrimaryDatabase(source);
+        if (!purged.isEmpty()) request.views().forEach(view -> requireCurrentView(source, view));
         requireFencesInManifest(databaseId, request.tombstones());
         final List<ReplicationOutboxEntry> jobs = new ArrayList<>();
         final UUID preparation = bootstrapJob(DatabaseBootstrapDto.idFor(databaseId, target), target,
@@ -419,8 +421,7 @@ public class ReplicationServiceImpl implements ReplicationService {
             log.info("Skip view replication: missing replica locations");
             return 0;
         }
-        if (outboxService.purgeFences().stream().anyMatch(f -> f.databaseId().equals(notification.getDatabaseId())))
-            throw new IllegalStateException("Unresolved view dependencies on a purge-fenced database");
+        final DatabaseDto source = catalogAfterPurge(notification);
         int successful = 0;
         for (ReplicaLocation replica : notification.getReplicas()) {
             if (replica == null || replica.getUrl() == null
@@ -436,7 +437,7 @@ public class ReplicationServiceImpl implements ReplicationService {
             try {
                 final String path = site(replica.getUrl()) + "/api/v1/database/" + replica.getReplicaDatabaseId()
                         + "/view/replicate";
-                final ResponseEntity<ViewBriefDto> response = sendView(path, notification);
+                final ResponseEntity<ViewBriefDto> response = sendView(path, notification, source);
                 if (response.getStatusCode().is2xxSuccessful()) {
                     successful++;
                 } else {
@@ -788,12 +789,41 @@ public class ReplicationServiceImpl implements ReplicationService {
         final ViewNotificationDto notification = readPayload(entry, ViewNotificationDto.class);
         final String path = site(entry.getTargetSiteUrl()) + "/api/v1/database/" + resolveDatabaseId(entry)
                 + "/view/replicate";
-        final ResponseEntity<ViewBriefDto> response = sendView(path, notification);
+        final ResponseEntity<ViewBriefDto> response = sendView(path, notification, catalogAfterPurge(notification));
         requireBody(response, "view replication retry");
     }
 
-    private ResponseEntity<ViewBriefDto> sendView(String path, ViewNotificationDto notification) {
-        final DatabaseDto source = fetchDatabase(notification.getDatabaseId());
+    private DatabaseDto viewCatalog(UUID id) {
+        return requireBody(metadataServiceRestTemplate.exchange("/api/v1/database/" + id + "?include_archived=true",
+                HttpMethod.GET, HttpEntity.EMPTY, DatabaseDto.class), "view catalog");
+    }
+
+    private DatabaseDto catalogAfterPurge(ViewNotificationDto notification) {
+        final UUID id = notification.getDatabaseId();
+        var fences = outboxService.purgeFences().stream().filter(f -> f.databaseId().equals(id)).toList();
+        if (fences.isEmpty()) return null;
+        if (fences.stream().anyMatch(f -> !f.committed())) {
+            throw new IllegalStateException("View replication is paused during table purge");
+        }
+        final var source = viewCatalog(id);
+        requireCurrentView(source, notification);
+        return source;
+    }
+
+    // Purge preflight requires an empty view catalog. Only a definition present after commit can be sent.
+    private static void requireCurrentView(DatabaseDto source, ViewNotificationDto notification) {
+        final var view = notification.getViewDto();
+        if (view == null || view.getQuery() == null || view.getQuery().isBlank() || view.getId() == null
+                || !view.getId().equals(notification.getCreationId()) || !source.getId().equals(notification.getDatabaseId())
+                || source.getViews() == null || source.getViews().stream().noneMatch(current ->
+                view.getId().equals(current.getId()) && view.getQuery().equals(current.getQuery())
+                        && java.util.Objects.equals(view.getArchivedAt(), current.getArchivedAt()))) {
+            throw new IllegalStateException("View does not match the current source catalog after purge");
+        }
+    }
+
+    private ResponseEntity<ViewBriefDto> sendView(String path, ViewNotificationDto notification, DatabaseDto catalog) {
+        final var source = catalog == null ? fetchDatabase(notification.getDatabaseId()) : catalog;
         // Resolve source-qualified names through the receiver connection's local database.
         // Copy the payload: retained retry events must keep their original SQL and identity.
         final var view = notification.getViewDto().toBuilder()

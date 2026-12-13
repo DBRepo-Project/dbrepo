@@ -81,10 +81,15 @@ class DatabaseBootstrapUnitTest {
     void tombstoneMustBeInstalledAtExactDestinationBeforeLiveHistoryCanStart() throws Exception {
         var gone = new DatabaseBootstrapDto.Tombstone(UUID.randomUUID(), databaseId, UUID.randomUUID(), "gone");
         var targetDb = UUID.randomUUID();
+        var view = ViewDto.builder().id(viewId).query("select id from live_table").build();
+        var notification = ViewNotificationDto.builder().databaseId(databaseId).creationId(viewId).viewDto(view).build();
+        when(metadata.exchange(eq("/api/v1/database/" + databaseId + "?include_archived=true"), eq(HttpMethod.GET),
+                eq(HttpEntity.EMPTY), eq(DatabaseDto.class))).thenReturn(ResponseEntity.ok(DatabaseDto.builder()
+                .id(databaseId).creationLocation(ORIGIN).views(List.of(view)).build()));
         var request = new DatabaseBootstrapDto(DatabaseBootstrapDto.idFor(databaseId, TARGET), TARGET,
                 DatabaseNotificationDto.builder().creationId(databaseId).build(),
                 List.of(TableNotificationDto.builder().databaseId(databaseId).creationId(tableId).build()),
-                List.of(), List.of(gone));
+                List.of(notification), List.of(gone));
         when(metadata.exchange(eq("/api/v1/database/" + databaseId), eq(HttpMethod.GET), eq(HttpEntity.EMPTY), eq(DatabaseDto.class)))
                 .thenReturn(ResponseEntity.ok(DatabaseDto.builder().id(databaseId).creationLocation(ORIGIN)
                         .replicaUrls(Map.of(TARGET, targetDb)).build()));
@@ -100,7 +105,7 @@ class DatabaseBootstrapUnitTest {
             var ids = service.bootstrapDatabase(request);
             assertEquals(List.of(ReplicationOutboxOperationType.DATABASE_CREATE, ReplicationOutboxOperationType.TOMBSTONE_INSTALL,
                     ReplicationOutboxOperationType.TABLE_CREATE, ReplicationOutboxOperationType.HISTORY_SYNC,
-                    ReplicationOutboxOperationType.SUBSET_BACKFILL), ids.stream().map(id -> outbox.findById(id).orElseThrow().getOperationType()).toList());
+                    ReplicationOutboxOperationType.VIEW_CREATE, ReplicationOutboxOperationType.SUBSET_BACKFILL), ids.stream().map(id -> outbox.findById(id).orElseThrow().getOperationType()).toList());
             for (int i = 1; i < ids.size(); i++) {
                 assertEquals(List.of(ids.get(i - 1)), outbox.findById(ids.get(i)).orElseThrow().getDependencies());
             }
