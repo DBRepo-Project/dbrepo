@@ -400,7 +400,7 @@ public class ReplicationServiceImpl implements ReplicationService {
     @Override
     public DatabaseSynchronisationResult synchroniseDatabase(UUID databaseId, int pageSize) {
         requirePositivePageSize(pageSize);
-        final DatabaseDto database = fetchDatabase(databaseId);
+        final DatabaseDto database = fetchDatabase(databaseId, true);
         requirePrimaryDatabase(database);
         if (database.getReplicaUrls() == null || database.getReplicaUrls().isEmpty()) {
             log.info("Skip database data synchronization: missing replica URLs for database {}", databaseId);
@@ -692,8 +692,12 @@ public class ReplicationServiceImpl implements ReplicationService {
     }
 
     private DatabaseDto fetchDatabase(UUID databaseId) {
+        return fetchDatabase(databaseId, false);
+    }
+
+    private DatabaseDto fetchDatabase(UUID databaseId, boolean includeArchived) {
         final ResponseEntity<DatabaseDto> response = metadataServiceRestTemplate.exchange("/api/v1/database/"
-                + databaseId, HttpMethod.GET, HttpEntity.EMPTY, DatabaseDto.class);
+                + databaseId + (includeArchived ? "?include_archived=true" : ""), HttpMethod.GET, HttpEntity.EMPTY, DatabaseDto.class);
         return requireBody(response, "database lookup");
     }
 
