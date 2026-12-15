@@ -291,7 +291,15 @@ class LiveRunnerTest(unittest.TestCase):
         def sdk(method, *args, role):
             self.assertEqual('system', role)
             if method == 'get_replication_status': return healthy
-            if method == 'get_metadata_replication_outbox': return []
+            if method in ('get_metadata_replication_outbox', 'get_replication_outbox'): return []
+            if method == 'get_replication_transports':
+                return live.dto.ReplicationTransports(routes=[], sites=[], rabbitmq_sites=[])
+            if method == 'get_replication_access':
+                return [SimpleNamespace(database_id='local-db', status='MAPPED')]
+            if method == 'get_pending_replication_access': return []
+            if method == 'get_replication_journal':
+                self.assertEqual(('local-db', 0, None, 1), args)
+                return live.dto.ReplicationJournal(through=0, legacy_through=0, next_after=0, events=[])
             if method in ('get_data_replication_outbox', 'retry_data_replication_outbox'):
                 self.assertEqual(('new-database',), args)
                 return [] if method.startswith('get_') else 0
@@ -302,15 +310,11 @@ class LiveRunnerTest(unittest.TestCase):
             return SimpleNamespace(local_table_id='local-table', replica_table_id='peer-table')
         def raw(method, path, **kwargs):
             self.assertEqual('GET', method)
-            if path.endswith('/transports'): return self.response(body={'routes':[], 'sites':[], 'rabbitmqSites':[]})
-            if path.endswith('/pending'): return self.response(body=[])
-            if path.endswith('/replication-access'):
-                return self.response(body=[{'database_id':'local-db','status':'MAPPED'}])
             self.assertIn('/local-db/table/local-table/', path)
             return self.response(body={'tuples':[]})
         with patch.object(self.runner, 'sdk', side_effect=sdk), patch.object(self.runner, 'http', side_effect=raw):
             self.runner.replication_reads(self.runner.step)
-        self.assertEqual(10, len(self.runner.results))
+        self.assertEqual(12, len(self.runner.results))
         self.assertTrue(all(row['status'] == 'passed' for row in self.runner.results), self.runner.results)
 
     def test_retry_never_targets_a_nonempty_fixture_outbox(self):
