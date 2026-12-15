@@ -18,7 +18,11 @@ import at.ac.tuwien.ifs.dbrepo.core.exception.*;
 import at.ac.tuwien.ifs.dbrepo.core.mapper.MetadataMapper;
 import at.ac.tuwien.ifs.dbrepo.gateway.DataServiceGateway;
 import at.ac.tuwien.ifs.dbrepo.gateway.SearchServiceGateway;
+import at.ac.tuwien.ifs.dbrepo.metadata.DatabaseRepository;
 import at.ac.tuwien.ifs.dbrepo.metadata.IdentifierRepository;
+import at.ac.tuwien.ifs.dbrepo.metadata.TablePurgeJobRepository;
+import at.ac.tuwien.ifs.dbrepo.metadata.entity.TablePurgeJob.Status;
+import at.ac.tuwien.ifs.dbrepo.metadata.TableRepository;
 import at.ac.tuwien.ifs.dbrepo.service.IdentifierService;
 import at.ac.tuwien.ifs.dbrepo.service.ViewService;
 import lombok.extern.slf4j.Slf4j;
@@ -26,11 +30,14 @@ import org.apache.commons.io.IOUtils;
 import org.springframework.core.io.InputStreamResource;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.thymeleaf.TemplateEngine;
 import org.thymeleaf.context.Context;
 import org.thymeleaf.exceptions.TemplateInputException;
 
 import java.nio.charset.Charset;
+import java.time.Instant;
 import java.util.*;
 import java.util.stream.Stream;
 
@@ -38,6 +45,9 @@ import java.util.stream.Stream;
 @Service
 public class IdentifierServiceImpl implements IdentifierService {
 
+    private final TableRepository tableRepository;
+    private final TablePurgeJobRepository purgeJobs;
+    private final DatabaseRepository databaseRepository;
     private final ViewService viewService;
     private final MetadataConfig metadataConfig;
     private final MetadataMapper metadataMapper;
@@ -51,7 +61,11 @@ public class IdentifierServiceImpl implements IdentifierService {
     public IdentifierServiceImpl(ViewService viewService, TemplateEngine templateEngine, MetadataMapper metadataMapper,
                                  MetadataConfig metadataConfig, DataServiceGateway dataServiceGateway,
                                  IdentifierRepository identifierRepository, SearchServiceGateway searchServiceGateway,
-                                 DatabaseCacheRepository databaseCacheRepository) {
+                                 DatabaseCacheRepository databaseCacheRepository, TableRepository tableRepository,
+                                 TablePurgeJobRepository purgeJobs, DatabaseRepository databaseRepository) {
+        this.tableRepository = tableRepository;
+        this.purgeJobs = purgeJobs;
+        this.databaseRepository = databaseRepository;
         this.viewService = viewService;
         this.metadataConfig = metadataConfig;
         this.metadataMapper = metadataMapper;
@@ -66,6 +80,24 @@ public class IdentifierServiceImpl implements IdentifierService {
     @Transactional(readOnly = true)
     public List<Identifier> findAll() {
         return identifierRepository.findAll();
+    }
+
+    @Override
+    @Transactional
+    public void markDataUnavailable(UUID databaseId, Collection<UUID> identifierIds, Instant at) {
+        Objects.requireNonNull(at);
+        if (identifierIds.isEmpty()) return;
+        for (Identifier identifier : identifierRepository.lockPublished(databaseId, identifierIds)) {
+            if (identifier.getDataUnavailableAt() == null) {
+                identifier.setDataUnavailableAt(at);
+            }
+        }
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                databaseCacheRepository.deleteById(databaseId);
+            }
+        });
     }
 
     @Override
@@ -145,10 +177,32 @@ public class IdentifierServiceImpl implements IdentifierService {
         return stream.toList();
     }
 
+    /** Holds the same resource lock as purge submission until the citation transaction commits. */
+    void validateCitationTarget(Database database, IdentifierType type, UUID tableId, UUID queryId) throws MalformedException {
+        if (type == IdentifierType.TABLE) {
+            if (tableId == null) throw new MalformedException("A table citation requires a table ID");
+            final var table = tableRepository.lockForPurge(tableId)
+                    .orElseThrow(() -> new MalformedException("Citation table does not exist"));
+            if (!database.getId().equals(table.getTdbid())) {
+                throw new MalformedException("Citation table belongs to a different database");
+            }
+            if (purgeJobs.lockByTableId(tableId).filter(job -> job.getStatus() != Status.BLOCKED).isPresent()) {
+                throw new MalformedException("A purge has been requested for this citation's table");
+            }
+        } else {
+            databaseRepository.findForUpdateById(database.getId())
+                    .orElseThrow(() -> new MalformedException("Citation database does not exist"));
+            if (!purgeJobs.lockBlockingCitation(database.getId(), queryId).isEmpty()) {
+                throw new MalformedException("A pending or completed purge affects this citation");
+            }
+        }
+    }
+
     @Override
     @Transactional
     public Identifier publish(Identifier identifier) throws SearchServiceException, DatabaseNotFoundException,
-            SearchServiceConnectionException {
+            SearchServiceConnectionException, MalformedException {
+        validateCitationTarget(identifier.getDatabase(), identifier.getType(), identifier.getTableId(), identifier.getQueryId());
         /* publish identifier */
         identifier.setStatus(IdentifierStatusType.PUBLISHED);
         identifier = identifierRepository.save(identifier);
@@ -173,6 +227,15 @@ public class IdentifierServiceImpl implements IdentifierService {
         if (!existing.getDatabaseId().equals(database.getId())) {
             throw new MalformedException("Identifier database cannot be changed");
         }
+        if (existing.getTableId() != null && !existing.getTableId().equals(data.getTableId())) {
+            validateCitationTarget(database, IdentifierType.TABLE, existing.getTableId(), null);
+        }
+        if (existing.getQueryId() != null && !existing.getQueryId().equals(data.getQueryId())) {
+            validateCitationTarget(database, IdentifierType.SUBSET, null, existing.getQueryId());
+        }
+        if (existing.getDataUnavailableAt() != null) {
+            throw new MalformedException("A citation to permanently unavailable data must remain published");
+        }
         if (data.getDoi() != null && !data.getDoi().equals(existing.getDoi())) {
             throw new MalformedException("Identifier DOI cannot be changed through a metadata update");
         }
@@ -187,7 +250,8 @@ public class IdentifierServiceImpl implements IdentifierService {
     }
 
     private void setAdditionalMetadata(Database database, Identifier identifier, String ownedBy) throws DataServiceException,
-            QueryNotFoundException, DataServiceConnectionException, ViewNotFoundException {
+            QueryNotFoundException, DataServiceConnectionException, ViewNotFoundException, MalformedException {
+        validateCitationTarget(database, identifier.getType(), identifier.getTableId(), identifier.getQueryId());
         identifier.setDatabase(database);
         identifier.setOwnedBy(ownedBy);
         identifier.setStatus(IdentifierStatusType.DRAFT);
@@ -215,7 +279,7 @@ public class IdentifierServiceImpl implements IdentifierService {
     @Transactional
     public Identifier create(Database database, String ownedBy, CreateIdentifierDto data) throws SearchServiceException,
             DataServiceException, QueryNotFoundException, DataServiceConnectionException, DatabaseNotFoundException,
-            SearchServiceConnectionException, ViewNotFoundException {
+            SearchServiceConnectionException, ViewNotFoundException, MalformedException {
         final Identifier identifier = metadataMapper.identifierSaveDtoToIdentifier(metadataMapper.createIdentifierDtoToIdentifierSaveDto(data));
         setAdditionalMetadata(database, identifier, ownedBy);
         /* save identifier in metadata database */

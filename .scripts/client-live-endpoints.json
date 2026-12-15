@@ -52,6 +52,13 @@
       "excluded": null
     },
     {
+      "operation": "DELETE /api/v1/database/{id}/table/{id}/purge",
+      "sources": [
+        "dbrepo-data-service/rest-service/src/main/java/at/ac/tuwien/ifs/dbrepo/endpoints/TablePurgeEndpoint.java"
+      ],
+      "excluded": "Internal Data Service operation with committed system authorization."
+    },
+    {
       "operation": "DELETE /api/v1/database/{id}/table/{id}/replicate",
       "sources": [
         "dbrepo-metadata-service/rest-service/src/main/java/at/ac/tuwien/ifs/dbrepo/endpoints/TableEndpoint.java"
@@ -98,6 +105,13 @@
       "operation": "GET /api/metadata/replication/outbox",
       "sources": [
         "dbrepo-metadata-service/rest-service/src/main/java/at/ac/tuwien/ifs/dbrepo/endpoints/ReplicationOutboxEndpoint.java"
+      ],
+      "excluded": null
+    },
+    {
+      "operation": "GET /api/replication/database/{id}/table/{id}/purge-inventory",
+      "sources": [
+        "dbrepo-replication-service/rest-service/src/main/java/at/ac/tuwien/ifs/dbrepo/endpoints/PurgeInventoryEndpoint.java"
       ],
       "excluded": null
     },
@@ -316,6 +330,41 @@
       "operation": "GET /api/v1/database/{id}/table/{id}/history",
       "sources": [
         "dbrepo-data-service/rest-service/src/main/java/at/ac/tuwien/ifs/dbrepo/endpoints/TableEndpoint.java"
+      ],
+      "excluded": null
+    },
+    {
+      "operation": "GET /api/v1/database/{id}/table/{id}/purge",
+      "sources": [
+        "dbrepo-metadata-service/rest-service/src/main/java/at/ac/tuwien/ifs/dbrepo/endpoints/TablePurgeEndpoint.java"
+      ],
+      "excluded": null
+    },
+    {
+      "operation": "GET /api/v1/database/{id}/table/{id}/purge-authorization",
+      "sources": [
+        "dbrepo-metadata-service/rest-service/src/main/java/at/ac/tuwien/ifs/dbrepo/endpoints/TablePurgeEndpoint.java"
+      ],
+      "excluded": "Internal authorization callback for a persistent purge job."
+    },
+    {
+      "operation": "GET /api/v1/database/{id}/table/{id}/purge-blockers",
+      "sources": [
+        "dbrepo-data-service/rest-service/src/main/java/at/ac/tuwien/ifs/dbrepo/endpoints/TablePurgeEndpoint.java"
+      ],
+      "excluded": "Internal Data Service physical inventory."
+    },
+    {
+      "operation": "GET /api/v1/database/{id}/table/{id}/purge-subsets",
+      "sources": [
+        "dbrepo-data-service/rest-service/src/main/java/at/ac/tuwien/ifs/dbrepo/endpoints/TablePurgeEndpoint.java"
+      ],
+      "excluded": "Internal Data Service query dependency inventory."
+    },
+    {
+      "operation": "GET /api/v1/database/{id}/table/{id}/purge/preflight",
+      "sources": [
+        "dbrepo-metadata-service/rest-service/src/main/java/at/ac/tuwien/ifs/dbrepo/endpoints/TablePurgePreflightEndpoint.java"
       ],
       "excluded": null
     },
@@ -838,6 +887,13 @@
       "operation": "POST /api/v1/database/{id}/table/{id}/data/replicate",
       "sources": [
         "dbrepo-data-service/rest-service/src/main/java/at/ac/tuwien/ifs/dbrepo/endpoints/TableEndpoint.java"
+      ],
+      "excluded": null
+    },
+    {
+      "operation": "POST /api/v1/database/{id}/table/{id}/purge",
+      "sources": [
+        "dbrepo-metadata-service/rest-service/src/main/java/at/ac/tuwien/ifs/dbrepo/endpoints/TablePurgeEndpoint.java"
       ],
       "excluded": null
     },

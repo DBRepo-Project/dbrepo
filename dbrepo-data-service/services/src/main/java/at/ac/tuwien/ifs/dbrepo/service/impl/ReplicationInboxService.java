@@ -81,7 +81,7 @@ public class ReplicationInboxService extends DataConnector {
         final String payload = encode(Map.of("method", method.name(), "sequence", event.getEventSequence(), "target", table.getId(),
                 "database", event.getDatabase().getId(), "table", event.getTable().getId(), "tuple", event.getTuple()));
         final var pool = getDataSource(database);
-        try (Connection connection = pool.getConnection()) {
+        try (var guard = useInventory(database, table.getId(), table.getInternalName()); Connection connection = pool.getConnection()) {
             prepare(connection);
             TupleVersionHistory.prepare(connection, table);
             TupleVersionHistory.prepareImported(connection, table);

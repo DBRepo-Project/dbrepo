@@ -37,6 +37,9 @@ public class DatabaseServiceMariaDbImpl extends DataConnector implements Databas
     @Override
     public Database create(Container container, CreateDatabaseDto data) throws DatabaseMalformedException,
             SQLException {
+        if (TablePurgeService.isPrivateSchema(data.getInternalName())) {
+            throw new DatabaseMalformedException("Database name is reserved for internal purge receipts");
+        }
         try (ComboPooledDataSource dataSource = getDataSource(container);
              Connection connection = dataSource.getConnection()) {
             try {
