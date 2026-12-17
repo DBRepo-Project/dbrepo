@@ -18,8 +18,9 @@ import at.ac.tuwien.ifs.dbrepo.core.mapper.MetadataMapper;
 import at.ac.tuwien.ifs.dbrepo.core.replication.ReplicationPeers;
 import at.ac.tuwien.ifs.dbrepo.metadata.entity.ReplicationNotificationOutbox;
 import at.ac.tuwien.ifs.dbrepo.metadata.entity.ReplicationNotificationType;
-import jakarta.persistence.EntityManager;
-import jakarta.persistence.LockModeType;
+import at.ac.tuwien.ifs.dbrepo.metadata.DatabaseRepository;
+import at.ac.tuwien.ifs.dbrepo.metadata.TablePurgeJobRepository;
+import at.ac.tuwien.ifs.dbrepo.metadata.entity.TablePurgeJob;
 import org.junit.jupiter.api.*;
 import org.mapstruct.factory.Mappers;
 import org.springframework.http.HttpMethod;
@@ -40,9 +41,11 @@ class DatabaseReplicaServiceUnitTest {
     private final ReplicationNotificationDispatcher dispatcher = mock(ReplicationNotificationDispatcher.class);
     private final DatabaseCacheRepository cache = mock(DatabaseCacheRepository.class);
     private final TableCacheRepository tableCache = mock(TableCacheRepository.class);
-    private final EntityManager entities = mock(EntityManager.class);
+    private final DatabaseRepository databases = mock(DatabaseRepository.class);
+    private final TablePurgeJobRepository purgeJobs = mock(TablePurgeJobRepository.class);
     private final DatabaseReplicaService service = new DatabaseReplicaService(Mappers.getMapper(MetadataMapper.class),
-            new ReplicationPeers(ORIGIN + "," + TARGET), users, outbox, dispatcher, cache, tableCache);
+            new ReplicationPeers(ORIGIN + "," + TARGET), users, outbox, dispatcher, cache, tableCache,
+            new ReplicaTopologyGuard(databases, purgeJobs));
     private final Database database = new Database();
     private final UUID notificationId = UUID.randomUUID();
 
@@ -50,12 +53,10 @@ class DatabaseReplicaServiceUnitTest {
     void setup() throws Exception {
         ReflectionTestUtils.setField(service, "baseUrl", ORIGIN);
         ReflectionTestUtils.setField(service, "issuer", ORIGIN + "/auth/realms/dbrepo");
-        ReflectionTestUtils.setField(service, "entityManager", entities);
         database.setId(UUID.randomUUID()); database.setName("Existing database"); database.setOwnedBy("alice");
         database.setIsPublic(false); database.setIsSchemaPublic(false); database.setCreationLocation(null);
         database.setContainer(Container.builder().id(UUID.randomUUID()).image(new ContainerImage()).build());
-        when(entities.find(Database.class, database.getId(), LockModeType.PESSIMISTIC_WRITE)).thenReturn(database);
-        when(entities.find(Database.class, database.getId(), LockModeType.PESSIMISTIC_READ)).thenReturn(database);
+        when(databases.findForUpdateById(database.getId())).thenReturn(Optional.of(database));
         when(users.findByUsername("alice")).thenReturn(UserDto.builder().id(UUID.randomUUID()).username("alice").build());
         when(outbox.enqueue(any(), any(), anyString(), any(), any()))
                 .thenReturn(ReplicationNotificationOutbox.builder().id(notificationId).build());
@@ -145,7 +146,7 @@ class DatabaseReplicaServiceUnitTest {
 
         assertDoesNotThrow(() -> service.request(detached, TARGET));
 
-        verify(entities).find(Database.class, database.getId(), LockModeType.PESSIMISTIC_READ);
+        verify(databases).findForUpdateById(database.getId());
         verify(detached, never()).getReplicaUrls();
         verify(detached, never()).getTables();
         verify(outbox).enqueue(eq(ReplicationNotificationType.DATABASE_PREPARE), eq(HttpMethod.POST),
@@ -155,10 +156,47 @@ class DatabaseReplicaServiceUnitTest {
 
     @Test
     void activationRejectsDatabaseRemovedSinceEndpointLookup() {
-        when(entities.find(Database.class, database.getId(), LockModeType.PESSIMISTIC_READ)).thenReturn(null);
+        when(databases.findForUpdateById(database.getId())).thenReturn(Optional.empty());
         final var error = assertThrows(ResponseStatusException.class, () -> service.request(database, TARGET));
         assertEquals(404, error.getStatusCode().value());
         verifyNoInteractions(outbox, dispatcher);
+    }
+
+    @Test
+    void purgeExcludesRequestsAndRegistrationsBeforeAnyReplicaIsEnqueued() {
+        when(purgeJobs.hasActiveInDatabase(database.getId())).thenReturn(true);
+        assertEquals(409, assertThrows(ResponseStatusException.class,
+                () -> service.request(database, TARGET)).getStatusCode().value());
+        assertEquals(409, assertThrows(ResponseStatusException.class,
+                () -> service.register(database.getId(), TARGET, Set.of())).getStatusCode().value());
+        var locks = inOrder(databases, purgeJobs);
+        locks.verify(databases).findForUpdateById(database.getId());
+        locks.verify(purgeJobs).hasActiveInDatabase(database.getId());
+        assertTrue(database.getReplicaUrls().isEmpty());
+        verifyNoInteractions(outbox, dispatcher);
+    }
+
+    @Test
+    void completedPurgeTravelsWithoutTableCreationOrPreparation() throws Exception {
+        var gone = table("gone");
+        gone.setArchivedAt(java.time.Instant.now());
+        var live = table("live");
+        database.getTables().addAll(List.of(gone, live));
+        var job = new TablePurgeJob(database.getId(), gone.getId(), "operator", "approved removal");
+        job.authorize(17, Set.of(), Set.of());
+        job.complete(java.time.Instant.now());
+        when(purgeJobs.findByDatabaseIdAndStatusOrderByTableId(database.getId(), TablePurgeJob.Status.COMPLETED))
+                .thenReturn(List.of(job));
+        service.register(database.getId(), TARGET, Set.of(live.getId()));
+        var payload = org.mockito.ArgumentCaptor.forClass(DatabaseBootstrapDto.class);
+        verify(outbox).enqueue(eq(ReplicationNotificationType.DATABASE_BOOTSTRAP), eq(HttpMethod.POST),
+                anyString(), payload.capture(), eq(database.getId()));
+        assertEquals(List.of(live.getId()), payload.getValue().tables().stream().map(t -> t.getCreationId()).toList());
+        assertEquals(List.of(new DatabaseBootstrapDto.Tombstone(job.getOperationId(), database.getId(),
+                gone.getId(), "gone")), payload.getValue().tombstones());
+        assertTrue(gone.getReplicaUrls().isEmpty());
+        gone.setArchivedAt(null);
+        assertThrows(ResponseStatusException.class, () -> service.register(database.getId(), TARGET, Set.of(live.getId())));
     }
 
     private Table table(String name) {

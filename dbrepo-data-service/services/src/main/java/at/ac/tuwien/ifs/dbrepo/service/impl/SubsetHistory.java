@@ -34,6 +34,10 @@ public final class SubsetHistory {
         collect(db, query, views, referenced, new HashSet<>());
         TupleVersionHistory.prepare(c, null);
         for (Table table : referenced.values()) {
+            if (TablePurgeService.reserved(c, table.getId(), table.getInternalName())) {
+                throw new org.springframework.web.server.ResponseStatusException(
+                        org.springframework.http.HttpStatus.GONE, "Physical table data is permanently unavailable");
+            }
             if (hasKey(c, table)) {
                 TupleVersionHistory.prepareImported(c, table);
                 prepareDomains(c, table);

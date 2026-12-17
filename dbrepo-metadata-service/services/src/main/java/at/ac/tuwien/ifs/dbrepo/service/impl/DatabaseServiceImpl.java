@@ -24,12 +24,15 @@ import at.ac.tuwien.ifs.dbrepo.core.entity.database.table.constraints.primaryKey
 import at.ac.tuwien.ifs.dbrepo.core.entity.database.table.constraints.unique.Unique;
 import at.ac.tuwien.ifs.dbrepo.core.exception.*;
 import at.ac.tuwien.ifs.dbrepo.core.replication.ReplicationPeers;
+import at.ac.tuwien.ifs.dbrepo.core.replication.ReplicationSites;
 import at.ac.tuwien.ifs.dbrepo.core.mapper.MetadataMapper;
 import at.ac.tuwien.ifs.dbrepo.gateway.DataServiceGateway;
 import at.ac.tuwien.ifs.dbrepo.gateway.SearchServiceGateway;
 import at.ac.tuwien.ifs.dbrepo.metadata.DatabaseRepository;
 import at.ac.tuwien.ifs.dbrepo.service.DatabaseService;
+import at.ac.tuwien.ifs.dbrepo.service.PurgeBootstrapService;
 import at.ac.tuwien.ifs.dbrepo.service.ReplicationService;
+import at.ac.tuwien.ifs.dbrepo.service.ReplicaTopologyGuard;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -60,6 +63,12 @@ public class DatabaseServiceImpl implements DatabaseService {
 
     @PersistenceContext
     private EntityManager entityManager;
+
+    @Autowired
+    private ReplicaTopologyGuard replicaTopology;
+
+    @Autowired
+    private PurgeBootstrapService purgeBootstrap;
 
     @Override
     @Transactional
@@ -198,6 +207,7 @@ public class DatabaseServiceImpl implements DatabaseService {
                 .build();
         /* create in data database */
         dataServiceGateway.createDatabase(at.ac.tuwien.ifs.dbrepo.core.api.database.internal.CreateDatabaseDto.builder()
+                .purgeTombstones(creationId == null ? null : purgeBootstrap.fresh(entity, creationId))
                 .containerId(data.getCid())
                 .userId(owner.getId())
                 .username(owner.getUsername())
@@ -536,22 +546,28 @@ public class DatabaseServiceImpl implements DatabaseService {
     public Database updateReplicationUrl(UUID databaseId, DatabaseUpdateReplicationUrlDto data)
             throws DatabaseNotFoundException, SearchServiceException, SearchServiceConnectionException,
             MalformedException {
-        final Database database = findById(databaseId);
-        lockForUpdate(database);
+        final Database database = replicaTopology.lock(databaseId);
+        final String site;
+        try {
+            site = new ReplicationPeers(allowedSites).requireAllowedSite(data.getReplicaUrl());
+        } catch (IllegalArgumentException e) {
+            throw new MalformedException("Untrusted replica URL", e);
+        }
         final Optional<ReplicaLocation> replicaLocation = database.getReplicaUrls()
                 .stream()
-                .filter(location -> location.getUrl().equals(data.getReplicaUrl()))
+                .filter(location -> location.getUrl().equals(site))
                 .findFirst();
         final ReplicaLocation location;
         if (replicaLocation.isPresent()) {
             location = replicaLocation.get();
-        } else {
-            try {
-                location = ReplicaLocation.builder().url(new ReplicationPeers(allowedSites)
-                        .requireAllowedSite(data.getReplicaUrl())).build();
-            } catch (IllegalArgumentException e) {
-                throw new MalformedException("Untrusted replica URL", e);
+            if (location.getReplicaDatabaseId() != null && !location.getReplicaDatabaseId().equals(data.getReplicaDatabaseId())) {
+                throw new MalformedException("Cannot replace an established replica database identity");
             }
+        } else {
+            if (!ReplicationSites.isReplica(database.getCreationLocation(), baseUrl)) {
+                throw new MalformedException("Replica site must be registered on the primary before mapping its identity");
+            }
+            location = ReplicaLocation.builder().url(site).build();
             database.getReplicaUrls().add(location);
         }
         location.setReplicaDatabaseId(data.getReplicaDatabaseId());

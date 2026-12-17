@@ -4,6 +4,7 @@ public enum ReplicationOutboxOperationType {
     DATABASE_PREPARE,
     SUBSET_BACKFILL,
     DATABASE_CREATE,
+    TOMBSTONE_INSTALL,
     DATABASE_REPLICA_SYNC,
     TABLE_CREATE,
     TABLE_DELETE,

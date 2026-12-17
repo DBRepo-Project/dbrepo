@@ -25,6 +25,7 @@ import at.ac.tuwien.ifs.dbrepo.metadata.DatabaseRepository;
 import at.ac.tuwien.ifs.dbrepo.metadata.TableRepository;
 import at.ac.tuwien.ifs.dbrepo.service.TableService;
 import at.ac.tuwien.ifs.dbrepo.service.ReplicationService;
+import at.ac.tuwien.ifs.dbrepo.service.ReplicaTopologyGuard;
 import at.ac.tuwien.ifs.dbrepo.utils.AuthUtil;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -32,9 +33,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import at.ac.tuwien.ifs.dbrepo.core.replication.ReplicationPeers;
-import jakarta.persistence.EntityManager;
-import jakarta.persistence.LockModeType;
-import jakarta.persistence.PersistenceContext;
+import at.ac.tuwien.ifs.dbrepo.core.replication.ReplicationSites;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
@@ -54,8 +53,8 @@ public class TableServiceImpl implements TableService {
     @Value("${dbrepo.replication.allowedSites:}")
     private String allowedSites;
 
-    @PersistenceContext
-    private EntityManager entityManager;
+    @Autowired
+    private ReplicaTopologyGuard replicaTopology;
 
     private final RabbitConfig rabbitConfig;
     private final MetadataMapper metadataMapper;
@@ -194,6 +193,7 @@ public class TableServiceImpl implements TableService {
             }
         }
         if (creationId != null) {
+            replicaTopology.requireTableCreateAllowed(database.getId(), creationId, table.getInternalName());
             final UUID localId = replicationService.reserveCreation("TABLE", database.getId(), data.getCreationLocation(),
                     creationId, table.getInternalName(), data);
             final Table existing = replicationService.findCreated(Table.class, localId);
@@ -222,6 +222,11 @@ public class TableServiceImpl implements TableService {
         searchServiceGateway.update(entity);
         log.info("Created table with id {}", optional.get().getId());
         return optional.get();
+    }
+
+    @Override
+    public void requireReplicatedTableAvailable(UUID databaseId, UUID sourceTableId, String internalName) {
+        replicaTopology.requireTableCreateAllowed(databaseId, sourceTableId, internalName);
     }
 
     private List<ReplicaTableLocation> replicaTableLocations(Database database, CreateTableDto data, UUID creationId) {
@@ -367,38 +372,41 @@ public class TableServiceImpl implements TableService {
 
     @Override
     @Transactional
-    public Table updateReplicationUrl(UUID tableId, TableUpdateReplicationUrlDto data) throws TableNotFoundException,
+    public Table updateReplicationUrl(UUID databaseId, UUID tableId, TableUpdateReplicationUrlDto data) throws TableNotFoundException,
             SearchServiceException, SearchServiceConnectionException, DatabaseNotFoundException,
             MalformedException {
-        final Optional<Table> table = tableRepository.findById(tableId);
-        if (table.isEmpty()) {
-            log.error("Failed to find table with id {}", tableId);
-            throw new TableNotFoundException("Failed to find table with id " + tableId);
+        final Database database = replicaTopology.lock(databaseId);
+        final Table table = findById(database, tableId);
+        final String site;
+        try {
+            site = new ReplicationPeers(allowedSites).requireAllowedSite(data.getReplicaUrl());
+        } catch (IllegalArgumentException e) {
+            throw new MalformedException("Untrusted replica URL", e);
         }
-        entityManager.refresh(table.get().getDatabase(), LockModeType.PESSIMISTIC_WRITE);
-        final Optional<ReplicaTableLocation> replicaLocation = table.get().getReplicaUrls()
+        final Optional<ReplicaTableLocation> replicaLocation = table.getReplicaUrls()
                 .stream()
-                .filter(location -> location.getUrl().equals(data.getReplicaUrl()))
+                .filter(location -> location.getUrl().equals(site))
                 .findFirst();
         final ReplicaTableLocation location;
         if (replicaLocation.isPresent()) {
             location = replicaLocation.get();
-        } else {
-            try {
-                location = ReplicaTableLocation.builder().url(new ReplicationPeers(allowedSites)
-                        .requireAllowedSite(data.getReplicaUrl())).build();
-            } catch (IllegalArgumentException e) {
-                throw new MalformedException("Untrusted replica URL", e);
+            if (location.getReplicaTableId() != null && !location.getReplicaTableId().equals(data.getReplicaTableId())) {
+                throw new MalformedException("Cannot replace an established replica table identity");
             }
-            table.get().getReplicaUrls().add(location);
+        } else {
+            if (!ReplicationSites.isReplica(database.getCreationLocation(), baseUrl)) {
+                throw new MalformedException("Replica site must be registered on the primary before mapping its identity");
+            }
+            location = ReplicaTableLocation.builder().url(site).build();
+            table.getReplicaUrls().add(location);
         }
         location.setReplicaTableId(data.getReplicaTableId());
-        final Database database = databaseRepository.save(table.get().getDatabase());
+        databaseRepository.save(database);
         databaseCacheRepository.deleteById(database.getId());
         tableCacheRepository.deleteById(tableId);
         searchServiceGateway.update(database);
         log.info("Updated replica table id for table {}", tableId);
-        return table.get();
+        return table;
     }
 
     @Override

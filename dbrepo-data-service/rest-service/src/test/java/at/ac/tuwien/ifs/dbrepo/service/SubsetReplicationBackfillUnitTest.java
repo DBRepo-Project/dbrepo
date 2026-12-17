@@ -54,6 +54,9 @@ class SubsetReplicationBackfillUnitTest {
         when(pool.getConnection()).thenReturn(connection);
         when(connection.createStatement()).thenReturn(ddl);
         when(connection.prepareStatement(anyString())).thenReturn(insert);
+        final var inventory = mock(PreparedStatement.class);
+        when(connection.prepareStatement(startsWith("SELECT 1 FROM information_schema.TABLES"))).thenReturn(inventory);
+        when(inventory.executeQuery()).thenReturn(mock(java.sql.ResultSet.class));
         when(insert.executeUpdate()).thenThrow(new SQLException("outbox unavailable"));
         assertThrows(SQLException.class, () -> service.backfill(database, "https://B.example:443/"));
         verify(insert).setString(1, B);

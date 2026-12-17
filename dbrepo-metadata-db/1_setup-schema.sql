@@ -367,6 +367,7 @@ CREATE TABLE IF NOT EXISTS `mdb_identifiers`
     result_number     BIGINT,
     doi               VARCHAR(255),
     datacite_repository VARCHAR(255),
+    data_unavailable_at TIMESTAMP(6) NULL,
     created           TIMESTAMP                                    NOT NULL DEFAULT NOW(),
     owned_by          VARCHAR(255)                                 NOT NULL,
     last_modified     TIMESTAMP,
@@ -652,5 +653,56 @@ CREATE TABLE IF NOT EXISTS mdb_replication_creations (
     payload_hash VARCHAR(64) NOT NULL,
     PRIMARY KEY (id),
     UNIQUE KEY uq_replication_creation_name (kind, parent_id, physical_name)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS mdb_table_purge_jobs (
+    table_id        VARCHAR(36)   NOT NULL,
+    database_id     VARCHAR(36)   NOT NULL,
+    operation_id    VARCHAR(36)   NOT NULL,
+    physical_id     BIGINT,
+    coordinator_site VARCHAR(512),
+    physical_name VARCHAR(64),
+    origin_database_id VARCHAR(36),
+    origin_table_id VARCHAR(36),
+    requested_by    VARCHAR(255)  NOT NULL,
+    reason          VARCHAR(2048) NOT NULL,
+    requested_at    TIMESTAMP(6)  NOT NULL,
+    completed_at    TIMESTAMP(6)  NULL,
+    next_attempt_at TIMESTAMP(6)  NULL,
+    last_error      VARCHAR(255),
+    attempts        INT           NOT NULL DEFAULT 0,
+    status          VARCHAR(32)   NOT NULL,
+    PRIMARY KEY (table_id),
+    UNIQUE KEY uq_table_purge_operation (operation_id),
+    INDEX idx_table_purge_due (next_attempt_at),
+    INDEX idx_table_purge_database (database_id)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS mdb_table_purge_subsets (
+    table_id VARCHAR(36) NOT NULL,
+    subset_id VARCHAR(36) NOT NULL,
+    PRIMARY KEY (table_id, subset_id),
+    FOREIGN KEY (table_id) REFERENCES mdb_table_purge_jobs (table_id)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS mdb_table_purge_identifiers (
+    table_id VARCHAR(36) NOT NULL,
+    identifier_id VARCHAR(36) NOT NULL,
+    PRIMARY KEY (table_id, identifier_id),
+    FOREIGN KEY (table_id) REFERENCES mdb_table_purge_jobs (table_id)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS mdb_table_purge_sites (
+    table_id         VARCHAR(36) NOT NULL,
+    position_no      INT NOT NULL,
+    site_url         VARCHAR(512) NOT NULL,
+    site_database_id VARCHAR(36) NOT NULL,
+    site_table_id    VARCHAR(36) NOT NULL,
+    phase            VARCHAR(32) NOT NULL,
+    acknowledged_at  TIMESTAMP(6) NULL,
+    detail           VARCHAR(255),
+    PRIMARY KEY (table_id, position_no),
+    UNIQUE KEY uq_table_purge_site (table_id, site_url),
+    FOREIGN KEY (table_id) REFERENCES mdb_table_purge_jobs (table_id)
 ) ENGINE=InnoDB;
 COMMIT;

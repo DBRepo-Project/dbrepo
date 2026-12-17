@@ -23,10 +23,12 @@ import java.util.Map;
 @Configuration
 public class ReplicationTransportConfig {
     @Bean
-    public ReplicationTransportRoutes transportRoutes(ObjectMapper mapper, FileReplicationOutboxService outbox,
+    public ReplicationTransportRoutes transportRoutes(ObjectMapper mapper, FileReplicationOutboxService outbox, ReplicationAmqp amqp,
             @Value("${dbrepo.replication.outbox.path}") String path) throws IOException {
         outbox.initialize();
-        return new ReplicationTransportRoutes(mapper, Path.of(path + ".transports.json"));
+        var routes = new ReplicationTransportRoutes(mapper, Path.of(path + ".transports.json"));
+        if (amqp.hasBrokerQueues()) routes.recordBrokerHistory();
+        return routes;
     }
 
     @Bean(destroyMethod = "close")

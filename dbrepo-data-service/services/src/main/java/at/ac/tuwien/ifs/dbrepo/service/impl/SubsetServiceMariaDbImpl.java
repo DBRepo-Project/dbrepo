@@ -258,7 +258,7 @@ public class SubsetServiceMariaDbImpl extends DataConnector implements SubsetSer
         final UUID queryId;
         final ComboPooledDataSource dataSource = getDataSource(database);
         final Connection connection = dataSource.getConnection();
-        try {
+        try (var guard = useInventory(database, null, null)) {
             /* insert query into query store */
             subsetReplication.prepare(connection, database, null);
             final var execution = SubsetHistory.capture(connection, database, subsetReplication.localSite(), query, timestamp);
@@ -304,7 +304,8 @@ public class SubsetServiceMariaDbImpl extends DataConnector implements SubsetSer
     public void persist(Database database, UUID subsetId, Boolean persist) throws SQLException,
             QueryStorePersistException {
         final ComboPooledDataSource dataSource = getDataSource(database);
-        try (Connection connection = dataSource.getConnection()) {
+        try (var guard = useInventory(database, null, null); Connection connection = dataSource.getConnection()) {
+            TablePurgeService.requireSubsetAvailable(connection, subsetId);
             subsetReplication.prepare(connection, database, null);
             connection.setAutoCommit(false);
             try {
@@ -344,17 +345,18 @@ public class SubsetServiceMariaDbImpl extends DataConnector implements SubsetSer
 
     @Override
     public String executionQuery(Database database, Subset subset) throws SQLException {
-        // Pre-replication subsets can still use their original native history, but only on the local primary.
-        if (subset.getExecutionContext() == null && subset.getCreationLocation() == null
-                && Long.valueOf(0).equals(subset.getReplicationRevision())
-                && database.getId().equals(subset.getDatabaseId())
-                && !ReplicationSites.isReplica(database.getCreationLocation(), subsetReplication.localSite())
-                && (subset.getResultHash() == null || !subset.getResultHash().startsWith("v2:"))
-                && subset.getQueryNormalized() != null && !subset.getQueryNormalized().isBlank()) {
-            return subset.getQueryNormalized();
-        }
         final var pool = getDataSource(database);
-        try (Connection c = pool.getConnection()) {
+        try (var guard = useInventory(database, null, null); Connection c = pool.getConnection()) {
+            TablePurgeService.requireSubsetAvailable(c, subset.getId());
+            // Pre-replication subsets can still use their original native history, but only on the local primary.
+            if (subset.getExecutionContext() == null && subset.getCreationLocation() == null
+                    && Long.valueOf(0).equals(subset.getReplicationRevision())
+                    && database.getId().equals(subset.getDatabaseId())
+                    && !ReplicationSites.isReplica(database.getCreationLocation(), subsetReplication.localSite())
+                    && (subset.getResultHash() == null || !subset.getResultHash().startsWith("v2:"))
+                    && subset.getQueryNormalized() != null && !subset.getQueryNormalized().isBlank()) {
+                return subset.getQueryNormalized();
+            }
             return SubsetHistory.replay(c, database, subset.getCreationLocation(), subset.getExecution(),
                     subset.getExecutionContext(), subset.getQuery(), subsetReplication.localSite());
         } finally { pool.close(); }

@@ -14,6 +14,7 @@ import at.ac.tuwien.ifs.dbrepo.core.api.database.table.TupleWithTimestampsDto;
 import at.ac.tuwien.ifs.dbrepo.core.api.replication.DataReplicationDto;
 import at.ac.tuwien.ifs.dbrepo.core.api.replication.DatabaseNotificationDto;
 import at.ac.tuwien.ifs.dbrepo.core.api.replication.DatabaseBootstrapDto;
+import at.ac.tuwien.ifs.dbrepo.core.api.replication.PurgeBootstrapReceiptDto;
 import at.ac.tuwien.ifs.dbrepo.core.replication.ReplicationPeers;
 import at.ac.tuwien.ifs.dbrepo.core.api.replication.TableDeleteNotificationDto;
 import at.ac.tuwien.ifs.dbrepo.core.api.replication.TableNotificationDto;
@@ -65,6 +66,9 @@ public class ReplicationServiceImpl implements ReplicationService {
     private final ObjectMapper objectMapper;
     private final ReplicationOutboxService outboxService;
     private final HistorySnapshotTransfer snapshots;
+    private final java.util.concurrent.locks.ReentrantReadWriteLock deliveryGate =
+            new java.util.concurrent.locks.ReentrantReadWriteLock(true);
+    private final Set<UUID> retrying = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     @Value("${dbrepo.baseUrl:http://localhost}")
     private String baseUrl;
@@ -93,11 +97,46 @@ public class ReplicationServiceImpl implements ReplicationService {
         this.externalReplicationRestTemplate = externalReplicationRestTemplate;
         this.objectMapper = objectMapper;
         this.outboxService = outboxService;
-        this.snapshots = new HistorySnapshotTransfer(dataServiceRestTemplate, externalReplicationRestTemplate);
+        this.snapshots = new HistorySnapshotTransfer(dataServiceRestTemplate, externalReplicationRestTemplate, outboxService);
+    }
+
+    @Override
+    public void withDeliveryBarrier(Runnable transition) {
+        var lock = deliveryGate.writeLock();
+        lock.lock();
+        try {
+            transition.run();
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    @Override
+    public <T> T duringDelivery(java.util.function.Supplier<T> action) {
+        var lock = deliveryGate.readLock();
+        // A metadata registration may call back into bootstrap on a different HTTP thread.
+        // Return a retryable result to such calls while a writer drains existing deliveries.
+        try {
+            if (!lock.tryLock(0, java.util.concurrent.TimeUnit.NANOSECONDS))
+                throw new org.springframework.web.server.ResponseStatusException(
+                        org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE, "Replication purge barrier is draining");
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("Replication delivery interrupted", interrupted);
+        }
+        try {
+            return action.get();
+        } finally {
+            lock.unlock();
+        }
     }
 
     @Override
     public UUID prepareDatabase(UUID databaseId, String targetSite) {
+        return duringDelivery(() -> prepareDatabaseWhileActive(databaseId, targetSite));
+    }
+
+    private UUID prepareDatabaseWhileActive(UUID databaseId, String targetSite) {
         final String target = bootstrapTarget(targetSite);
         requirePrimaryDatabase(fetchDatabase(databaseId));
         final UUID requestId = DatabaseBootstrapDto.idFor(databaseId, target);
@@ -109,6 +148,10 @@ public class ReplicationServiceImpl implements ReplicationService {
 
     @Override
     public List<UUID> bootstrapDatabase(DatabaseBootstrapDto request) {
+        return duringDelivery(() -> bootstrapDatabaseWhileActive(request));
+    }
+
+    private List<UUID> bootstrapDatabaseWhileActive(DatabaseBootstrapDto request) {
         final String target = bootstrapTarget(request.targetSite());
         final UUID databaseId = request.database().getCreationId();
         if (!DatabaseBootstrapDto.idFor(databaseId, target).equals(request.requestId())) {
@@ -118,14 +161,34 @@ public class ReplicationServiceImpl implements ReplicationService {
                 || request.views().stream().map(ViewNotificationDto::getCreationId).distinct().count() != request.views().size()) {
             throw new IllegalArgumentException("Bootstrap contains duplicate table or view IDs");
         }
-        requirePrimaryDatabase(fetchDatabase(databaseId));
+        Set<UUID> purged = new LinkedHashSet<>();
+        for (var t : request.tombstones()) {
+            if (!databaseId.equals(t.sourceDatabaseId()) || !purged.add(t.sourceTableId())) {
+                throw new IllegalArgumentException("Invalid bootstrap tombstone identity");
+            }
+        }
+        if (request.tables().stream().anyMatch(t -> purged.contains(t.getCreationId()))) {
+            throw new IllegalArgumentException("Bootstrap includes purged tables");
+        }
+        final DatabaseDto source = !purged.isEmpty() && !request.views().isEmpty()
+                ? viewCatalog(databaseId) : fetchDatabase(databaseId);
+        requirePrimaryDatabase(source);
+        if (!purged.isEmpty()) request.views().forEach(view -> requireCurrentView(source, view));
+        requireFencesInManifest(databaseId, request.tombstones());
         final List<ReplicationOutboxEntry> jobs = new ArrayList<>();
         final UUID preparation = bootstrapJob(DatabaseBootstrapDto.idFor(databaseId, target), target,
                 ReplicationOutboxOperationType.DATABASE_PREPARE, databaseId, null, null, List.of(), null).getId();
         final ReplicationOutboxEntry database = bootstrapJob(request.requestId(), target,
-                ReplicationOutboxOperationType.DATABASE_CREATE, databaseId, null, request.database(), List.of(preparation), null);
+                ReplicationOutboxOperationType.DATABASE_CREATE, databaseId, null, request.database().toBuilder().purgeTombstones(request.tombstones()).build(),
+                List.of(preparation), null);
         jobs.add(database);
         UUID dependency = database.getId();
+        for (var tombstone : request.tombstones()) {
+            final var job = bootstrapJob(request.requestId(), target, ReplicationOutboxOperationType.TOMBSTONE_INSTALL,
+                    databaseId, null, tombstone, List.of(dependency), tombstone.sourceTableId());
+            jobs.add(job);
+            dependency = job.getId();
+        }
         for (TableNotificationDto table : request.tables()) {
             if (!databaseId.equals(table.getDatabaseId())) throw new IllegalArgumentException("Bootstrap table database mismatch");
             final var job = bootstrapJob(request.requestId(), target, ReplicationOutboxOperationType.TABLE_CREATE,
@@ -154,6 +217,26 @@ public class ReplicationServiceImpl implements ReplicationService {
         return jobs.stream().map(ReplicationOutboxEntry::getId).toList();
     }
 
+    private void requireFencesInManifest(UUID database, List<DatabaseBootstrapDto.Tombstone> manifest) {
+        for (var fence : outboxService.purgeFences()) {
+            if (!database.equals(fence.databaseId())) continue;
+            if (!fence.committed() || manifest == null || manifest.stream().noneMatch(t ->
+                    database.equals(t.sourceDatabaseId()) && fence.tableId().equals(t.sourceTableId())
+                            && fence.operationId().equals(t.operationId()))) {
+                throw new IllegalStateException("Database bootstrap is missing a durable purge commitment");
+            }
+        }
+    }
+
+    private void requireCapablePeer(DatabaseNotificationDto notification, String target) {
+        if (notification.getPurgeTombstones() == null || notification.getPurgeTombstones().isEmpty()) return;
+        var capability = externalReplicationRestTemplate.getForEntity(
+                target + "/api/v1/database/purge-bootstrap-capability", Integer.class);
+        if (capability.getStatusCode().value() != 200 || !Integer.valueOf(1).equals(capability.getBody())) {
+            throw new IllegalStateException("Target cannot install purge tombstones during database creation");
+        }
+    }
+
     private String bootstrapTarget(String url) {
         final String target = new ReplicationPeers(allowedSites).requireAllowedSite(url);
         if (isLocalSite(target)) throw new IllegalArgumentException("Cannot replicate a database to its source site");
@@ -179,12 +262,17 @@ public class ReplicationServiceImpl implements ReplicationService {
 
     @Override
     public int replicateDatabase(DatabaseNotificationDto notification) {
+        return duringDelivery(() -> replicateDatabaseWhileActive(notification));
+    }
+
+    private int replicateDatabaseWhileActive(DatabaseNotificationDto notification) {
         if (notification == null || notification.getCreateDatabaseDto() == null
                 || notification.getCreateDatabaseDto().getReplicaUrls() == null
                 || notification.getCreateDatabaseDto().getReplicaUrls().isEmpty()) {
             log.info("Skip database replication: missing replica URLs");
             return 0;
         }
+        requireFencesInManifest(notification.getCreationId(), notification.getPurgeTombstones());
         final Map<String, UUID> siteDatabaseIds = new HashMap<>();
         siteDatabaseIds.put(normalizedBaseUrl(), notification.getCreationId());
         for (String replicaUrl : notification.getCreateDatabaseDto().getReplicaUrls()) {
@@ -192,6 +280,7 @@ public class ReplicationServiceImpl implements ReplicationService {
                 continue;
             }
             try {
+                requireCapablePeer(notification, site(replicaUrl));
                 final String path = site(replicaUrl) + "/api/v1/database/replicate";
                 final ResponseEntity<DatabaseBriefDto> response = externalReplicationRestTemplate.exchange(path,
                         HttpMethod.POST, new HttpEntity<>(notification), DatabaseBriefDto.class);
@@ -217,10 +306,25 @@ public class ReplicationServiceImpl implements ReplicationService {
 
     @Override
     public int replicateTable(TableNotificationDto notification) {
+        return duringDelivery(() -> replicateTableWhileActive(notification));
+    }
+
+    private int replicateTableWhileActive(TableNotificationDto notification) {
         if (notification == null || notification.getCreateTableDto() == null
                 || notification.getReplicas() == null || notification.getReplicas().isEmpty()) {
             log.info("Skip table replication: missing replica locations");
             return 0;
+        }
+        requireTableIdentity(notification.getDatabaseId(), notification.getCreationId());
+        if (outboxService.isPurgeFenced(notification.getDatabaseId(), notification.getCreationId())) return 0;
+        var constraints = notification.getCreateTableDto().getConstraints();
+        if (constraints != null && constraints.getForeignKeys() != null && !constraints.getForeignKeys().isEmpty()) {
+            for (var fence : outboxService.purgeFences()) {
+                if (fence.databaseId().equals(notification.getDatabaseId()) && constraints.getForeignKeys().stream()
+                        .anyMatch(key -> key == null || at.ac.tuwien.ifs.dbrepo.service.outbox.ReplicationPurgeFence
+                                .coversForeignKey(fence.internalName(), key.getReferencedTable())))
+                    throw new IllegalStateException("Table replication has a foreign key to a purge-fenced table");
+            }
         }
         final Map<String, UUID> siteDatabaseIds = new HashMap<>();
         final Map<String, UUID> siteTableIds = new HashMap<>();
@@ -267,11 +371,17 @@ public class ReplicationServiceImpl implements ReplicationService {
 
     @Override
     public int replicateTableDelete(TableDeleteNotificationDto notification) {
+        return duringDelivery(() -> replicateTableDeleteWhileActive(notification));
+    }
+
+    private int replicateTableDeleteWhileActive(TableDeleteNotificationDto notification) {
         if (notification == null || notification.getDatabaseReplicaIds() == null
                 || notification.getTableReplicaIds() == null) {
             log.info("Skip table deletion replication: missing replica mappings");
             return 0;
         }
+        requireTableIdentity(notification.getDatabaseId(), notification.getTableId());
+        if (outboxService.isPurgeFenced(notification.getDatabaseId(), notification.getTableId())) return 0;
         int successful = 0;
         for (Map.Entry<String, UUID> tableReplica : notification.getTableReplicaIds().entrySet()) {
             final String targetSiteUrl = site(tableReplica.getKey());
@@ -302,11 +412,16 @@ public class ReplicationServiceImpl implements ReplicationService {
 
     @Override
     public int replicateView(ViewNotificationDto notification) {
+        return duringDelivery(() -> replicateViewWhileActive(notification));
+    }
+
+    private int replicateViewWhileActive(ViewNotificationDto notification) {
         if (notification == null || notification.getViewDto() == null
                 || notification.getReplicas() == null || notification.getReplicas().isEmpty()) {
             log.info("Skip view replication: missing replica locations");
             return 0;
         }
+        final DatabaseDto source = catalogAfterPurge(notification);
         int successful = 0;
         for (ReplicaLocation replica : notification.getReplicas()) {
             if (replica == null || replica.getUrl() == null
@@ -322,7 +437,7 @@ public class ReplicationServiceImpl implements ReplicationService {
             try {
                 final String path = site(replica.getUrl()) + "/api/v1/database/" + replica.getReplicaDatabaseId()
                         + "/view/replicate";
-                final ResponseEntity<ViewBriefDto> response = sendView(path, notification);
+                final ResponseEntity<ViewBriefDto> response = sendView(path, notification, source);
                 if (response.getStatusCode().is2xxSuccessful()) {
                     successful++;
                 } else {
@@ -344,16 +459,22 @@ public class ReplicationServiceImpl implements ReplicationService {
 
     @Override
     public int replicateData(DataReplicationDto request, HttpMethod method) {
+        return duringDelivery(() -> replicateDataWhileActive(request, method));
+    }
+
+    private int replicateDataWhileActive(DataReplicationDto request, HttpMethod method) {
         if (request == null || request.getDatabase() == null || request.getTable() == null
                 || request.getTuple() == null || request.getTuple().getReplicationKey() == null) {
             throw new IllegalArgumentException("Tuple replication requires database, table and tuple identity");
         }
+        requireTableIdentity(request.getDatabase().getId(), request.getTable().getId());
+        if (outboxService.isPurgeFenced(request.getDatabase().getId(), request.getTable().getId())) return 0;
         if (request.getDatabase().getCreationLocation() == null) {
             request.getDatabase().setCreationLocation(normalizedBaseUrl());
         }
         // A target may have been added since the transaction captured this event's metadata.
-        request.setDatabase(fetchDatabase(request.getDatabase().getId()));
-        request.setTable(fetchTable(request.getDatabase().getId(), request.getTable().getId()));
+        setEventOrigin(request, fetchDatabase(request.getDatabase().getId()),
+                fetchTable(request.getDatabase().getId(), request.getTable().getId()));
         final List<TupleReplicationTimestampDto> timestamps = new ArrayList<>();
         int successful = 0;
         for (String replicaUrl : targetSites(request)) {
@@ -399,6 +520,10 @@ public class ReplicationServiceImpl implements ReplicationService {
 
     @Override
     public DatabaseSynchronisationResult synchroniseDatabase(UUID databaseId, int pageSize) {
+        return duringDelivery(() -> synchroniseDatabaseWhileActive(databaseId, pageSize));
+    }
+
+    private DatabaseSynchronisationResult synchroniseDatabaseWhileActive(UUID databaseId, int pageSize) {
         requirePositivePageSize(pageSize);
         final DatabaseDto database = fetchDatabase(databaseId);
         requirePrimaryDatabase(database);
@@ -414,6 +539,7 @@ public class ReplicationServiceImpl implements ReplicationService {
                     || table.getReplicaUrls().isEmpty()) {
                 continue;
             }
+            if (outboxService.isPurgeFenced(databaseId, table.getId())) continue;
             tableCount++;
             final DataSynchronisationResult tableResult = synchroniseData(database, table, pageSize);
             jobs.addAll(tableResult.jobs());
@@ -424,7 +550,12 @@ public class ReplicationServiceImpl implements ReplicationService {
 
     @Override
     public DataSynchronisationResult synchroniseData(UUID databaseId, UUID tableId, int pageSize) {
+        return duringDelivery(() -> synchroniseDataWhileActive(databaseId, tableId, pageSize));
+    }
+
+    private DataSynchronisationResult synchroniseDataWhileActive(UUID databaseId, UUID tableId, int pageSize) {
         requirePositivePageSize(pageSize);
+        if (outboxService.isPurgeFenced(databaseId, tableId)) return new DataSynchronisationResult(List.of());
         final DatabaseDto database = fetchDatabase(databaseId);
         requirePrimaryDatabase(database);
         final TableDto table = fetchTable(databaseId, tableId);
@@ -479,13 +610,23 @@ public class ReplicationServiceImpl implements ReplicationService {
 
     @Override
     public boolean retryOutboxEntry(UUID id) {
+        if (!retrying.add(id)) return false;
+        try {
+            return duringDelivery(() -> retryOutboxEntryWhileActive(id));
+        } finally {
+            retrying.remove(id);
+        }
+    }
+
+    private boolean retryOutboxEntryWhileActive(UUID id) {
         final ReplicationOutboxEntry entry = outboxService.findById(id).orElse(null);
-        if (entry == null || entry.getStatus() == ReplicationOutboxStatus.CANCELLED) {
+        if (entry == null || entry.getPurgeOperationId() != null || entry.getStatus() == ReplicationOutboxStatus.CANCELLED) {
             return false;
         }
         if (ReplicationOutboxStatus.SUCCEEDED.equals(entry.getStatus())) {
             return true;
         }
+        if (entry.getLocalTableId() == null && outboxService.hasPreparedPurge(entry.getLocalDatabaseId())) return false;
         try {
             retry(entry);
             outboxService.markSucceeded(entry.getId());
@@ -518,6 +659,7 @@ public class ReplicationServiceImpl implements ReplicationService {
             case DATABASE_PREPARE -> dataServiceRestTemplate.postForEntity(UriComponentsBuilder
                     .fromPath("/api/v1/database/" + entry.getLocalDatabaseId() + "/replication/activate")
                     .queryParam("targetSite", bootstrapTarget(entry.getTargetSiteUrl())).build().toUriString(), null, Void.class);
+            case TOMBSTONE_INSTALL -> confirmTombstone(entry);
             case SUBSET_BACKFILL -> dataServiceRestTemplate.postForEntity(UriComponentsBuilder
                     .fromPath("/api/v1/database/" + entry.getLocalDatabaseId() + "/subset/replication-backfill")
                     .queryParam("targetSite", bootstrapTarget(entry.getTargetSiteUrl())).build().toUriString(), null, Void.class);
@@ -531,6 +673,18 @@ public class ReplicationServiceImpl implements ReplicationService {
             case TIMESTAMP_SYNC -> retryTimestampSync(entry);
             case HISTORY_SYNC -> retryHistorySnapshot(entry);
             default -> throw new IllegalArgumentException("Unsupported outbox operation " + entry.getOperationType());
+        }
+    }
+
+    private void confirmTombstone(ReplicationOutboxEntry entry) throws JsonProcessingException {
+        var t = readPayload(entry, DatabaseBootstrapDto.Tombstone.class);
+        UUID targetDb = resolveDatabaseId(entry);
+        String target = bootstrapTarget(entry.getTargetSiteUrl());
+        var expected = new PurgeBootstrapReceiptDto(t.operationId(), entry.getLocalDatabaseId(), t.sourceTableId(), target, targetDb);
+        var response = externalReplicationRestTemplate.postForEntity(target + "/api/v1/database/{db}/purge-bootstrap/{table}",
+                t, PurgeBootstrapReceiptDto.class, targetDb, t.sourceTableId());
+        if (response.getStatusCode().value() != 200 || !expected.equals(response.getBody())) {
+            throw new IllegalStateException("Target did not confirm the requested purge tombstone");
         }
     }
 
@@ -558,8 +712,7 @@ public class ReplicationServiceImpl implements ReplicationService {
                     }
                 }, event -> {
                     final DataReplicationDto payload = event.payload();
-                    payload.setDatabase(database);
-                    payload.setTable(table);
+                    setEventOrigin(payload, database, table);
                     final HttpMethod method = HttpMethod.valueOf(event.method());
                     if (!HttpMethod.POST.equals(method) && !HttpMethod.PUT.equals(method) && !HttpMethod.DELETE.equals(method)) {
                         throw new IllegalArgumentException("Unsupported source journal operation");
@@ -577,6 +730,8 @@ public class ReplicationServiceImpl implements ReplicationService {
 
     private void retryDatabaseCreate(ReplicationOutboxEntry entry) throws JsonProcessingException {
         final DatabaseNotificationDto notification = readPayload(entry, DatabaseNotificationDto.class);
+        requireFencesInManifest(entry.getLocalDatabaseId(), notification.getPurgeTombstones());
+        requireCapablePeer(notification, site(entry.getTargetSiteUrl()));
         final String path = site(entry.getTargetSiteUrl()) + "/api/v1/database/replicate";
         final ResponseEntity<DatabaseBriefDto> response = externalReplicationRestTemplate.exchange(path,
                 HttpMethod.POST, new HttpEntity<>(notification), DatabaseBriefDto.class);
@@ -634,12 +789,41 @@ public class ReplicationServiceImpl implements ReplicationService {
         final ViewNotificationDto notification = readPayload(entry, ViewNotificationDto.class);
         final String path = site(entry.getTargetSiteUrl()) + "/api/v1/database/" + resolveDatabaseId(entry)
                 + "/view/replicate";
-        final ResponseEntity<ViewBriefDto> response = sendView(path, notification);
+        final ResponseEntity<ViewBriefDto> response = sendView(path, notification, catalogAfterPurge(notification));
         requireBody(response, "view replication retry");
     }
 
-    private ResponseEntity<ViewBriefDto> sendView(String path, ViewNotificationDto notification) {
-        final DatabaseDto source = fetchDatabase(notification.getDatabaseId());
+    private DatabaseDto viewCatalog(UUID id) {
+        return requireBody(metadataServiceRestTemplate.exchange("/api/v1/database/" + id + "?include_archived=true",
+                HttpMethod.GET, HttpEntity.EMPTY, DatabaseDto.class), "view catalog");
+    }
+
+    private DatabaseDto catalogAfterPurge(ViewNotificationDto notification) {
+        final UUID id = notification.getDatabaseId();
+        var fences = outboxService.purgeFences().stream().filter(f -> f.databaseId().equals(id)).toList();
+        if (fences.isEmpty()) return null;
+        if (fences.stream().anyMatch(f -> !f.committed())) {
+            throw new IllegalStateException("View replication is paused during table purge");
+        }
+        final var source = viewCatalog(id);
+        requireCurrentView(source, notification);
+        return source;
+    }
+
+    // Purge preflight requires an empty view catalog. Only a definition present after commit can be sent.
+    private static void requireCurrentView(DatabaseDto source, ViewNotificationDto notification) {
+        final var view = notification.getViewDto();
+        if (view == null || view.getQuery() == null || view.getQuery().isBlank() || view.getId() == null
+                || !view.getId().equals(notification.getCreationId()) || !source.getId().equals(notification.getDatabaseId())
+                || source.getViews() == null || source.getViews().stream().noneMatch(current ->
+                view.getId().equals(current.getId()) && view.getQuery().equals(current.getQuery())
+                        && java.util.Objects.equals(view.getArchivedAt(), current.getArchivedAt()))) {
+            throw new IllegalStateException("View does not match the current source catalog after purge");
+        }
+    }
+
+    private ResponseEntity<ViewBriefDto> sendView(String path, ViewNotificationDto notification, DatabaseDto catalog) {
+        final var source = catalog == null ? fetchDatabase(notification.getDatabaseId()) : catalog;
         // Resolve source-qualified names through the receiver connection's local database.
         // Copy the payload: retained retry events must keep their original SQL and identity.
         final var view = notification.getViewDto().toBuilder()
@@ -660,6 +844,7 @@ public class ReplicationServiceImpl implements ReplicationService {
         final HttpMethod method = HttpMethod.valueOf(entry.getHttpMethod());
         final UUID remoteDatabaseId = resolveDatabaseId(entry);
         final UUID remoteTableId = resolveTableId(entry);
+        setEventOrigin(request, request.getDatabase(), request.getTable());
         request.getDatabase().setReplicaUrls(new HashMap<>(databaseReplicaIds(entry.getLocalDatabaseId())));
         request.getTable().setReplicaUrls(new HashMap<>(tableReplicaIds(entry.getLocalDatabaseId(), entry.getLocalTableId())));
         request.getDatabase().getReplicaUrls().put(site(entry.getTargetSiteUrl()), remoteDatabaseId);
@@ -701,6 +886,18 @@ public class ReplicationServiceImpl implements ReplicationService {
         final ResponseEntity<TableDto> response = metadataServiceRestTemplate.exchange("/api/v1/database/"
                 + databaseId + "/table/" + tableId, HttpMethod.GET, HttpEntity.EMPTY, TableDto.class);
         return requireBody(response, "table lookup");
+    }
+
+    private void requireTableIdentity(UUID database, UUID table) {
+        if (database == null || table == null)
+            throw new IllegalArgumentException("Replication requires source database and table identities");
+    }
+
+    private void setEventOrigin(DataReplicationDto event, DatabaseDto database, TableDto table) {
+        event.setDatabase(DatabaseDto.builder().id(database.getId()).creationLocation(database.getCreationLocation() == null
+                ? normalizedBaseUrl() : database.getCreationLocation()).replicaUrls(database.getReplicaUrls()).build());
+        event.setTable(TableDto.builder().id(table.getId()).databaseId(database.getId())
+                .creationLocation(table.getCreationLocation()).replicaUrls(table.getReplicaUrls()).build());
     }
 
     private TupleWithTimestampsDto replicateRemoteData(String replicaUrl, UUID remoteDatabaseId, UUID remoteTableId,
@@ -883,12 +1080,13 @@ public class ReplicationServiceImpl implements ReplicationService {
                 } catch (Exception e) {
                     log.error("Failed to update table replica id on {} for {}: {}", localSite.getKey(),
                             remoteSite.getKey(), e.getMessage(), e);
-                    enqueueFailure(ReplicationOutboxOperationType.TABLE_REPLICA_SYNC, localSite.getKey(),
+                    outboxService.enqueue(ReplicationOutboxOperationType.TABLE_REPLICA_SYNC, localSite.getKey(),
                             HttpMethod.PUT, TableUpdateReplicationUrlDto.builder()
                                     .replicaUrl(remoteSite.getKey())
                                     .replicaTableId(remoteSite.getValue())
                                     .build(), localDatabaseId, localSite.getValue(),
-                            siteDatabaseIds.get(remoteSite.getKey()), remoteSite.getValue(), e.getMessage());
+                            siteDatabaseIds.get(remoteSite.getKey()), remoteSite.getValue(), e.getMessage(),
+                            siteDatabaseIds.get(normalizedBaseUrl()), siteTableIds.get(normalizedBaseUrl()));
                 }
             }
         }

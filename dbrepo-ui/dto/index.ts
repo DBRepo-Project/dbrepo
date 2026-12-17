@@ -276,6 +276,7 @@ interface DatabaseGrantsDto {
 
 interface IdentifierDto {
   id: string;
+  data_unavailable_at?: string | null;
   database_id: string;
   query_id: string | null;
   table_id: string | null;
@@ -302,12 +303,7 @@ interface IdentifierDto {
   publication_year: number;
 }
 
-enum IdentifierTypeDto {
-  database,
-  subset,
-  table,
-  view
-}
+type IdentifierTypeDto = 'database' | 'subset' | 'table' | 'view'
 
 enum IdentifierStatusTypeDto {
   draft,
@@ -316,6 +312,7 @@ enum IdentifierStatusTypeDto {
 
 interface IdentifierBriefDto {
   id: string;
+  data_unavailable_at?: string | null;
   database_id: string | null;
   query_id: string | null;
   table_id: string | null;
@@ -323,7 +320,7 @@ interface IdentifierBriefDto {
   type: IdentifierTypeDto;
   creators: CreatorBriefDto[] | [];
   titles: IdentifierTitleDto[] | [];
-  description: IdentifierDescriptionDto[] | [];
+  descriptions: IdentifierDescriptionDto[] | [];
   doi: string | null;
   publisher: string;
   publication_year: number;

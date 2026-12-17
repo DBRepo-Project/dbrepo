@@ -59,6 +59,9 @@ class ReplicaAccessServiceUnitTest {
     @Test
     void downgradeRevokesDatabaseAndOldProcedureGrantsBeforeGrantingSelect() throws Exception {
         when(result.next()).thenReturn(true);
+        var schemaCheck = mock(java.sql.PreparedStatement.class);
+        when(connection.prepareStatement("SELECT 1 WHERE LOWER(?) LIKE LOWER(?)")).thenReturn(schemaCheck);
+        when(schemaCheck.executeQuery()).thenReturn(mock(java.sql.ResultSet.class));
         service.update(database, user, AccessTypeDto.READ);
 
         final var order = inOrder(connection);
@@ -68,10 +71,11 @@ class ReplicaAccessServiceUnitTest {
     }
 
     @Test
-    void technicalReplicationUserRetainsWriteAccess() throws Exception {
+    void technicalReplicationUserUsesHttpAndRetainsReadOnlySql() throws Exception {
+        database.setContainer(at.ac.tuwien.ifs.dbrepo.core.entity.cache.Container.builder().username("root").build());
         user.setUsername("replication");
         service.create(database, user, AccessTypeDto.WRITE_ALL);
-        verify(connection).prepareStatement("GRANT SELECT, INSERT, UPDATE, DELETE ON `replica`.* TO `replication`@`%`;");
+        verify(connection).prepareStatement("GRANT SELECT ON `replica`.* TO `replication`@`%`;");
     }
 
     @Test

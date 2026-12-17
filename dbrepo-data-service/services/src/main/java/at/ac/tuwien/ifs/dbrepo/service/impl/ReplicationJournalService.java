@@ -24,7 +24,7 @@ public class ReplicationJournalService extends DataConnector {
             throw new IllegalArgumentException("Invalid replication journal range");
         }
         final var pool = getDataSource(database);
-        try (Connection connection = pool.getConnection()) {
+        try (var guard = useInventory(database, null, null); Connection connection = pool.getConnection()) {
             journal.ensureTableExists(connection);
             connection.setTransactionIsolation(Connection.TRANSACTION_REPEATABLE_READ);
             connection.setAutoCommit(false);
@@ -37,8 +37,20 @@ public class ReplicationJournalService extends DataConnector {
                 final var entries = journal.readRange(connection, after, through, limit);
                 final var events = new ArrayList<ReplicationJournalDto.Event>();
                 for (var entry : entries) {
-                    events.add(new ReplicationJournalDto.Event(entry.method().name(),
-                            json.readValue(entry.payloadJson(), DataReplicationDto.class)));
+                    if ("PURGED".equals(entry.method().name())) {
+                        if (!database.getId().equals(entry.databaseId())
+                                || !TablePurgeService.journalRedactionComplete(connection, entry.databaseId(), entry.tableId()))
+                            throw new SQLException("Journal marker lacks a matching completed storage receipt");
+                        var marker = DataReplicationDto.builder().eventId(entry.eventId()).eventSequence(entry.sequence())
+                                .database(at.ac.tuwien.ifs.dbrepo.core.api.database.DatabaseDto.builder().id(entry.databaseId()).build())
+                                .table(at.ac.tuwien.ifs.dbrepo.core.api.database.table.TableDto.builder().id(entry.tableId()).build())
+                                .build();
+                        events.add(new ReplicationJournalDto.Event("PURGED", marker));
+                    } else {
+                        if (guard != null) guard.requireAvailable(entry.tableId(), null);
+                        events.add(new ReplicationJournalDto.Event(entry.method().name(),
+                                json.readValue(entry.payloadJson(), DataReplicationDto.class)));
+                    }
                 }
                 final long next = entries.isEmpty() ? through : entries.getLast().sequence();
                 connection.commit();

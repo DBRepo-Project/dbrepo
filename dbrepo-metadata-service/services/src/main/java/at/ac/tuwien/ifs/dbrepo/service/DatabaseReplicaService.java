@@ -21,9 +21,6 @@ import at.ac.tuwien.ifs.dbrepo.core.mapper.MetadataMapper;
 import at.ac.tuwien.ifs.dbrepo.core.replication.ReplicationPeers;
 import at.ac.tuwien.ifs.dbrepo.core.replication.ReplicationSites;
 import at.ac.tuwien.ifs.dbrepo.metadata.entity.ReplicationNotificationType;
-import jakarta.persistence.EntityManager;
-import jakarta.persistence.LockModeType;
-import jakarta.persistence.PersistenceContext;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpMethod;
@@ -48,8 +45,7 @@ public class DatabaseReplicaService {
     private final DatabaseCacheRepository databases;
     private final TableCacheRepository tables;
 
-    @PersistenceContext
-    private EntityManager entityManager;
+    private final ReplicaTopologyGuard topology;
 
     @Value("${dbrepo.baseUrl}")
     private String baseUrl;
@@ -59,26 +55,25 @@ public class DatabaseReplicaService {
 
     @Transactional
     public void request(Database detached, String url) {
-        final Database database = entityManager.find(Database.class, detached.getId(), LockModeType.PESSIMISTIC_READ);
-        if (database == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Database not found");
+        final Database database = topology.lock(detached.getId());
         final String target = validate(database, url);
         if (hasTarget(database, target)) return;
-        orderedTables(database);
+        orderedTables(database, topology.tombstones(database));
         queue(ReplicationNotificationType.DATABASE_PREPARE,
                 "/api/replication/database/" + database.getId() + "/prepare", new AddReplicaDto(target), database.getId());
     }
 
     @Transactional(rollbackFor = Exception.class)
     public void register(UUID databaseId, String url, Set<UUID> preparedTableIds) throws UserNotFoundException, NotAllowedException {
-        final Database database = entityManager.find(Database.class, databaseId, LockModeType.PESSIMISTIC_WRITE);
-        if (database == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Database not found");
+        final Database database = topology.lock(databaseId);
         final String target = validate(database, url);
-        if (!preparedTableIds.containsAll(database.getTables().stream().map(Table::getId).toList())) {
+        final var tombstones = topology.tombstones(database);
+        final var ordered = orderedTables(database, tombstones);
+        if (!preparedTableIds.containsAll(ordered.stream().map(Table::getId).toList())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Table inventory changed during preparation");
         }
         if (hasTarget(database, target)) return;
         final var owner = users.findByUsername(database.getOwnedBy());
-        final List<Table> ordered = orderedTables(database);
         final ReplicaLocation location = ReplicaLocation.builder().url(target).build();
         database.getReplicaUrls().add(location);
         database.setCreationLocation(baseUrl);
@@ -102,7 +97,7 @@ public class DatabaseReplicaService {
                 .map(view -> ViewNotificationDto.builder().databaseId(databaseId).creationId(view.getId())
                         .viewDto(mapper.viewToViewDto(view)).replicas(List.of(location)).build()).toList();
         final var bootstrap = new DatabaseBootstrapDto(DatabaseBootstrapDto.idFor(databaseId, target), target,
-                notification, tableNotifications, views);
+                notification, tableNotifications, views, tombstones);
         afterCommit(() -> {
             databases.deleteById(databaseId);
             ordered.forEach(table -> tables.deleteById(table.getId()));
@@ -142,8 +137,10 @@ public class DatabaseReplicaService {
     }
 
     // Foreign-key parents must exist before the ordinary table-create endpoint can create their children.
-    private List<Table> orderedTables(Database database) {
-        final List<Table> remaining = new ArrayList<>(database.getTables());
+    private List<Table> orderedTables(Database database, List<DatabaseBootstrapDto.Tombstone> tombstones) {
+        final var purged = tombstones.stream().map(DatabaseBootstrapDto.Tombstone::sourceTableId).collect(Collectors.toSet());
+        final List<Table> remaining = new ArrayList<>(database.getTables().stream()
+                .filter(t -> !purged.contains(t.getId())).toList());
         final List<Table> ordered = new ArrayList<>();
         final Set<UUID> ready = new HashSet<>();
         while (!remaining.isEmpty()) {
