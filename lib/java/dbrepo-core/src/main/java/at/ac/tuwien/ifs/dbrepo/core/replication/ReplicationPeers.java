@@ -24,8 +24,10 @@ public final class ReplicationPeers {
         return origin;
     }
 
-    public void requireAllowedRequest(URI uri) {
-        requireAllowedOrigin(origin(uri));
+    public String requireAllowedRequest(URI uri) {
+        final String origin = origin(uri);
+        requireAllowedOrigin(origin);
+        return origin;
     }
 
     private void requireAllowedOrigin(String origin) {

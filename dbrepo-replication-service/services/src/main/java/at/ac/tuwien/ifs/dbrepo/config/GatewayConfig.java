@@ -4,6 +4,8 @@ import at.ac.tuwien.ifs.dbrepo.auth.BasicRequestInterceptor;
 import at.ac.tuwien.ifs.dbrepo.core.replication.ReplicationPeers;
 import at.ac.tuwien.ifs.dbrepo.service.transport.ReplicationPeerTransport;
 import org.springframework.beans.factory.annotation.Autowired;
+import com.fasterxml.jackson.core.JsonParser;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.annotation.PostConstruct;
 import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
@@ -18,6 +20,8 @@ import org.springframework.web.util.DefaultUriBuilderFactory;
 
 import java.net.http.HttpClient;
 import java.time.Duration;
+import java.util.HashMap;
+import java.util.Map;
 
 @Slf4j
 @Getter
@@ -72,7 +76,8 @@ public class GatewayConfig {
 
     @Bean("externalReplicationRestTemplate")
     public RestTemplate externalReplicationRestTemplate(
-            @Value("${dbrepo.replication.allowedSites:}") String allowedSites) {
+            @Value("${dbrepo.replication.allowedSites:}") String allowedSites,
+            @Value("${REPLICATION_PEER_CREDENTIALS:}") String credentials) {
         final ReplicationPeers peers = new ReplicationPeers(allowedSites);
         final RestTemplate restTemplate = timeoutRestTemplate();
         restTemplate.setErrorHandler(new DefaultResponseErrorHandler() {
@@ -81,15 +86,38 @@ public class GatewayConfig {
                 return status.is3xxRedirection() || super.hasError(status);
             }
         });
-        // Validate the destination before attaching shared credentials, including on retries.
+        final var defaults = new BasicRequestInterceptor(replicationUsername, replicationPassword);
+        final var overrides = peerCredentials(peers, credentials);
         restTemplate.getInterceptors().add((request, body, execution) -> {
-            peers.requireAllowedRequest(request.getURI());
-            return execution.execute(request, body);
+            final String target = peers.requireAllowedRequest(request.getURI());
+            return overrides.getOrDefault(target, defaults).intercept(request, body, execution);
         });
-        restTemplate.getInterceptors()
-                .add(new BasicRequestInterceptor(replicationUsername, replicationPassword));
         if (peerTransport != null) restTemplate.getInterceptors().add(peerTransport);
         return restTemplate;
+    }
+
+    private Map<String, BasicRequestInterceptor> peerCredentials(ReplicationPeers peers, String json) {
+        if (json.isBlank()) return Map.of();
+        final Map<String, BasicRequestInterceptor> result = new HashMap<>();
+        try {
+            final var config = new ObjectMapper().enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
+                    .enable(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS).readTree(json);
+            if (!config.isObject()) throw new IllegalArgumentException();
+            config.fields().forEachRemaining(entry -> {
+                final String site = peers.requireAllowedSite(entry.getKey());
+                final String username = entry.getValue().path("username").textValue();
+                final String password = entry.getValue().path("password").textValue();
+                if (username == null || username.isBlank() || username.contains(":") || username.equals(systemUsername)
+                        || password == null || password.isBlank() || result.containsKey(site)) {
+                    throw new IllegalArgumentException();
+                }
+                result.put(site, new BasicRequestInterceptor(username, password));
+            });
+        } catch (com.fasterxml.jackson.core.JsonProcessingException | IllegalArgumentException e) {
+            // Parser errors may contain the original secret.
+            throw new IllegalArgumentException("Invalid REPLICATION_PEER_CREDENTIALS. Check allowed origins and credentials.");
+        }
+        return result;
     }
 
     private RestTemplate timeoutRestTemplate() {

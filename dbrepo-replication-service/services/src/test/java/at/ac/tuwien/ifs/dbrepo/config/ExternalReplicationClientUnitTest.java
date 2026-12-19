@@ -16,14 +16,66 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.*;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.*;
 
 class ExternalReplicationClientUnitTest {
 
     private RestTemplate client(String sites) {
+        return client(sites, "");
+    }
+
+    private RestTemplate client(String sites, String credentials) {
         final GatewayConfig config = new GatewayConfig();
         ReflectionTestUtils.setField(config, "replicationUsername", "replication");
         ReflectionTestUtils.setField(config, "replicationPassword", "secret");
-        return config.externalReplicationRestTemplate(sites);
+        return config.externalReplicationRestTemplate(sites, credentials);
+    }
+
+    @Test
+    void peerCredentialsFollowTheOriginAcrossBootstrapSyncAndRetry() throws Exception {
+        final String sites = "https://a.example,https://b.example,https://default.example";
+        final var client = client(sites, """
+                {"https://A.example:443/":{"username":"alice","password":"one"},
+                 "https://b.example":{"username":"bob","password":"two"}}
+                """);
+        final var server = org.springframework.test.web.client.MockRestServiceServer.bindTo(client).build();
+        for (String operation : java.util.List.of("database", "history")) {
+            server.expect(requestTo("https://a.example/" + operation)).andExpect(header(HttpHeaders.AUTHORIZATION,
+                    "Basic " + HttpHeaders.encodeBasicAuth("alice", "one", null))).andRespond(withSuccess());
+            server.expect(requestTo("https://b.example/" + operation)).andExpect(header(HttpHeaders.AUTHORIZATION,
+                    "Basic " + HttpHeaders.encodeBasicAuth("bob", "two", null))).andRespond(withSuccess());
+        }
+        for (int i = 0; i < 2; i++) {
+            server.expect(requestTo("https://b.example/retry")).andExpect(header(HttpHeaders.AUTHORIZATION,
+                    "Basic " + HttpHeaders.encodeBasicAuth("bob", "two", null)))
+                    .andRespond(withStatus(org.springframework.http.HttpStatus.UNAUTHORIZED));
+        }
+        server.expect(requestTo("https://default.example/api")).andExpect(header(HttpHeaders.AUTHORIZATION,
+                "Basic " + HttpHeaders.encodeBasicAuth("replication", "secret", null))).andRespond(withSuccess());
+        for (String operation : java.util.List.of("database", "history")) {
+            client.postForEntity("https://a.example/" + operation, null, Void.class);
+            client.postForEntity("https://b.example/" + operation, null, Void.class);
+        }
+        for (int i = 0; i < 2; i++) {
+            assertThrows(org.springframework.web.client.HttpClientErrorException.Unauthorized.class,
+                    () -> client.getForEntity("https://b.example/retry", Void.class));
+        }
+        client.getForEntity("https://default.example/api", Void.class);
+        server.verify();
+    }
+
+    @Test
+    void malformedOrUnlistedCredentialsFailWithoutExposingTheSecret() {
+        for (String json : java.util.List.of("{secret", """
+                {"https://b.example":{"username":"bob","password":"secret"}}
+                """, """
+                {"https://a.example":{"password":"secret"}}
+                """)) {
+            var failure = assertThrows(IllegalArgumentException.class, () -> client("https://a.example", json));
+            assertFalse(failure.getMessage().contains("secret"));
+            assertNull(failure.getCause());
+        }
     }
 
     @Test
