@@ -913,14 +913,14 @@ export default {
     async retryEntry (source, id) {
       const service = useReplicationService()
       try {
-        if (source === 'replication') {
-          await service.retryReplicationOutboxEntry(id)
-        } else if (source === 'metadata') {
-          await service.retryMetadataOutboxEntry(id)
-        } else {
-          await service.retryDataOutboxEntry(this.selectedDatabaseId, id)
+        const result = source === 'replication'
+          ? await service.retryReplicationOutboxEntry(id)
+          : source === 'metadata'
+            ? await service.retryMetadataOutboxEntry(id)
+            : await service.retryDataOutboxEntry(this.selectedDatabaseId, id)
+        if (result?.retried === true) {
+          useToastInstance().success(this.$t('replication.retryQueued'))
         }
-        useToastInstance().success(this.$t('replication.retryQueued'))
         await Promise.all([this.refreshOutbox(), this.loadStatus()])
       } catch (error) {
         this.showError(error)

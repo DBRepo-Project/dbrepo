@@ -358,3 +358,23 @@ test('existing connections default to REST and a confirmed change saves only tha
   await state.saveTransport(item)
   assert.equal(calls.length, 1)
 })
+
+for (const source of ['replication', 'metadata', 'data']) {
+  test(`${source} retries refresh the row and report success only when retried`, async () => {
+    const { state, sandbox, notifications, failures } = context()
+    state.activeOutbox = source
+    state.selectedDatabaseId = 'first'
+    state.loadStatus = async () => {}
+    for (const retried of [false, true]) {
+      const status = retried ? 'SUCCEEDED' : 'FAILED'
+      sandbox.useAxiosInstance = () => ({
+        post: async () => ({ status: 200, data: { retried } }),
+        get: async () => ({ status: 200, data: [{ id: 'job', status }] })
+      })
+      await state.retryEntry(source, 'job')
+      assert.deepEqual(failures, [])
+      assert.equal(state[`${source}Outbox`][0].status, status)
+      assert.deepEqual(notifications, retried ? ['replication.retryQueued'] : [])
+    }
+  })
+}
