@@ -35,7 +35,7 @@ public class ViewEndpointReplicationUnitTest extends BaseTest {
     @WithMockUser(username = USER_1_USERNAME, authorities = {"system"})
     void archiveThenDelayedCreateDoesNotResurrectView() throws Exception {
         final var archived = java.time.Instant.parse("2026-10-03T10:00:00.123456Z");
-        when(databaseService.findById(DATABASE_1_ID)).thenReturn(DATABASE_1);
+        when(databaseService.findForUpdateById(DATABASE_1_ID)).thenReturn(DATABASE_1);
         when(viewService.findById(DATABASE_1, VIEW_1_ID)).thenReturn(VIEW_1);
         final var notification = ViewNotificationDto.builder().creationId(VIEW_1_ID)
                 .viewDto(VIEW_1_DTO.toBuilder().archivedAt(archived).build()).build();
@@ -76,7 +76,7 @@ public class ViewEndpointReplicationUnitTest extends BaseTest {
                 .viewDto(VIEW_1_DTO)
                 .build();
 
-        when(databaseService.findById(DATABASE_1_ID))
+        when(databaseService.findForUpdateById(DATABASE_1_ID))
                 .thenReturn(DATABASE_1);
         when(viewService.findById(DATABASE_1, VIEW_1_ID))
                 .thenReturn(VIEW_1);
@@ -103,7 +103,7 @@ public class ViewEndpointReplicationUnitTest extends BaseTest {
                 .viewDto(request)
                 .build();
 
-        when(databaseService.findById(DATABASE_1_ID))
+        when(databaseService.findForUpdateById(DATABASE_1_ID))
                 .thenReturn(DATABASE_1);
         when(viewService.findById(DATABASE_1, VIEW_1_ID))
                 .thenThrow(new ViewNotFoundException("not found"));
@@ -129,7 +129,7 @@ public class ViewEndpointReplicationUnitTest extends BaseTest {
                         .build())
                 .build();
 
-        when(databaseService.findById(DATABASE_1_ID))
+        when(databaseService.findForUpdateById(DATABASE_1_ID))
                 .thenReturn(DATABASE_1);
         when(viewService.findById(DATABASE_1, VIEW_1_ID))
                 .thenThrow(new ViewNotFoundException("not found"));

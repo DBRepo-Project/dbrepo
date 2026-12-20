@@ -1,11 +1,13 @@
 package at.ac.tuwien.ifs.dbrepo.metadata;
 
 import at.ac.tuwien.ifs.dbrepo.core.entity.identifier.Identifier;
+import at.ac.tuwien.ifs.dbrepo.core.entity.identifier.IdentifierType;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -15,13 +17,23 @@ public interface IdentifierRepository extends JpaRepository<Identifier, UUID> {
 
     interface Identity {
         String getDoi();
+        String getDataCiteRepository();
         UUID getDatabaseId();
     }
 
-    @Query("select i.doi as doi, i.database.id as databaseId from Identifier i where i.id = :id")
+    @Query("select i.doi as doi, i.dataCiteRepository as dataCiteRepository, i.database.id as databaseId from Identifier i where i.id = :id")
     Optional<Identity> findIdentityById(@Param("id") UUID id);
 
     List<Identifier> findAll();
+
+    @Query("""
+            select i from Identifier i
+            where i.status = at.ac.tuwien.ifs.dbrepo.core.entity.identifier.IdentifierStatusType.PUBLISHED
+              and (:from is null or greatest(i.created, coalesce(i.lastModified, i.created)) >= :from)
+              and (:until is null or greatest(i.created, coalesce(i.lastModified, i.created)) < :until)
+            order by greatest(i.created, coalesce(i.lastModified, i.created)), i.id
+            """)
+    List<Identifier> findForHarvest(@Param("from") Instant from, @Param("until") Instant untilExclusive);
 
     /**
      * Finds identifiers by given database id.
@@ -47,6 +59,8 @@ public interface IdentifierRepository extends JpaRepository<Identifier, UUID> {
     List<Identifier> findAllDatabaseIdentifiers();
 
     List<Identifier> findAllSubsetIdentifiers();
+
+    long countByType(IdentifierType type);
 
     Optional<Identifier> findByDoi(String doi);
 

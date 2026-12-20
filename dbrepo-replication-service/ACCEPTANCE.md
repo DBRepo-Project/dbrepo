@@ -124,8 +124,8 @@ not unobserved peer-to-peer requests.
 | Outage evidence | Every source event remains in each receiver inbox. Actual local versions match applied receipts and local timestamp mappings; superseded unseen events are not claimed as locally visible. The final head and current rows reflect the delete. Requires scoped SQL observers. |
 | Async history sync | Database and table POSTs return HTTP 202 with durable job UUIDs covering every fixture table/peer pair. Every returned `HISTORY_SYNC` job must reach `SUCCEEDED` and expose a matching `RECONCILED` target snapshot receipt; `FAILED`, `CANCELLED`, missing/unscoped jobs, or bounded timeout fail. Page/tuple counts never imply completion. |
 | Archive preservation | DELETE archives the table on all sites, removes it from active listings, and leaves each local subset reproducible with its original hash. |
-| Canonical subset | The primary's original subset UUID, persistence, query metadata, rows and verified result hash replay on peers after archive, with `X-Result-Mode: historical-re-execution`. Ordinary users are denied access to the retired result-transfer route. Its HTTP 410 response requires the separate replication authority. |
-| Offline citation | A parent-provided scoped hook makes the origin's fixture citation return 503 while peers re-execute the same historical selection locally. Without the hook this is BLOCKED, not an offline success. |
+| Canonical subset | The primary's original subset UUID, persistence, rows, result hash and stored selection metadata replay on peers after archive, with `X-Result-Mode: historical-re-execution`. Ordinary users are denied access to the retired result-transfer route. Its HTTP 410 response requires the separate replication authority. A separately created equivalent query does not satisfy this gate. |
+| Offline citation | A parent-provided scoped hook makes the origin's fixture citation return 503 while peers still reproduce its historical result with the same verified hash. Without the hook this is BLOCKED, not an offline success. |
 
 Journal reads use `/api/v1/database/{id}/replication/journal?after=0&limit=100`.
 The first `through` boundary is pinned on all subsequent pages. The runner checks
@@ -242,7 +242,7 @@ contract. SQL errors and incomplete/oversized observations never become passes.
 Equal current rows or empty outboxes alone do not prove history completeness.
 After reordered catch-up C may have fewer native historical versions than A/B;
 the inbox retains the missing source events without asserting past local visibility.
-Source canonical citations are reproduced from retained tuple versions and the original site visibility evidence; no stored subset-result artifact is used.
+Source canonical citations re-execute the stored query at its original selection time using the retained history and master-timestamp evidence. History synchronization requires manifest format 3; older formats do not satisfy this check.
 
 ## Parent-Coordinated Run
 
@@ -291,7 +291,7 @@ required for a complete offline-citation result, as specified below.
 
 1. Freeze and record the deployed revision/image/migration inventory for all three
    sites. Activate retained source journals, receiver inbox/head ordering, full
-   origin master timestamps, historical query re-execution, and durable async history-sync
+   master-timestamp evidence, historical subset re-execution, and durable async history-sync
    jobs. Do not run these gates against the mixed consumer-only rollout.
 2. Confirm trusted peers, dedicated users and required roles. Supply HTTP secrets
    through the named environment variables from an in-memory parent process.
@@ -324,8 +324,8 @@ the routing change is observable before returning; a proxy reload may be asynchr
 only for that new origin database/subset API subtree, including result paths,
 returning HTTP 503; do not stop a VPS, block shared peers, or alter historical data.
 The harness first verifies the origin data URL really returns 503, then reads
-the original UUID on both peers and requires historical re-execution mode,
-identical rows, persistence, result hash and original selection metadata. Unblocking always runs in
+the original UUID on both peers and requires historical-re-execution mode,
+identical rows, persistence, result hash, and unchanged selection metadata. Unblocking always runs in
 `finally`. This routing hook is deliberately parent/environment-owned; it is not
 implemented by the SQL write-fault controller. Without it the offline gate is
 explicitly BLOCKED. Ordinary archive/canonical replay is not reported as offline.

@@ -23,6 +23,8 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.NullSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.HttpStatus;
@@ -357,8 +359,8 @@ public class TableEndpointUnitTest extends BaseTest {
         DATABASE_2_CACHE.setTables(List.of(TABLE_6_CACHE));
         when(metadataServiceGateway.getDatabaseById(DATABASE_2_ID))
                 .thenReturn(DATABASE_2_CACHE);
-        when(tableService.inspect(DATABASE_2_CACHE, TABLE_6_CACHE.getInternalName()))
-                .thenReturn(TABLE_6_DTO);
+        when(tableService.getPrimaryKeyColumns(DATABASE_2_CACHE, TABLE_6_CACHE.getInternalName()))
+                .thenReturn(List.of("id"));
         when(httpServletRequest.getMethod())
                 .thenReturn("GET");
         when(dataService.query(any(Database.class), anyString()))
@@ -370,9 +372,11 @@ public class TableEndpointUnitTest extends BaseTest {
 
     }
 
-    @Test
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = "2025-07-01T09:44:47Z")
     @WithAnonymousUser
-    public void getData_head_succeeds() throws DatabaseUnavailableException, TableNotFoundException,
+    public void getData_head_succeeds(Instant timestamp) throws DatabaseUnavailableException, TableNotFoundException,
             SQLException, QueryMalformedException, RemoteUnavailableException, PaginationException,
             MetadataServiceException, NotAllowedException, DatabaseNotFoundException, FormatNotAvailableException,
             MalformedException, ColumnNotFoundException, StorageNotFoundException, ImageInvalidException,
@@ -382,13 +386,13 @@ public class TableEndpointUnitTest extends BaseTest {
         DATABASE_2_CACHE.setTables(List.of(TABLE_5_CACHE));
         when(metadataServiceGateway.getDatabaseById(DATABASE_2_ID))
                 .thenReturn(DATABASE_2_CACHE);
-        when(tableService.getCount(any(Database.class), anyString(), any(Instant.class)))
+        when(tableService.getCount(any(Database.class), anyString(), eq(timestamp)))
                 .thenReturn(3L);
         when(httpServletRequest.getMethod())
                 .thenReturn("HEAD");
 
         /* test */
-        final ResponseEntity<?> response = tableEndpoint.getData(DATABASE_2_ID, TABLE_5_ID, null, null, null, null, null, MediaType.APPLICATION_JSON, httpServletRequest, null);
+        final ResponseEntity<?> response = tableEndpoint.getData(DATABASE_2_ID, TABLE_5_ID, timestamp, null, null, null, null, MediaType.APPLICATION_JSON, httpServletRequest, null);
         assertEquals(HttpStatus.OK, response.getStatusCode());
         assertNotNull(response.getHeaders().get("Access-Control-Expose-Headers"));
         assertEquals("X-Count", response.getHeaders().get("Access-Control-Expose-Headers").get(0));
@@ -479,8 +483,8 @@ public class TableEndpointUnitTest extends BaseTest {
         DATABASE_1_CACHE.setTables(List.of(TABLE_1_CACHE));
         when(metadataServiceGateway.getDatabaseById(DATABASE_1_ID))
                 .thenReturn(DATABASE_1_CACHE);
-        when(tableService.inspect(DATABASE_1_CACHE, TABLE_1_CACHE.getInternalName()))
-                .thenReturn(TABLE_1_DTO);
+        when(tableService.getPrimaryKeyColumns(DATABASE_1_CACHE, TABLE_1_CACHE.getInternalName()))
+                .thenReturn(List.of("id"));
         when(httpServletRequest.getMethod())
                 .thenReturn("GET");
         when(dataService.query(any(Database.class), anyString()))
@@ -503,8 +507,8 @@ public class TableEndpointUnitTest extends BaseTest {
         DATABASE_1_CACHE.setTables(List.of(TABLE_1_CACHE));
         when(metadataServiceGateway.getDatabaseById(DATABASE_1_ID))
                 .thenReturn(DATABASE_1_CACHE);
-        when(tableService.inspect(DATABASE_1_CACHE, TABLE_1_CACHE.getInternalName()))
-                .thenReturn(TABLE_1_DTO);
+        when(tableService.getPrimaryKeyColumns(DATABASE_1_CACHE, TABLE_1_CACHE.getInternalName()))
+                .thenReturn(List.of("date", "id"));
         when(httpServletRequest.getMethod())
                 .thenReturn("GET");
         when(dataService.query(any(Database.class), anyString()))
@@ -513,9 +517,9 @@ public class TableEndpointUnitTest extends BaseTest {
         /* test */
         final ResponseEntity<?> response = tableEndpoint.getData(DATABASE_1_ID, TABLE_1_ID, null, null, null, null, null, MediaType.APPLICATION_JSON, httpServletRequest, USER_2_PRINCIPAL);
         assertEquals(HttpStatus.OK, response.getStatusCode());
-        verify(tableService).inspect(DATABASE_1_CACHE, TABLE_1_CACHE.getInternalName());
+        verify(tableService, never()).inspect(any(Database.class), anyString());
         verify(dataService).query(eq(DATABASE_1_CACHE),
-                contains("ORDER BY `tbl2`.`id` ASC"));
+                contains("ORDER BY `tbl2`.`date` ASC, `tbl2`.`id` ASC"));
     }
 
     @Test
@@ -539,6 +543,7 @@ public class TableEndpointUnitTest extends BaseTest {
         final ResponseEntity<?> response = tableEndpoint.getData(DATABASE_1_ID, TABLE_1_ID, null, null, null, "date", "desc", MediaType.APPLICATION_JSON, httpServletRequest, USER_2_PRINCIPAL);
         assertEquals(HttpStatus.OK, response.getStatusCode());
         verify(tableService, never()).inspect(any(Database.class), anyString());
+        verify(tableService, never()).getPrimaryKeyColumns(any(Database.class), anyString());
         verify(dataService).query(eq(DATABASE_1_CACHE),
                 contains("ORDER BY `tbl2`.`date` DESC"));
     }
@@ -1542,8 +1547,8 @@ public class TableEndpointUnitTest extends BaseTest {
         DATABASE_2_CACHE.setTables(List.of(TABLE_6_CACHE));
         when(metadataServiceGateway.getDatabaseById(DATABASE_2_ID))
                 .thenReturn(DATABASE_2_CACHE);
-        when(tableService.inspect(DATABASE_2_CACHE, TABLE_6_CACHE.getInternalName()))
-                .thenReturn(TABLE_6_DTO);
+        when(tableService.getPrimaryKeyColumns(DATABASE_2_CACHE, TABLE_6_CACHE.getInternalName()))
+                .thenReturn(List.of("id"));
         when(httpServletRequest.getMethod())
                 .thenReturn("GET");
         when(dataService.query(any(Database.class), anyString()))
@@ -1567,8 +1572,8 @@ public class TableEndpointUnitTest extends BaseTest {
         DATABASE_1_CACHE.setTables(List.of(TABLE_1_CACHE));
         when(metadataServiceGateway.getDatabaseById(DATABASE_1_ID))
                 .thenReturn(DATABASE_1_CACHE);
-        when(tableService.inspect(DATABASE_1_CACHE, TABLE_1_CACHE.getInternalName()))
-                .thenReturn(TABLE_1_DTO);
+        when(tableService.getPrimaryKeyColumns(DATABASE_1_CACHE, TABLE_1_CACHE.getInternalName()))
+                .thenReturn(List.of("id"));
         when(httpServletRequest.getMethod())
                 .thenReturn("GET");
         when(dataService.query(any(Database.class), anyString()))

@@ -132,6 +132,9 @@ public interface DatabaseService {
     Database modifyVisibility(Database database, DatabaseModifyVisibilityDto data) throws DatabaseNotFoundException,
             SearchServiceException, SearchServiceConnectionException;
 
+    void restrictReplica(Database database) throws DatabaseNotFoundException, SearchServiceException,
+            SearchServiceConnectionException;
+
     /**
      * Transfer ownership of a database
      *

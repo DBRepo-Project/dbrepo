@@ -222,56 +222,7 @@ public interface MariaDbMapper {
     }
 
     default String queryStoreCreateHashTableProcedureRawQuery() {
-        return """
-                CREATE PROCEDURE hash_table(IN table_name VARCHAR(255), OUT result_hash VARCHAR(255), OUT result_count BIGINT)
-                SQL SECURITY INVOKER
-                BEGIN
-                    DECLARE field_expressions LONGTEXT;
-                    DECLARE schema_encoding LONGTEXT;
-                    DECLARE row_digest CHAR(64);
-                    DECLARE digest CHAR(64);
-                    DECLARE done BOOLEAN DEFAULT FALSE;
-                    DECLARE previous_concat_limit BIGINT DEFAULT @@session.group_concat_max_len;
-                    DECLARE hashes CURSOR FOR SELECT row_hash FROM _dbrepo_hash_rows ORDER BY row_hash;
-                    DECLARE CONTINUE HANDLER FOR NOT FOUND SET done = TRUE;
-                    DECLARE EXIT HANDLER FOR SQLEXCEPTION
-                    BEGIN
-                        DROP TEMPORARY TABLE IF EXISTS _dbrepo_hash_rows;
-                        SET SESSION group_concat_max_len = previous_concat_limit;
-                        RESIGNAL;
-                    END;
-                    SET SESSION group_concat_max_len = 16777216;
-                    SELECT GROUP_CONCAT(CONCAT('IF(`', REPLACE(column_name, '`', '``'),
-                               '` IS NULL,CHAR(78),CONCAT(CHAR(86),HEX(CAST(`',
-                               REPLACE(column_name, '`', '``'), '` AS BINARY))))')
-                               ORDER BY ordinal_position SEPARATOR ','),
-                           GROUP_CONCAT(CONCAT(HEX(column_name), ':', HEX(column_type))
-                               ORDER BY ordinal_position SEPARATOR ';')
-                    INTO field_expressions, schema_encoding
-                    FROM information_schema.columns
-                    WHERE table_schema = DATABASE() AND information_schema.columns.table_name = table_name;
-                    SET SESSION group_concat_max_len = previous_concat_limit;
-                    IF field_expressions IS NULL THEN
-                        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Cannot hash a missing table';
-                    END IF;
-                    DROP TEMPORARY TABLE IF EXISTS _dbrepo_hash_rows;
-                    CREATE TEMPORARY TABLE _dbrepo_hash_rows (row_hash CHAR(64) CHARACTER SET ascii NOT NULL);
-                    EXECUTE IMMEDIATE CONCAT('INSERT INTO _dbrepo_hash_rows SELECT SHA2(JSON_ARRAY(',
-                        field_expressions, '),256) FROM `', REPLACE(table_name, '`', '``'), '`');
-                    SET result_count = 0;
-                    SET digest = SHA2(CONCAT('dbrepo:rows:v2:', schema_encoding),256);
-                    OPEN hashes;
-                    read_hashes: LOOP
-                        FETCH hashes INTO row_digest;
-                        IF done THEN LEAVE read_hashes; END IF;
-                        SET digest = SHA2(CONCAT(digest, row_digest),256);
-                        SET result_count = result_count + 1;
-                    END LOOP;
-                    CLOSE hashes;
-                    DROP TEMPORARY TABLE _dbrepo_hash_rows;
-                    SET result_hash = CONCAT('v2:', digest);
-                END
-                """;
+        return queryStoreResource("hash_table");
     }
 
     default String queryStoreCreateStoreQueryProcedureRawQuery() {
@@ -423,6 +374,19 @@ public interface MariaDbMapper {
         final String statement = "SELECT `ORDINAL_POSITION`, `COLUMN_DEFAULT`, `IS_NULLABLE`, `DATA_TYPE`, `CHARACTER_MAXIMUM_LENGTH`, `NUMERIC_PRECISION`, `NUMERIC_SCALE`, `COLUMN_TYPE`, `COLUMN_KEY`, `COLUMN_NAME`, IF(`COLUMN_COMMENT`='',NULL,`COLUMN_COMMENT`) AS `COLUMN_COMMENT` FROM `information_schema`.`COLUMNS` WHERE `TABLE_SCHEMA` = ? AND `TABLE_NAME` = ? ORDER BY `ORDINAL_POSITION` ASC;";
         log.trace("mapped select columns statement: {}", statement);
         return statement;
+    }
+
+    default String databaseTablePrimaryKeySelectRawQuery() {
+        return """
+                SELECT k.COLUMN_NAME
+                FROM information_schema.TABLES t
+                LEFT JOIN information_schema.KEY_COLUMN_USAGE k
+                  ON k.TABLE_SCHEMA = t.TABLE_SCHEMA AND k.TABLE_NAME = t.TABLE_NAME
+                  AND k.CONSTRAINT_NAME = 'PRIMARY' AND LOWER(k.COLUMN_NAME) != 'row_end'
+                WHERE t.TABLE_SCHEMA = ? AND t.TABLE_NAME = ?
+                  AND t.TABLE_TYPE IN ('SYSTEM VERSIONED', 'VIEW') AND t.TABLE_NAME != 'qs_queries'
+                ORDER BY k.ORDINAL_POSITION ASC
+                """;
     }
 
     default String databaseTableConstraintsSelectRawQuery() {
@@ -978,28 +942,23 @@ public interface MariaDbMapper {
         }
     }
 
+    private String viewQuerySource(String query, Instant timestamp) {
+        final String period = timestamp == null ? "" : " FOR SYSTEM_TIME AS OF TIMESTAMP '" + mariaDbFormatter.format(timestamp) + "'";
+        return "(" + query + ")" + period + " as tbl";
+    }
+
+    default String viewCountQuery(String query, Instant timestamp) {
+        return "SELECT COUNT(*) FROM " + viewQuerySource(query, timestamp);
+    }
+
     default String rawSelectQuery(String query, Instant timestamp, Long page, Long size) {
-        /* query check (this is enforced by the db also) */
-        final StringBuilder statement = new StringBuilder("SELECT * FROM (")
-                .append(query);
-        statement.append(")");
-        if (timestamp != null) {
-            statement.append(" FOR SYSTEM_TIME AS OF TIMESTAMP '")
-                    .append(mariaDbFormatter.format(timestamp))
-                    .append("'");
+        // MariaDB can discard ORDER BY inside a derived table. Page the saved SELECT itself.
+        final String select = paginateSubset(query, page, size);
+        if (timestamp == null) {
+            return select;
         }
-        statement.append(" as tbl");
-        /* pagination */
-        if (size != null && page != null) {
-            log.trace("pagination size/limit of {}", size);
-            statement.append(" LIMIT ")
-                    .append(size);
-            log.trace("pagination page/offset of {}", page);
-            statement.append(" OFFSET ")
-                    .append(page * size);
-        }
-        log.trace("mapped select query: {}", statement);
-        return statement.toString();
+        // Limit the snapshot to this statement without wrapping the ordered query in SELECT *.
+        return "SET STATEMENT system_versioning_asof='" + mariaDbFormatter.format(timestamp) + "' FOR " + select;
     }
 
     default String paginateSubset(String normalizedQuery, Long page, Long size) {

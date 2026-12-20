@@ -85,7 +85,7 @@
             :text="$t('toolbars.database.tables.tab')"
             :to="`/database/${$route.params.database_id}/table`" />
           <v-tab
-            v-if="isOwner"
+            v-if="isOwner || (secondaryReplica && cacheStore.isSystemUser)"
             :text="$t('toolbars.database.settings.tab')"
             :to="`/database/${$route.params.database_id}/settings`" />
         </v-tabs>
@@ -182,7 +182,7 @@ export default {
       if (!this.database) {
         return false
       }
-      if (this.database.is_public) {
+      if (this.cacheStore.isSystemUser || this.database.is_public) {
         return true
       }
       return this.hasReadAccess

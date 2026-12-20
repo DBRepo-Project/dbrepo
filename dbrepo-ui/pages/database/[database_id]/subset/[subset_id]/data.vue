@@ -111,7 +111,7 @@ export default {
       if (!this.database || !this.subset) {
         return false
       }
-      if (this.database.is_public) {
+      if (this.cacheStore.isSystemUser || this.database.is_public) {
         return true
       }
       if (!this.access) {
@@ -129,11 +129,11 @@ export default {
       this.loadingSubset = true
       const queryService = useQueryService()
       queryService.findOne(this.$route.params.database_id, this.$route.params.subset_id)
-        .then((subset) => {
-          this.subset = subset
-          this.$refs.queryResults.reExecute(subset.id)
-          this.$refs.queryResults.reExecuteCount(subset.id)
-          this.loadingSubset = false
+        .then(async (subset) => {
+          this.cacheStore.setSubset(subset)
+          await this.$nextTick()
+          this.$refs.queryResults?.reExecute(subset.id)
+          this.$refs.queryResults?.reExecuteCount(subset.id)
         })
         .catch(({code, message}) => {
           this.loadingSubset = false

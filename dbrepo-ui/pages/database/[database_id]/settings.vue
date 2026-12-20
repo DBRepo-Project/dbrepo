@@ -1,9 +1,23 @@
 <template>
   <div
-    v-if="canViewSettings">
+    v-if="canViewSettings || canRestrictReplica">
     <DatabaseToolbar
       ref="toolbar" />
+    <v-card
+      v-if="canRestrictReplica"
+      variant="flat"
+      :title="$t('pages.database.subpages.settings.replica.title')"
+      :subtitle="$t('pages.database.subpages.settings.replica.hint')">
+      <v-card-actions>
+        <v-btn
+          :loading="loading"
+          :disabled="database.replica_private"
+          :text="$t(database.replica_private ? 'pages.database.subpages.settings.replica.private' : 'pages.database.subpages.settings.replica.restrict')"
+          @click="restrictReplica" />
+      </v-card-actions>
+    </v-card>
     <v-window
+      v-if="canViewSettings"
       v-model="tab">
       <v-window-item>
         <v-card
@@ -90,6 +104,20 @@
           </v-card-text>
         </v-card>
         <v-divider />
+        <v-alert
+          v-for="pending in pendingDashboardSyncs"
+          :key="pending.username"
+          type="warning"
+          variant="tonal"
+          class="ma-4">
+          {{ $t('error.access.dashboard_sync_user', {username: pending.username}) }}
+          <v-btn
+            class="ml-3"
+            :loading="syncingDashboard === pending.username"
+            :disabled="syncingDashboard !== null || !canRetryDashboardSync(pending)"
+            :text="$t('navigation.retry')"
+            @click="retryDashboardSync(pending)" />
+        </v-alert>
         <v-card
           variant="flat"
           rounded="0"
@@ -281,7 +309,7 @@
       <v-dialog
         v-model="editAccessDialog"
         max-width="640">
-        <EditAccess :user-id="username" :access-type="accessType" @close-dialog="closeDialog" />
+        <EditAccess :username="username" :access-type="accessType" @close-dialog="closeDialog" />
       </v-dialog>
     </v-window>
     <v-breadcrumbs :items="items" class="pa-0 mt-2" />
@@ -301,6 +329,7 @@ export default {
   },
   data () {
     return {
+      syncingDashboard: null,
       dialogDelete: false,
       confirm: null,
       username: null,
@@ -381,6 +410,12 @@ export default {
     }
   },
   computed: {
+    dashboardSyncKey () {
+      return JSON.stringify([this.cacheUser?.preferred_username, this.$route.params.database_id])
+    },
+    pendingDashboardSyncs () {
+      return this.cacheStore.dashboardSyncFailures[this.dashboardSyncKey] || []
+    },
     tab () {
       return 0
     },
@@ -433,7 +468,7 @@ export default {
       if (!this.roles) {
         return false
       }
-      return this.roles.includes('update-database-access')
+      return this.roles.includes('update-database-access') || this.roles.includes('delete-database-access')
     },
     canCreateAccess () {
       if (!this.roles) {
@@ -449,6 +484,10 @@ export default {
     },
     secondaryReplica () {
       return isSecondaryReplica(this.database, this.$config.public.api.client)
+    },
+    canRestrictReplica () {
+      return this.database && this.cacheUser && this.secondaryReplica &&
+        (this.cacheStore.isSystemUser || (this.canViewSettings && this.roles?.includes('modify-database-visibility')))
     },
     canViewSettings () {
       if (!this.database || !this.cacheUser) {
@@ -493,19 +532,22 @@ export default {
     }
   },
   watch: {
+    canViewSettings: {
+      immediate: true,
+      handler (allowed) {
+        if (allowed && this.users.length === 0) this.loadUsers()
+      }
+    },
     database (val) {
       if (!val) {
         return
       }
       this.modifyVisibility.is_public = this.database.is_public
       this.modifyOwner.username = this.database.owner.username
-      this.findGrants()
+      if (this.canViewSettings) this.findGrants()
     }
   },
   mounted () {
-    if (this.users.length === 0) {
-      this.loadUsers()
-    }
     if (!this.database) {
       return
     }
@@ -522,14 +564,58 @@ export default {
       this.accesses = this.database.accesses
       this.accesses.forEach(a => this.findGrant(a.user.username))
     },
-    closeDialog () {
+    closeDialog (result = {}) {
+      if (result.success && result.username) this.clearDashboardSync(result.username)
+      if (result.dashboardSync) {
+        const pending = result.dashboardSync
+        this.cacheStore.dashboardSyncFailures[this.dashboardSyncKey] = [
+          ...this.pendingDashboardSyncs.filter(p => p.username !== pending.username), pending
+        ]
+      }
       this.editAccessDialog = false
       this.cacheStore.reloadDatabase()
     },
+    canRetryDashboardSync (pending) {
+      const role = {create: 'create-database-access', update: 'update-database-access', remove: 'delete-database-access'}[pending.operation]
+      return this.roles?.includes(role)
+    },
+    async retryDashboardSync (pending) {
+      this.syncingDashboard = pending.username
+      const toast = useToastInstance()
+      try {
+        const database = await useDatabaseService().findOne(this.$route.params.database_id)
+        const grant = database.accesses.find(a => a.user.username === pending.username)
+        // Do not reapply an obsolete grant if another request has changed it in the meantime.
+        if ((pending.operation === 'remove' && grant) ||
+            (pending.operation !== 'remove' && grant?.type !== pending.type)) {
+          toast.warning(this.$t('error.access.changed'))
+          this.cacheStore.dashboardSyncFailures[this.dashboardSyncKey] = this.pendingDashboardSyncs.map(p =>
+            p.username === pending.username ? {...p, operation: grant ? 'update' : 'remove', type: grant?.type || 'revoke'} : p)
+          this.cacheStore.setDatabase(database)
+          return
+        }
+        await useAccessService()[pending.operation](this.$route.params.database_id, pending.username, {type: pending.type})
+        this.clearDashboardSync(pending.username)
+        toast.success(this.$t('success.access.synchronized'))
+      } catch ({code, message}) {
+        toast.error(typeof code === 'string' ? this.$t(code) : message)
+      } finally {
+        this.syncingDashboard = null
+        this.cacheStore.reloadDatabase()
+      }
+    },
+    clearDashboardSync (username) {
+      this.cacheStore.dashboardSyncFailures[this.dashboardSyncKey] = this.pendingDashboardSyncs.filter(p => p.username !== username)
+    },
     updateDatabaseVisibility () {
+      this.saveVisibility(useDatabaseService().updateVisibility(this.$route.params.database_id, this.modifyVisibility))
+    },
+    restrictReplica () {
+      this.saveVisibility(useDatabaseService().restrictReplica(this.$route.params.database_id))
+    },
+    saveVisibility (request) {
       this.loading = true
-      const databaseService = useDatabaseService()
-      databaseService.updateVisibility(this.$route.params.database_id, this.modifyVisibility)
+      request
         .then(() => {
           const toast = useToastInstance()
           toast.success(this.$t('success.database.visibility'))

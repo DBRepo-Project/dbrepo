@@ -21,6 +21,7 @@ interface DatabaseDto {
   exchange_type: string | null;
   replica_urls?: Record<string, string> | null;
   creation_location?: string | null;
+  replica_private?: boolean;
 }
 
 interface UploadResponseDto {

@@ -102,7 +102,7 @@ export default {
       if (!this.database) {
         return false
       }
-      if (this.database.is_public) {
+      if (this.cacheStore.isSystemUser || this.database.is_public) {
         return true
       }
       return this.access

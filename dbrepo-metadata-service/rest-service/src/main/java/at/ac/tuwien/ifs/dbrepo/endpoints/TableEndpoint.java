@@ -332,7 +332,7 @@ public class TableEndpoint extends RestEndpoint {
         if (notification.getCreationId() == null) {
             throw new MalformedException("Replication table creation id is missing");
         }
-        final Database database = databaseService.findById(databaseId);
+        final Database database = databaseService.findForUpdateById(databaseId);
         final Table existing = findExistingReplicatedTable(database, notification.getCreationId());
         if (existing != null) {
             return ResponseEntity.status(HttpStatus.OK)
