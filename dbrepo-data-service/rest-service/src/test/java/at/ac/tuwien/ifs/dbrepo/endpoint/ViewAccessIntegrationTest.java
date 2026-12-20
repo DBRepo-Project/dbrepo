@@ -19,6 +19,7 @@ import at.ac.tuwien.ifs.dbrepo.core.exception.ViewNotFoundException;
 import at.ac.tuwien.ifs.dbrepo.core.exception.RemoteUnavailableException;
 import at.ac.tuwien.ifs.dbrepo.service.MetadataService;
 import java.security.Principal;
+import java.time.Instant;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -149,6 +150,37 @@ class ViewAccessIntegrationTest extends BaseTest {
                 new MockHttpServletRequest("HEAD", "/"), "application/json", null);
         assertEquals("1", head.getHeaders().getFirst("X-Count"));
         assertTrue(endpoint.getStatistic(DATABASE_1_ID, VIEW_1_ID, null).getBody().toString().contains("current_column"));
+    }
+
+    @Test
+    void viewOrderingSurvivesPagingExportAndSnapshots() throws Exception {
+        current = snapshot(View.builder().id(VIEW_1_ID).databaseId(DATABASE_1_ID).internalName("ordered")
+                .isPublic(true).query("SELECT id FROM weather_aus ORDER BY id DESC").build(), List.of());
+
+        assertEquals("[{\"id\":3},{\"id\":2}]", page(0, null));
+        assertEquals("[{\"id\":1}]", page(1, null));
+        assertEquals(List.of("id", "3", "2", "1"), read("csv", null).lines().toList());
+        assertEquals("[{\"id\":3},{\"id\":2}]", page(0, Instant.parse("2035-01-01T00:00:00Z")));
+        assertEquals("[]", page(0, Instant.parse("2000-01-01T00:00:00Z")));
+    }
+
+    @Test
+    void viewPaginationHonoursStoredLimitAndOffset() throws Exception {
+        current = snapshot(View.builder().id(VIEW_1_ID).databaseId(DATABASE_1_ID).internalName("bounded")
+                .isPublic(true).query("SELECT id FROM weather_aus ORDER BY `date` DESC, id DESC LIMIT 1 OFFSET 1")
+                .build(), List.of());
+
+        assertEquals("[{\"id\":2}]", page(0, null));
+        assertEquals("[]", page(1, null));
+        assertEquals(List.of("id", "2"), read("csv", null).lines().toList());
+    }
+
+    private String page(long page, Instant timestamp) throws Exception {
+        var response = endpoint.getData(DATABASE_1_ID, VIEW_1_ID, page, 2L, timestamp,
+                new MockHttpServletRequest("GET", "/"), "application/json", null);
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        response.getBody().writeTo(bytes);
+        return bytes.toString(java.nio.charset.StandardCharsets.UTF_8);
     }
 
     private void warm() throws Exception {
