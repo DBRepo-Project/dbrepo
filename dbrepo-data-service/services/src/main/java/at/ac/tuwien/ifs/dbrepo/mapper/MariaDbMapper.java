@@ -952,18 +952,13 @@ public interface MariaDbMapper {
     }
 
     default String rawSelectQuery(String query, Instant timestamp, Long page, Long size) {
-        final StringBuilder statement = new StringBuilder("SELECT * FROM ").append(viewQuerySource(query, timestamp));
-        /* pagination */
-        if (size != null && page != null) {
-            log.trace("pagination size/limit of {}", size);
-            statement.append(" LIMIT ")
-                    .append(size);
-            log.trace("pagination page/offset of {}", page);
-            statement.append(" OFFSET ")
-                    .append(page * size);
+        // MariaDB can discard ORDER BY inside a derived table. Page the saved SELECT itself.
+        final String select = paginateSubset(query, page, size);
+        if (timestamp == null) {
+            return select;
         }
-        log.trace("mapped select query: {}", statement);
-        return statement.toString();
+        // Limit the snapshot to this statement without wrapping the ordered query in SELECT *.
+        return "SET STATEMENT system_versioning_asof='" + mariaDbFormatter.format(timestamp) + "' FOR " + select;
     }
 
     default String paginateSubset(String normalizedQuery, Long page, Long size) {
