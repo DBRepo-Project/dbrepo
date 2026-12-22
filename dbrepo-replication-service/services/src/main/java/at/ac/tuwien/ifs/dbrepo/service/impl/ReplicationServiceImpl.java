@@ -139,11 +139,23 @@ public class ReplicationServiceImpl implements ReplicationService {
     private UUID prepareDatabaseWhileActive(UUID databaseId, String targetSite) {
         final String target = bootstrapTarget(targetSite);
         requirePrimaryDatabase(fetchDatabase(databaseId));
-        final UUID requestId = DatabaseBootstrapDto.idFor(databaseId, target);
-        final ReplicationOutboxEntry job = bootstrapJob(requestId, target,
-                ReplicationOutboxOperationType.DATABASE_PREPARE, databaseId, null, null, List.of(), null);
+        final var job = preparationJob(databaseId, target);
         outboxService.enqueueAll(List.of(job));
         return job.getId();
+    }
+
+    private ReplicationOutboxEntry preparationJob(UUID databaseId, String target) {
+        UUID attempt = DatabaseBootstrapDto.idFor(databaseId, target);
+        while (true) {
+            final var job = bootstrapJob(attempt, target, ReplicationOutboxOperationType.DATABASE_PREPARE,
+                    databaseId, null, null, List.of(), null);
+            if (outboxService.findById(job.getId()).map(ReplicationOutboxEntry::getStatus)
+                    .orElse(null) != ReplicationOutboxStatus.CANCELLED) {
+                return job;
+            }
+            // Repeated requests and bootstrap callbacks must agree on the next attempt after a restart.
+            attempt = job.getId();
+        }
     }
 
     @Override
@@ -176,8 +188,7 @@ public class ReplicationServiceImpl implements ReplicationService {
         if (!purged.isEmpty()) request.views().forEach(view -> requireCurrentView(source, view));
         requireFencesInManifest(databaseId, request.tombstones());
         final List<ReplicationOutboxEntry> jobs = new ArrayList<>();
-        final UUID preparation = bootstrapJob(DatabaseBootstrapDto.idFor(databaseId, target), target,
-                ReplicationOutboxOperationType.DATABASE_PREPARE, databaseId, null, null, List.of(), null).getId();
+        final UUID preparation = preparationJob(databaseId, target).getId();
         final ReplicationOutboxEntry database = bootstrapJob(request.requestId(), target,
                 ReplicationOutboxOperationType.DATABASE_CREATE, databaseId, null, request.database().toBuilder().purgeTombstones(request.tombstones()).build(),
                 List.of(preparation), null);
@@ -525,7 +536,7 @@ public class ReplicationServiceImpl implements ReplicationService {
 
     private DatabaseSynchronisationResult synchroniseDatabaseWhileActive(UUID databaseId, int pageSize) {
         requirePositivePageSize(pageSize);
-        final DatabaseDto database = fetchDatabase(databaseId);
+        final DatabaseDto database = fetchDatabase(databaseId, true);
         requirePrimaryDatabase(database);
         if (database.getReplicaUrls() == null || database.getReplicaUrls().isEmpty()) {
             log.info("Skip database data synchronization: missing replica URLs for database {}", databaseId);
@@ -877,8 +888,12 @@ public class ReplicationServiceImpl implements ReplicationService {
     }
 
     private DatabaseDto fetchDatabase(UUID databaseId) {
+        return fetchDatabase(databaseId, false);
+    }
+
+    private DatabaseDto fetchDatabase(UUID databaseId, boolean includeArchived) {
         final ResponseEntity<DatabaseDto> response = metadataServiceRestTemplate.exchange("/api/v1/database/"
-                + databaseId, HttpMethod.GET, HttpEntity.EMPTY, DatabaseDto.class);
+                + databaseId + (includeArchived ? "?include_archived=true" : ""), HttpMethod.GET, HttpEntity.EMPTY, DatabaseDto.class);
         return requireBody(response, "database lookup");
     }
 

@@ -68,6 +68,19 @@ class SubsetHistoryIntegrationTest {
         return values;
     }
 
+    @Test void nativeSubsetKeepsAUserColumnNamedReplicationKey() throws Exception {
+        aTable.setReplicaUrls(Map.of());
+        final var db = database("subset_history_a", aId, aTable);
+        final String query = "select replication_key from measurements";
+        try (var c = connection("subset_history_a"); var s = c.createStatement()) {
+            s.execute("INSERT INTO measurements(pk,value,replication_key) VALUES (1,20,'7')");
+            final Instant selected = Instant.now().plusSeconds(1);
+            final var subset = SubsetHistory.capture(c, db, A, query, selected);
+            assertEquals(List.of(7), values(c, subset.sql()));
+            assertEquals(List.of(7), values(c, SubsetHistory.replay(c, db, A, selected, subset.context(), query, A)));
+        }
+    }
+
     @Test void emptyReplicaNeedsNoPriorTupleDeliveryAndMissingEvidenceStillFailsClosed() throws Exception {
         try (var a=connection("subset_history_a"); var b=connection("subset_history_b"); var ddl=b.createStatement()) {
             final var empty=SubsetHistory.capture(a,database("subset_history_a",aId,aTable),A,"select value from measurements",T);

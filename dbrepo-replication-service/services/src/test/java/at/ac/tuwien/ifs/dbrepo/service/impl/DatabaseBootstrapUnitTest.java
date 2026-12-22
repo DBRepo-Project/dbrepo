@@ -27,6 +27,32 @@ class DatabaseBootstrapUnitTest {
     private final UUID databaseId = UUID.randomUUID(), tableId = UUID.randomUUID(), viewId = UUID.randomUUID();
 
     @Test
+    void addingACancelledReplicaQueuesOneNewPreparationAndKeepsItsHistory() throws Exception {
+        final String path = directory.resolve("outbox.json").toString();
+        when(metadata.exchange(eq("/api/v1/database/" + databaseId), eq(HttpMethod.GET), eq(HttpEntity.EMPTY), eq(DatabaseDto.class)))
+                .thenReturn(ResponseEntity.ok(DatabaseDto.builder().id(databaseId).creationLocation(ORIGIN).build()));
+        final UUID cancelled, replacement;
+        try (var outbox = new FileReplicationOutboxService(json, path)) {
+            final var service = service(outbox);
+            cancelled = service.prepareDatabase(databaseId, TARGET);
+            outbox.cancel(cancelled, "Wrong target", "admin");
+            replacement = service.prepareDatabase(databaseId, TARGET);
+            assertNotEquals(cancelled, replacement);
+        }
+        try (var outbox = new FileReplicationOutboxService(json, path)) {
+            final var service = service(outbox);
+            assertEquals(replacement, service.prepareDatabase(databaseId, TARGET));
+            assertEquals(ReplicationOutboxStatus.CANCELLED, outbox.findById(cancelled).orElseThrow().getStatus());
+            assertEquals(List.of(replacement), outbox.findDue(java.time.Instant.now(), 10).stream()
+                    .map(ReplicationOutboxEntry::getId).toList());
+            final var jobs = service.bootstrapDatabase(new DatabaseBootstrapDto(DatabaseBootstrapDto.idFor(databaseId, TARGET),
+                    TARGET, DatabaseNotificationDto.builder().creationId(databaseId)
+                    .createDatabaseDto(CreateDatabaseDto.builder().build()).build(), List.of(), List.of()));
+            assertEquals(List.of(replacement), outbox.findById(jobs.getFirst()).orElseThrow().getDependencies());
+        }
+    }
+
+    @Test
     void bootstrapPersistsOrderedJobsOnlyOnceAndResumesAfterPreparationFailureAndRestart() throws Exception {
         final String path = directory.resolve("outbox.json").toString();
         final var request = new DatabaseBootstrapDto(DatabaseBootstrapDto.idFor(databaseId, TARGET), TARGET,

@@ -87,7 +87,7 @@ class ReplicationUnitTest(unittest.TestCase):
             with self.assertRaises(ForbiddenError):
                 RestClient(username="system", password="secret").get_replication_status()
 
-    def test_synchronise_database_replication_succeeds(self):
+    def test_legacy_synchronise_database_replication_succeeds(self):
         database_id = '6bd39359-b154-456d-b9c2-caa516a45732'
         payload = {
             'status': 'completed',
@@ -117,7 +117,7 @@ class ReplicationUnitTest(unittest.TestCase):
                     database_id=database_id,
                     page_size=0)
 
-    def test_synchronise_table_replication_succeeds(self):
+    def test_legacy_synchronise_table_replication_succeeds(self):
         database_id = '6bd39359-b154-456d-b9c2-caa516a45732'
         table_id = 'd39a0f4d-502c-47dc-b0f2-9089d8e9c935'
         payload = {
@@ -153,6 +153,8 @@ class ReplicationUnitTest(unittest.TestCase):
         payload = {
             'id': database_id,
             'name': 'test',
+            'replica_urls': {'https://site-b.example': None},
+            'creation_location': 'https://primary.example',
             'owned_by': '8638c043-5145-4be8-a3e4-4b79991b0a16',
             'contact': UserBrief(id='8638c043-5145-4be8-a3e4-4b79991b0a16', username='mweise').model_dump(),
             'internal_name': 'test_abcd',
@@ -167,6 +169,8 @@ class ReplicationUnitTest(unittest.TestCase):
                 replica_url='https://site-b.example',
                 replica_database_id=replica_database_id)
 
+            self.assertEqual({'https://site-b.example': None}, response.replica_urls)
+            self.assertEqual('https://primary.example', response.creation_location)
             self.assertEqual(database_id, response.id)
             self.assertEqual('https://site-b.example', mock.last_request.json()['replica_url'])
             self.assertEqual(replica_database_id, mock.last_request.json()['replica_database_id'])

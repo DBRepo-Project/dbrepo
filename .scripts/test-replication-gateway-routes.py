@@ -19,6 +19,7 @@ class ReplicationGatewayRoutesTest(unittest.TestCase):
             locations = re.findall(r'location ~ "([^"]+)"\s*\{(.*?)\n\s*}', config, re.S)
             cases = {f"{BASE}/table/{TABLE}/{suffix}": "data-service"
                      for suffix in ("timestamps", "timestamps/tuple-key", "data", "data/replicate", "history", "statistic")}
+            cases[f"{BASE}/replication/activate"] = "data-service"
             cases[f"{BASE}/replication/outbox"] = "data-service"
             cases[f"{BASE}/replication/journal?after=0&limit=100"] = "data-service"
             for suffix in ("snapshots", "snapshots/imports", f"snapshots/{TABLE}/reconcile", f"snapshots/{TABLE}/chunks/0"):
