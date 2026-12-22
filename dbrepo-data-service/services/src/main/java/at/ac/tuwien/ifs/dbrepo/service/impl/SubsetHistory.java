@@ -39,6 +39,7 @@ public final class SubsetHistory {
                         org.springframework.http.HttpStatus.GONE, "Physical table data is permanently unavailable");
             }
             if (hasKey(c, table)) {
+                if (!replicated(db, table)) continue;
                 TupleVersionHistory.prepareImported(c, table);
                 prepareDomains(c, table);
             }
@@ -51,7 +52,7 @@ public final class SubsetHistory {
             // The counter and all table proofs are read from the same InnoDB read view.
             final long cut = TupleVersionHistory.cut(c);
             for (Table table : referenced.values()) {
-                final boolean nativeOnly = !hasKey(c, table);
+                final boolean nativeOnly = !replicated(db, table) || !hasKey(c, table);
                 if (!nativeOnly) {
                     TupleVersionHistory.backfillLocal(c, site, db.getId(), table,
                             table.getCreationLocation() == null || table.getCreationLocation().equals(site));
@@ -122,7 +123,7 @@ public final class SubsetHistory {
                 if (!Objects.equals(site, localSite) || !execution.databaseId().equals(db.getId())) {
                     throw incomplete("An unreplicated native version has no cross-site identity");
                 }
-                relations.put(name, "SELECT " + columns(c, table, "h", false) + " FROM " + quote(table.getInternalName())
+                relations.put(name, "SELECT " + columns(c, table, "h", !replicated(db, table)) + " FROM " + quote(table.getInternalName())
                         + " FOR SYSTEM_TIME AS OF TIMESTAMP " + literal(selected) + " h");
                 continue;
             }
@@ -268,11 +269,11 @@ public final class SubsetHistory {
                 + literal(table.getId().toString()) + " AND m.replication_id=i.replication_key AND m.master_site_ts=i._master_site_ts)";
     }
 
-    private static String columns(Connection c, Table table, String alias, boolean internal) throws SQLException {
-        return columns(c, table, alias, internal, Map.of());
+    private static String columns(Connection c, Table table, String alias, boolean includeKey) throws SQLException {
+        return columns(c, table, alias, includeKey, Map.of());
     }
 
-    private static String columns(Connection c, Table table, String alias, boolean internal,
+    private static String columns(Connection c, Table table, String alias, boolean includeKey,
                                    Map<String,String> projection) throws SQLException {
         final List<String> columns = new ArrayList<>();
         try (var s = c.prepareStatement("SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE()"
@@ -282,7 +283,7 @@ public final class SubsetHistory {
                 while (rows.next()) {
                     final String name = rows.getString(1);
                     if (!name.equalsIgnoreCase("ROW_START") && !name.equalsIgnoreCase("ROW_END")
-                            && (internal || !name.equals("replication_key"))) {
+                            && (includeKey || !name.equalsIgnoreCase("replication_key"))) {
                         columns.add(projection.getOrDefault(name, alias + "." + quote(name)));
                     }
                 }
@@ -290,6 +291,11 @@ public final class SubsetHistory {
         }
         if (columns.isEmpty()) throw incomplete("Historical table schema is unavailable");
         return String.join(",", columns);
+    }
+
+    private static boolean replicated(Database db, Table table) {
+        return (db.getReplicaUrls() != null && !db.getReplicaUrls().isEmpty())
+                || (table.getReplicaUrls() != null && !table.getReplicaUrls().isEmpty());
     }
 
     private static boolean hasKey(Connection c, Table table) throws SQLException {
