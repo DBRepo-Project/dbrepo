@@ -79,7 +79,7 @@ public class ViewServiceMariaDbImpl extends DataConnector implements ViewService
                 .databaseId(database.getId())
                 .columns(new LinkedList<>())
                 .build();
-        try {
+        try (var guard = useInventory(database, null, internalName)) {
             /* create view if not exists */
             long start = System.currentTimeMillis();
             connection.prepareStatement(mariaDbMapper.viewCreateRawQuery(view.getInternalName(), query))
