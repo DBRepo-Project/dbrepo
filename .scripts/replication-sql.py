@@ -148,11 +148,12 @@ def execute(args, sql):
     require(args.metadata_container and re.fullmatch(r"[a-zA-Z0-9_-]+", args.metadata_container),
             "Explicit metadata container required to verify the SSH site's BASE_URL")
     # Reads an existing container secret without exporting it to this process, argv, or evidence.
-    remote = ["sh", "-c", 'origin=$(docker exec "$1" printenv BASE_URL) || exit 2; '
-              '[ "$origin" = "$2" ] || exit 2; shift 2; exec "$@"', "sh", args.metadata_container, args.site_url,
-              "docker", "exec", "-i", args.container, "sh", "-c",
-              'test -n "$MARIADB_ROOT_PASSWORD" || exit 2; MYSQL_PWD="$MARIADB_ROOT_PASSWORD"; '
-              'export MYSQL_PWD; exec mariadb --no-defaults -uroot --batch --raw --skip-column-names']
+    check_site = ('origin=$(docker exec "$1" printenv BASE_URL) || exit 2; '
+                  '[ "$origin" = "$2" ] || exit 2; shift 2; exec "$@"')
+    run_client = ('test -n "$MARIADB_ROOT_PASSWORD" || exit 2; MYSQL_PWD="$MARIADB_ROOT_PASSWORD"; '
+                  'export MYSQL_PWD; exec mariadb --no-defaults -uroot --batch --raw --skip-column-names')
+    remote = ["sh", "-c", check_site, "sh", args.metadata_container, args.site_url,
+              "docker", "exec", "-i", args.container, "sh", "-c", run_client]
     argv = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", args.ssh, shlex.join(remote)]
     try:
         result = subprocess.run(argv, input="SET time_zone='+00:00'; SET SESSION max_statement_time=10; "

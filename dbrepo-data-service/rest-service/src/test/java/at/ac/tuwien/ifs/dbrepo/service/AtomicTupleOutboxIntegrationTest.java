@@ -74,10 +74,11 @@ class AtomicTupleOutboxIntegrationTest {
         ReflectionTestUtils.setField(replication, "baseUrl", "https://origin.example");
         service = new TableServiceMariaDbImpl(mock(DataMapper.class), Mappers.getMapper(MariaDbMapper.class),
                 mock(SubsetService.class), mock(StorageService.class), mock(DataService.class), replication);
-        try (Connection root = DriverManager.getConnection(url + "?sslMode=disable", "root", password)) {
-            root.createStatement().execute("DROP DATABASE IF EXISTS atomic_tuple_test");
-            root.createStatement().execute("CREATE DATABASE atomic_tuple_test");
-            root.createStatement().execute("CREATE TABLE atomic_tuple_test.samples "
+        try (Connection root = DriverManager.getConnection(url + "?sslMode=disable", "root", password);
+             var sql = root.createStatement()) {
+            sql.execute("DROP DATABASE IF EXISTS atomic_tuple_test");
+            sql.execute("CREATE DATABASE atomic_tuple_test");
+            sql.execute("CREATE TABLE atomic_tuple_test.samples "
                     + "(replication_key VARCHAR(36) PRIMARY KEY, sample_value INT) WITH SYSTEM VERSIONING");
         }
         try (Connection root = connection()) {
@@ -200,9 +201,9 @@ class AtomicTupleOutboxIntegrationTest {
 
     @Test
     void failedOutboxInsertRollsBackInsertUpdateDeleteAndHistory() throws Exception {
-        try (Connection root = connection()) {
-            root.createStatement().execute("INSERT INTO samples VALUES ('a', 1), ('b', 1)");
-            root.createStatement().execute("CREATE TRIGGER fail_outbox BEFORE INSERT "
+        try (Connection root = connection(); var sql = root.createStatement()) {
+            sql.execute("INSERT INTO samples VALUES ('a', 1), ('b', 1)");
+            sql.execute("CREATE TRIGGER fail_outbox BEFORE INSERT "
                     + "ON tuple_replication_notification_outbox FOR EACH ROW SIGNAL SQLSTATE '45000' "
                     + "SET MESSAGE_TEXT = 'injected outbox failure'");
         }
@@ -286,7 +287,8 @@ class AtomicTupleOutboxIntegrationTest {
         var failure = assertThrows(SQLException.class,
                 () -> service.createTupleWithTimestamps(database, table, tuple("a", 1)));
         assertEquals(1205, failure.getErrorCode());
-        try (Connection root = connection(); var rows = root.createStatement().executeQuery("SELECT NEXT VALUE FOR legacy_write_attempt")) {
+        try (Connection root = connection(); var sql = root.createStatement();
+             var rows = sql.executeQuery("SELECT NEXT VALUE FOR legacy_write_attempt")) {
             assertTrue(rows.next());
             assertEquals(2, rows.getInt(1));
         }
@@ -305,9 +307,9 @@ class AtomicTupleOutboxIntegrationTest {
 
     @Test
     void nonTransactionalSourceIsRejectedBeforeMutation() throws Exception {
-        try (Connection root = connection()) {
-            root.createStatement().execute("ALTER TABLE samples DROP SYSTEM VERSIONING");
-            root.createStatement().execute("ALTER TABLE samples ENGINE=MyISAM");
+        try (Connection root = connection(); var sql = root.createStatement()) {
+            sql.execute("ALTER TABLE samples DROP SYSTEM VERSIONING");
+            sql.execute("ALTER TABLE samples ENGINE=MyISAM");
         }
         assertThrows(QueryMalformedException.class, () -> service.createTuple(database, table, tuple("a", 1)));
         assertEquals(0, count("samples"));
@@ -328,7 +330,8 @@ class AtomicTupleOutboxIntegrationTest {
     }
 
     private long count(String relation) throws Exception {
-        try (Connection root = connection(); var result = root.createStatement().executeQuery("SELECT COUNT(*) FROM " + relation)) {
+        try (Connection root = connection(); var sql = root.createStatement();
+             var result = sql.executeQuery("SELECT COUNT(*) FROM " + relation)) {
             assertTrue(result.next());
             return result.getLong(1);
         }
