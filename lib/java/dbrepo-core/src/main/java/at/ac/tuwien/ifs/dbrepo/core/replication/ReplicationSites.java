@@ -20,6 +20,14 @@ public final class ReplicationSites {
         }
     }
 
+    public static String stripTrailingSlashes(String value) {
+        int end = value.length();
+        while (end > 0 && value.charAt(end - 1) == '/') {
+            end--;
+        }
+        return value.substring(0, end);
+    }
+
     private static String normalize(String site) {
         if (site == null) {
             throw new IllegalArgumentException("Missing local site");
@@ -36,6 +44,6 @@ public final class ReplicationSites {
         final int port = uri.getPort();
         final boolean defaultPort = port == -1 || (scheme.equals("https") ? port == 443 : port == 80);
         return scheme + "://" + uri.getHost().toLowerCase(Locale.ROOT)
-                + (defaultPort ? "" : ":" + port) + uri.getPath().replaceAll("/+$", "");
+                + (defaultPort ? "" : ":" + port) + stripTrailingSlashes(uri.getPath());
     }
 }

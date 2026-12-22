@@ -43,6 +43,17 @@ class ReplicaDdlMariaDbTest {
     }
 
     @Test
+    void receiptMustBelongToTheSelectedCatalog() throws Exception {
+        try (var connection = connect()) {
+            ReplicaDdl.createDatabase(connection, schema, localId.toString());
+            connection.setCatalog("information_schema");
+            assertThrows(SQLException.class, () -> ReplicaDdl.isReplicaDatabase(connection, schema));
+            connection.setCatalog(schema);
+            assertTrue(ReplicaDdl.isReplicaDatabase(connection, schema));
+        }
+    }
+
+    @Test
     void partialQueryStoreInitializationAndLostResponseResumeWithoutDroppingData() throws Exception {
         final MariaDbMapper mapper = Mappers.getMapper(MariaDbMapper.class);
         final MariaDbMapper failing = spy(mapper);

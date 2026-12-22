@@ -33,6 +33,7 @@ import java.util.UUID;
 
 import static org.mockito.Mockito.*;
 import static org.springframework.security.config.Customizer.withDefaults;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -52,10 +53,18 @@ class OutboxEndpointCancellationTest {
     }
 
     @Test
+    void cancellationRequiresCsrfToken() throws Exception {
+        mvc.perform(post(path()).header(HttpHeaders.AUTHORIZATION, authorization("operator"))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"retired\"}"))
+                .andExpect(status().isForbidden());
+        verifyNoInteractions(outbox, replication);
+    }
+
+    @Test
     void cancellationRequiresSystemAuthority() throws Exception {
-        mvc.perform(post(path()).contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"retired\"}"))
+        mvc.perform(post(path()).with(csrf()).contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"retired\"}"))
                 .andExpect(status().isUnauthorized());
-        mvc.perform(post(path()).header(HttpHeaders.AUTHORIZATION, authorization("reader"))
+        mvc.perform(post(path()).with(csrf()).header(HttpHeaders.AUTHORIZATION, authorization("reader"))
                         .contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"retired\"}"))
                 .andExpect(status().isForbidden());
         verifyNoInteractions(outbox, replication);
@@ -64,7 +73,7 @@ class OutboxEndpointCancellationTest {
     @Test
     void reasonIsRequiredAndBounded() throws Exception {
         for (String body : new String[]{"{}", "{\"reason\":\" \"}", "{\"reason\":\"" + "x".repeat(2001) + "\"}"}) {
-            mvc.perform(post(path()).header(HttpHeaders.AUTHORIZATION, authorization("operator"))
+            mvc.perform(post(path()).with(csrf()).header(HttpHeaders.AUTHORIZATION, authorization("operator"))
                             .contentType(MediaType.APPLICATION_JSON).content(body))
                     .andExpect(status().isBadRequest());
         }
@@ -75,7 +84,7 @@ class OutboxEndpointCancellationTest {
     void auditActorComesFromAuthenticatedPrincipal() throws Exception {
         when(outbox.cancel(id, "retired", "operator"))
                 .thenReturn(ReplicationOutboxEntry.builder().id(id).status(ReplicationOutboxStatus.CANCELLED).build());
-        mvc.perform(post(path()).header(HttpHeaders.AUTHORIZATION, authorization("operator"))
+        mvc.perform(post(path()).with(csrf()).header(HttpHeaders.AUTHORIZATION, authorization("operator"))
                         .contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"retired\"}"))
                 .andExpect(status().isOk());
         verify(outbox).cancel(id, "retired", "operator");
@@ -85,11 +94,11 @@ class OutboxEndpointCancellationTest {
     @Test
     void unknownAndSucceededJobsReturnExplicitErrors() throws Exception {
         when(outbox.cancel(id, "retired", "operator")).thenThrow(new NoSuchElementException("missing"));
-        mvc.perform(post(path()).header(HttpHeaders.AUTHORIZATION, authorization("operator"))
+        mvc.perform(post(path()).with(csrf()).header(HttpHeaders.AUTHORIZATION, authorization("operator"))
                         .contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"retired\"}"))
                 .andExpect(status().isNotFound());
         doThrow(new IllegalStateException("already succeeded")).when(outbox).cancel(id, "retired", "operator");
-        mvc.perform(post(path()).header(HttpHeaders.AUTHORIZATION, authorization("operator"))
+        mvc.perform(post(path()).with(csrf()).header(HttpHeaders.AUTHORIZATION, authorization("operator"))
                         .contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"retired\"}"))
                 .andExpect(status().isConflict());
     }
@@ -98,7 +107,7 @@ class OutboxEndpointCancellationTest {
     void cancelledJobCannotBeManuallyRetried() throws Exception {
         when(outbox.findById(id)).thenReturn(Optional.of(ReplicationOutboxEntry.builder()
                 .id(id).status(ReplicationOutboxStatus.CANCELLED).build()));
-        mvc.perform(post("/api/replication/outbox/" + id + "/retry")
+        mvc.perform(post("/api/replication/outbox/" + id + "/retry").with(csrf())
                         .header(HttpHeaders.AUTHORIZATION, authorization("operator")))
                 .andExpect(status().isConflict());
         verifyNoInteractions(replication);
@@ -128,7 +137,7 @@ class OutboxEndpointCancellationTest {
                     User.withUsername("reader").password("{noop}test").authorities("read").build());
         }
         @Bean SecurityFilterChain security(HttpSecurity http) throws Exception {
-            return http.csrf(csrf -> csrf.disable()).httpBasic(withDefaults())
+            return http.httpBasic(withDefaults())
                     .authorizeHttpRequests(requests -> requests.anyRequest().authenticated()).build();
         }
     }

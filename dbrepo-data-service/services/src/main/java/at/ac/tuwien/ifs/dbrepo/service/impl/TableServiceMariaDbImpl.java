@@ -1127,108 +1127,47 @@ public class TableServiceMariaDbImpl extends DataConnector implements TableServi
     private TupleWithTimestampsDto selectTupleWithTimestamps(Connection connection, Database database, Table table,
                                                             Map<String, Object> keys)
             throws SQLException, QueryMalformedException, StorageUnavailableException, StorageNotFoundException {
-        if (keys == null || keys.isEmpty()) {
-            throw new QueryMalformedException("Failed to select tuple with timestamps: no lookup keys provided");
-        }
-        final List<String> columns = table.getColumns()
-                .stream()
-                .map(Column::getInternalName)
-                .distinct()
-                .toList();
-        final StringBuilder query = new StringBuilder("SELECT ");
-        final int[] columnIndex = new int[]{0};
-        columns.forEach(column -> query.append(columnIndex[0]++ == 0 ? "" : ", ")
-                .append("`")
-                .append(column)
-                .append("`"));
-        query.append(", ROW_START AS inserted_at, ROW_END AS deleted_at FROM `")
-                .append(database.getInternalName())
-                .append("`.`")
-                .append(table.getInternalName())
-                .append("` FOR SYSTEM_TIME ALL WHERE ");
-        final int[] keyIndex = new int[]{0};
-        keys.forEach((key, value) -> {
-            query.append(keyIndex[0]++ == 0 ? "" : " AND ")
-                    .append("`")
-                    .append(key)
-                    .append("`");
-            if (value == null) {
-                query.append(" IS NULL");
-            } else {
-                query.append(" = ?");
-            }
-        });
-        query.append(" ORDER BY ROW_START DESC LIMIT 1;");
-        try (var blobs = new BlobParameters(storageService);
-             PreparedStatement statement = connection.prepareStatement(query.toString())) {
-            int bind = 1;
-            for (Map.Entry<String, Object> entry : keys.entrySet()) {
-                if (entry.getValue() == null) {
-                    continue;
-                }
-                bindTupleValue(blobs, statement,
-                        getColumnType(table.getColumns(), entry.getKey()), bind++, entry.getKey(), entry.getValue());
-            }
-            try (ResultSet resultSet = statement.executeQuery()) {
-                if (!resultSet.next()) {
-                    throw new QueryMalformedException("Failed to select tuple with timestamps");
-                }
-                return tupleWithTimestamps(resultSet, columns);
-            }
-        }
+        return lookupTuple(connection, database, table, keys, true)
+                .orElseThrow(() -> new QueryMalformedException("Failed to select tuple with timestamps"));
     }
 
     private Optional<TupleWithTimestampsDto> selectCurrentTupleWithTimestamps(Connection connection, Database database,
                                                                              Table table, Map<String, Object> keys)
             throws SQLException, QueryMalformedException, StorageUnavailableException, StorageNotFoundException {
+        return lookupTuple(connection, database, table, keys, false);
+    }
+
+    private Optional<TupleWithTimestampsDto> lookupTuple(Connection connection, Database database, Table table,
+                                                          Map<String, Object> keys, boolean includeHistory)
+            throws SQLException, QueryMalformedException, StorageUnavailableException, StorageNotFoundException {
         if (keys == null || keys.isEmpty()) {
             throw new QueryMalformedException("Failed to select tuple with timestamps: no lookup keys provided");
         }
-        final List<String> columns = table.getColumns()
-                .stream()
-                .map(Column::getInternalName)
-                .distinct()
+        final List<String> columns = table.getColumns().stream().map(Column::getInternalName).distinct().toList();
+        final List<String> lookup = columns.stream().filter(keys::containsKey).toList();
+        if (lookup.size() != keys.size()) {
+            throw new QueryMalformedException("Unknown tuple lookup column");
+        }
+        final List<String> predicates = lookup.stream()
+                .map(name -> TupleVersionHistory.quote(name) + (keys.get(name) == null ? " IS NULL" : " = ?"))
                 .toList();
-        final StringBuilder query = new StringBuilder("SELECT ");
-        final int[] columnIndex = new int[]{0};
-        columns.forEach(column -> query.append(columnIndex[0]++ == 0 ? "" : ", ")
-                .append("`")
-                .append(column)
-                .append("`"));
-        query.append(", ROW_START AS inserted_at, ROW_END AS deleted_at FROM `")
-                .append(database.getInternalName())
-                .append("`.`")
-                .append(table.getInternalName())
-                .append("` WHERE ");
-        final int[] keyIndex = new int[]{0};
-        keys.forEach((key, value) -> {
-            query.append(keyIndex[0]++ == 0 ? "" : " AND ")
-                    .append("`")
-                    .append(key)
-                    .append("`");
-            if (value == null) {
-                query.append(" IS NULL");
-            } else {
-                query.append(" = ?");
-            }
-        });
-        query.append(" ORDER BY ROW_START DESC LIMIT 1;");
+        final String query = "SELECT " + String.join(", ", columns.stream().map(TupleVersionHistory::quote).toList())
+                + ", ROW_START AS inserted_at, ROW_END AS deleted_at FROM "
+                + TupleVersionHistory.quote(database.getInternalName()) + "." + TupleVersionHistory.quote(table.getInternalName())
+                + (includeHistory ? " FOR SYSTEM_TIME ALL" : "") + " WHERE " + String.join(" AND ", predicates)
+                + " ORDER BY ROW_START DESC LIMIT 1;";
         try (var blobs = new BlobParameters(storageService);
-             PreparedStatement statement = connection.prepareStatement(query.toString())) {
-        int bind = 1;
-        for (Map.Entry<String, Object> entry : keys.entrySet()) {
-            if (entry.getValue() == null) {
-                continue;
+             PreparedStatement statement = connection.prepareStatement(query)) {
+            int bind = 1;
+            for (String column : lookup) {
+                final Object value = keys.get(column);
+                if (value != null) {
+                    bindTupleValue(blobs, statement, getColumnType(table.getColumns(), column), bind++, column, value);
+                }
             }
-            bindTupleValue(blobs, statement,
-                    getColumnType(table.getColumns(), entry.getKey()), bind++, entry.getKey(), entry.getValue());
-        }
-        try (ResultSet resultSet = statement.executeQuery()) {
-        if (!resultSet.next()) {
-            return Optional.empty();
-        }
-        return Optional.of(tupleWithTimestamps(resultSet, columns));
-        }
+            try (ResultSet resultSet = statement.executeQuery()) {
+                return resultSet.next() ? Optional.of(tupleWithTimestamps(resultSet, columns)) : Optional.empty();
+            }
         }
     }
 

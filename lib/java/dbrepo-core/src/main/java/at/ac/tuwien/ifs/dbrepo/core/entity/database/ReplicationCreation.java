@@ -1,5 +1,6 @@
 package at.ac.tuwien.ifs.dbrepo.core.entity.database;
 
+import at.ac.tuwien.ifs.dbrepo.core.replication.ReplicationSites;
 import jakarta.persistence.*;
 import lombok.*;
 import org.hibernate.annotations.JdbcTypeCode;
@@ -38,7 +39,7 @@ public class ReplicationCreation {
             throw new IllegalArgumentException("Replication creation requires an origin, parent and creation id");
         }
         return UUID.nameUUIDFromBytes((kind + "\n" + parentId + "\n" + creationId + "\n"
-                + origin.trim().replaceAll("/+$", "")).getBytes(StandardCharsets.UTF_8));
+                + ReplicationSites.stripTrailingSlashes(origin.trim())).getBytes(StandardCharsets.UTF_8));
     }
 
     public static UUID localId(String kind, UUID parentId, String origin, UUID creationId, String targetSite) {
@@ -46,7 +47,7 @@ public class ReplicationCreation {
             throw new IllegalArgumentException("Replication creation requires a target site");
         }
         return UUID.nameUUIDFromBytes((localId(kind, parentId, origin, creationId) + "\n"
-                + targetSite.trim().replaceAll("/+$", "")).getBytes(StandardCharsets.UTF_8));
+                + ReplicationSites.stripTrailingSlashes(targetSite.trim())).getBytes(StandardCharsets.UTF_8));
     }
 
     public static String databaseName(UUID id) {

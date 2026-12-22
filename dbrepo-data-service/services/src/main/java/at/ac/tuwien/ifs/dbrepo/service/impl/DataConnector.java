@@ -5,6 +5,9 @@ import at.ac.tuwien.ifs.dbrepo.core.entity.cache.Database;
 import com.mchange.v2.c3p0.ComboPooledDataSource;
 import lombok.extern.slf4j.Slf4j;
 import org.duckdb.DuckDBConnection;
+import org.mariadb.jdbc.Configuration;
+import org.mariadb.jdbc.Driver;
+import org.mariadb.jdbc.HostAddress;
 import org.springframework.stereotype.Service;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Lazy;
@@ -71,6 +74,26 @@ public abstract class DataConnector {
     // Preserve existing connection behavior; deployments with TLS can select verify-full.
     @Value("${dbrepo.jdbc.ssl-mode:disable}")
     private String sslMode = "disable";
+
+    // Activation locks need a dedicated connection. Keep metadata out of the JDBC URL and driver options.
+    protected Connection openLockConnection(Container container, String databaseName) throws SQLException {
+        final String host = container.getHost();
+        final Integer port = container.getPort();
+        if (host == null || !host.matches("[a-zA-Z0-9_.:-]+|\\[[a-fA-F0-9:.]+\\]")
+                || port == null || port < 1 || port > 65535 || databaseName == null || databaseName.isBlank()
+                || container.getImage() == null || !"mariadb".equals(container.getImage().getJdbcMethod())) {
+            throw new SQLException("Invalid MariaDB activation endpoint");
+        }
+        // Connector/J 4 initializes the driver defaults (including nonMappedOptions) only when parsing.
+        return Driver.connect(Configuration.parse("jdbc:mariadb://localhost/").toBuilder()
+                .addresses(HostAddress.from(host, port))
+                .database(databaseName)
+                .user(container.getUsername())
+                .password(container.getPassword())
+                .sslMode(sslMode)
+                .useServerPrepStmts(true)
+                .build());
+    }
 
     public ComboPooledDataSource getDataSource(Container container, String databaseName) {
         final ComboPooledDataSource dataSource = new ComboPooledDataSource();

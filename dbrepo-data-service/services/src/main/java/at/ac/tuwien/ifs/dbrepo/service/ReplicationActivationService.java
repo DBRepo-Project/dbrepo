@@ -232,9 +232,7 @@ public class ReplicationActivationService extends DataConnector {
     private Mutation lockOnce(Database database, Table table, boolean exclusive, boolean repair) throws SQLException {
         Connection connection = null;
         try {
-            final var container = database.getContainer();
-            connection = DriverManager.getConnection(getJdbcUrl(container, database.getInternalName()),
-                    container.getUsername(), container.getPassword());
+            connection = openLockConnection(database.getContainer(), database.getInternalName());
             if (repair || database.getId() == null || !initialized.contains(database.getId())) {
                 try (Statement statement = connection.createStatement()) {
                     statement.execute("CREATE TABLE IF NOT EXISTS replication_activation "

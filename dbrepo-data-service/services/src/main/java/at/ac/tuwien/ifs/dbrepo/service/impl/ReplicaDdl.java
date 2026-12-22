@@ -68,7 +68,14 @@ final class ReplicaDdl {
     }
 
     static boolean isReplicaDatabase(Connection connection, String schema) throws SQLException {
-        return tableExists(connection, schema, RECEIPTS) && hasReceipt(connection, schema, "");
+        if (!tableExists(connection, schema, RECEIPTS)) return false;
+        if (!schema.equals(connection.getCatalog())) {
+            throw new SQLException("Replication receipt belongs to a different catalog");
+        }
+        try (var statement = connection.prepareStatement("SELECT 1 FROM " + RECEIPTS + " WHERE object_name = ''");
+             var rows = statement.executeQuery()) {
+            return rows.next();
+        }
     }
 
     static void initialize(Connection connection, String sql, boolean resumable) throws SQLException {

@@ -57,13 +57,14 @@ public class DatabaseServiceMariaDbImpl extends DataConnector implements Databas
                     // Metadata retains legacy reservations and scopes new reservations to this target site.
                     final var id = ReplicationCreation.databaseName(legacyId).equals(data.getInternalName())
                             ? legacyId : targetId;
-                    if (!ReplicationCreation.databaseName(id).equals(data.getInternalName())) {
+                    final String schema = ReplicationCreation.databaseName(id);
+                    if (!schema.equals(data.getInternalName())) {
                         throw new SQLException("Replicated database name does not match its creation identity");
                     }
                     db.setId(id);
-                    ReplicaDdl.createDatabase(connection, data.getInternalName(), id.toString(), () -> {
+                    ReplicaDdl.createDatabase(connection, schema, id.toString(), () -> {
                         if (data.getPurgeTombstones() == null || data.getPurgeTombstones().isEmpty()) return;
-                        connection.setCatalog(data.getInternalName());
+                        connection.setCatalog(schema);
                         for (var entry : data.getPurgeTombstones()) {
                             if (entry == null || !id.equals(entry.targetDatabaseId()) || !creationId.equals(entry.sourceDatabaseId()))
                                 throw new SQLException("Bootstrap tombstone database binding conflict");

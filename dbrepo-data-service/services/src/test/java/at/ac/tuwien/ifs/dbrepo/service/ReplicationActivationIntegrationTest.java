@@ -95,6 +95,34 @@ class ReplicationActivationIntegrationTest {
     }
 
     @Test
+    void legacyTupleLookupBindsInSchemaOrderAndPreservesNulls() throws Exception {
+        final Map<String, Object> data = new LinkedHashMap<>();
+        data.put("group_key", 7);
+        data.put("sample_value", 42);
+        final var first = tables.createTupleWithTimestamps(staleDatabase, staleTable, TupleDto.builder().data(data).build());
+        assertEquals("42", first.getData().get("sample_value").toString());
+        assertEquals("7", first.getData().get("group_key").toString());
+
+        data.put("group_key", null);
+        data.put("sample_value", 43);
+        final var next = tables.createTupleWithTimestamps(staleDatabase, staleTable, TupleDto.builder().data(data).build());
+        assertEquals("43", next.getData().get("sample_value").toString());
+        assertNull(next.getData().get("group_key"));
+    }
+
+    @Test
+    void activationRejectsConnectionOptionsInMetadata() {
+        staleDatabase.getContainer().setHost("127.0.0.1?sslMode=disable");
+        assertThrows(SQLException.class, () -> activation.lockInventory(staleDatabase, false));
+        staleDatabase.getContainer().setHost("127.0.0.1");
+        staleDatabase.getContainer().setPort(65536);
+        assertThrows(SQLException.class, () -> activation.lockInventory(staleDatabase, false));
+        staleDatabase.getContainer().setPort(3306);
+        staleDatabase.getContainer().getImage().setJdbcMethod("other");
+        assertThrows(SQLException.class, () -> activation.lockInventory(staleDatabase, false));
+    }
+
+    @Test
     void preparationPreservesAllLegacyValuesAndMicrosecondHistoryAndIsIdempotent() throws Exception {
         final var before = history(false);
         activation.activate(staleDatabase.getId(), TARGET);
