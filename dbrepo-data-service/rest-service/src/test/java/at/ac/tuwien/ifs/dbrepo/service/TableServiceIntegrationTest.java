@@ -40,7 +40,8 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.when;
 
 @Slf4j
-@SpringBootTest
+// Scheduled retries would call getDatabases() on the same mock while each test stubs refreshDatabase().
+@SpringBootTest(properties = {"dbrepo.replication.tupleOutbox.enabled=false", "dbrepo.replication.subset.enabled=false"})
 @ExtendWith(SpringExtension.class)
 @Testcontainers
 public class TableServiceIntegrationTest extends BaseTest {
