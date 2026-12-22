@@ -60,6 +60,34 @@ identify a row. You can specify multiple columns:
 df = df.set_index(['some_column', 'some_other_column'])
 ```
 
+## Replication
+
+On the primary site, a database owner with the `create-database` permission can
+queue a replica on a configured peer. On the receiving site, a local owner with
+`modify-database-visibility` can make the replica and its current and future
+tables and views private.
+
+```python
+# Use authenticated RestClient instances for the two sites.
+request = primary.add_database_replica(database_id, peer_url)
+print(request.status)  # queued
+
+# Once the replica exists, use its local database ID on the receiving site.
+receiver.restrict_database_replica(local_replica_id)
+```
+
+System administrators can inspect `get_replication_transports()` and select
+`"REST"` or `"RABBITMQ"` with `update_replication_transport(database_id, peer_url, transport)`.
+Use `get_pending_replication_access()` and `map_replication_access(local_replica_id, local_username)`
+on the receiving site. `reconcile_replication_access()` revokes legacy write
+privileges without changing the owner mapping.
+
+`synchronise_database_replication()` and `synchronise_table_replication()` return
+queued job IDs in `result.jobs` on HTTP 202. Check those IDs in
+`get_replication_outbox()` before retrying. Older sites that return HTTP 200
+still expose the completed counters. Cancelling an outbox entry stops future
+retries and records the reason. It cannot undo a delivery.
+
 ## Supported Features & Best-Practices
 
 - Manage user

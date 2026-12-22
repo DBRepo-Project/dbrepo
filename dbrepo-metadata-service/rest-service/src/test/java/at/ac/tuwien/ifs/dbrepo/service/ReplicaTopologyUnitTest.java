@@ -10,11 +10,12 @@ import at.ac.tuwien.ifs.dbrepo.core.exception.MalformedException;
 import at.ac.tuwien.ifs.dbrepo.gateway.SearchServiceGateway;
 import at.ac.tuwien.ifs.dbrepo.metadata.DatabaseRepository;
 import at.ac.tuwien.ifs.dbrepo.metadata.TableRepository;
+import at.ac.tuwien.ifs.dbrepo.metadata.TablePurgeJobRepository;
 import at.ac.tuwien.ifs.dbrepo.service.impl.DatabaseServiceImpl;
 import at.ac.tuwien.ifs.dbrepo.service.impl.TableServiceImpl;
-import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.util.*;
 
@@ -28,13 +29,15 @@ class ReplicaTopologyUnitTest {
     void existingSecondaryLearnsNewPeerIdsWithoutLosingThePrimaryAndRejectsUnknownSites() throws Exception {
         final var databases = mock(DatabaseRepository.class);
         final var tables = mock(TableRepository.class);
+        final var purgeJobs = mock(TablePurgeJobRepository.class);
+        final var guard = new ReplicaTopologyGuard(databases, purgeJobs);
         final var search = mock(SearchServiceGateway.class);
         final var cache = mock(DatabaseCacheRepository.class);
         final var tableCache = mock(TableCacheRepository.class);
         final var dbService = new DatabaseServiceImpl(null, null, databases, null, search, cache);
         final var tableService = new TableServiceImpl(null, null, null, databases, tables, search, cache, tableCache);
         for (var service : List.of(dbService, tableService)) {
-            ReflectionTestUtils.setField(service, "entityManager", mock(EntityManager.class));
+            ReflectionTestUtils.setField(service, "replicaTopology", guard);
             ReflectionTestUtils.setField(service, "allowedSites", ORIGIN + "," + TARGET);
         }
         final var database = new Database();
@@ -44,16 +47,25 @@ class ReplicaTopologyUnitTest {
         final var table = new Table();
         table.setId(UUID.randomUUID()); table.setDatabase(database);
         table.getReplicaUrls().add(ReplicaTableLocation.builder().url(ORIGIN).replicaTableId(sourceTable).build());
-        when(databases.findById(database.getId())).thenReturn(Optional.of(database));
+        database.getTables().add(table);
+        when(databases.findForUpdateById(database.getId())).thenReturn(Optional.of(database));
         when(databases.save(database)).thenReturn(database);
-        when(tables.findById(table.getId())).thenReturn(Optional.of(table));
         final UUID remoteDatabase = UUID.randomUUID(), remoteTable = UUID.randomUUID();
         final var dbUpdate = DatabaseUpdateReplicationUrlDto.builder().replicaUrl(TARGET).replicaDatabaseId(remoteDatabase).build();
         final var tableUpdate = TableUpdateReplicationUrlDto.builder().replicaUrl(TARGET).replicaTableId(remoteTable).build();
+        when(purgeJobs.hasActiveInDatabase(database.getId())).thenReturn(true);
+        assertEquals(409, assertThrows(ResponseStatusException.class,
+                () -> dbService.updateReplicationUrl(database.getId(), dbUpdate)).getStatusCode().value());
+        assertEquals(409, assertThrows(ResponseStatusException.class,
+                () -> tableService.updateReplicationUrl(database.getId(), table.getId(), tableUpdate)).getStatusCode().value());
+        assertEquals(1, database.getReplicaUrls().size());
+        assertEquals(1, table.getReplicaUrls().size());
+        verifyNoInteractions(search, cache, tableCache);
+        when(purgeJobs.hasActiveInDatabase(database.getId())).thenReturn(false);
         dbService.updateReplicationUrl(database.getId(), dbUpdate);
         dbService.updateReplicationUrl(database.getId(), dbUpdate);
-        tableService.updateReplicationUrl(table.getId(), tableUpdate);
-        tableService.updateReplicationUrl(table.getId(), tableUpdate);
+        tableService.updateReplicationUrl(database.getId(), table.getId(), tableUpdate);
+        tableService.updateReplicationUrl(database.getId(), table.getId(), tableUpdate);
         assertEquals(2, database.getReplicaUrls().size());
         assertEquals(2, table.getReplicaUrls().size());
         assertEquals(sourceId, database.getReplicaUrls().getFirst().getReplicaDatabaseId());
@@ -62,7 +74,7 @@ class ReplicaTopologyUnitTest {
         assertEquals(remoteTable, table.getReplicaUrls().getLast().getReplicaTableId());
         assertThrows(MalformedException.class, () -> dbService.updateReplicationUrl(database.getId(),
                 DatabaseUpdateReplicationUrlDto.builder().replicaUrl("https://evil.example").replicaDatabaseId(UUID.randomUUID()).build()));
-        assertThrows(MalformedException.class, () -> tableService.updateReplicationUrl(table.getId(),
+        assertThrows(MalformedException.class, () -> tableService.updateReplicationUrl(database.getId(), table.getId(),
                 TableUpdateReplicationUrlDto.builder().replicaUrl("https://evil.example").replicaTableId(UUID.randomUUID()).build()));
         assertEquals(2, database.getReplicaUrls().size());
         assertEquals(2, table.getReplicaUrls().size());
