@@ -5,16 +5,19 @@ import jakarta.validation.Valid;
 import lombok.*;
 import lombok.extern.jackson.Jacksonized;
 
+import java.util.List;
 import java.util.UUID;
 
 @Getter
 @Setter
-@Builder
+@Builder(toBuilder = true)
 @NoArgsConstructor
 @AllArgsConstructor
 @Jacksonized
 @ToString
 public class DatabaseNotificationDto {
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_EMPTY)
+    List<DatabaseBootstrapDto.Tombstone> purgeTombstones;
     UUID creationId;
     CreateDatabaseDto createDatabaseDto;
     @Valid

@@ -40,6 +40,8 @@ public class DatabaseServiceMariaDbImpl extends DataConnector implements Databas
         if (TablePurgeService.isPrivateSchema(data.getInternalName())) {
             throw new DatabaseMalformedException("Database name is reserved for internal purge receipts");
         }
+        Database db = Database.builder().internalName(data.getInternalName()).container(container)
+                .creationLocation(data.getCreationLocation()).replicaUrls(data.getReplicaUrls()).build();
         try (ComboPooledDataSource dataSource = getDataSource(container);
              Connection connection = dataSource.getConnection()) {
             try {
@@ -58,8 +60,21 @@ public class DatabaseServiceMariaDbImpl extends DataConnector implements Databas
                     if (!ReplicationCreation.databaseName(id).equals(data.getInternalName())) {
                         throw new SQLException("Replicated database name does not match its creation identity");
                     }
-                    ReplicaDdl.createDatabase(connection, data.getInternalName(), id.toString());
+                    db.setId(id);
+                    ReplicaDdl.createDatabase(connection, data.getInternalName(), id.toString(), () -> {
+                        if (data.getPurgeTombstones() == null || data.getPurgeTombstones().isEmpty()) return;
+                        connection.setCatalog(data.getInternalName());
+                        for (var entry : data.getPurgeTombstones()) {
+                            if (entry == null || !id.equals(entry.targetDatabaseId()) || !creationId.equals(entry.sourceDatabaseId()))
+                                throw new SQLException("Bootstrap tombstone database binding conflict");
+                            TablePurgeService.installBootstrap(connection, db, entry.sourceTableId(),
+                                    entry.operationId(), entry.internalName(), entry.affectedSubsets());
+                        }
+                        connection.commit();
+                    });
                 } else {
+                    if (data.getPurgeTombstones() != null && !data.getPurgeTombstones().isEmpty())
+                        throw new SQLException("Bootstrap tombstones require a replicated database creation identity");
                     try (var statement = connection.prepareStatement(
                             mariaDbMapper.databaseCreateDatabaseQuery(data.getInternalName()))) {
                         statement.execute();
@@ -81,12 +96,7 @@ public class DatabaseServiceMariaDbImpl extends DataConnector implements Databas
             }
         }
         log.info("Created database with name {}", data.getInternalName());
-        return Database.builder()
-                .internalName(data.getInternalName())
-                .container(container)
-                .creationLocation(data.getCreationLocation())
-                .replicaUrls(data.getReplicaUrls())
-                .build();
+        return db;
     }
 
     @Override

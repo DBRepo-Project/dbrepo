@@ -28,15 +28,36 @@ public class TablePurgeEndpoint {
     }
 
     @GetMapping("/purge-blockers")
-    public TablePurgeService.PhysicalInventory blockers(@PathVariable UUID databaseId, @PathVariable UUID tableId)
-            throws DatabaseNotFoundException, TableNotFoundException, RemoteUnavailableException, MetadataServiceException, SQLException {
-        return purge.blockers(metadata.getDatabaseById(databaseId), metadata.getTableById(databaseId, tableId));
+    public TablePurgeService.PhysicalInventory blockers(@PathVariable UUID databaseId, @PathVariable UUID tableId,
+            @RequestParam(defaultValue = "false") boolean coordinated) throws DatabaseNotFoundException, TableNotFoundException, RemoteUnavailableException, MetadataServiceException, SQLException {
+        return purge.blockers(metadata.getDatabaseById(databaseId), metadata.getTableById(databaseId, tableId), coordinated);
     }
 
     @GetMapping("/purge-subsets")
-    public TablePurgeService.SubsetInventory subsets(@PathVariable UUID databaseId, @PathVariable UUID tableId)
+    public TablePurgeService.SubsetInventory subsets(@PathVariable UUID databaseId, @PathVariable UUID tableId,
+            @RequestParam(defaultValue = "false") boolean coordinated) throws DatabaseNotFoundException, TableNotFoundException, RemoteUnavailableException, MetadataServiceException, SQLException {
+        return purge.subsets(metadata.getDatabaseById(databaseId), metadata.getTableById(databaseId, tableId), coordinated);
+    }
+
+    @PostMapping("/purge-bootstrap")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void bootstrap(@PathVariable UUID databaseId, @PathVariable UUID tableId, @RequestParam UUID operationId, @RequestParam String internalName)
             throws DatabaseNotFoundException, TableNotFoundException, RemoteUnavailableException, MetadataServiceException, SQLException {
-        return purge.subsets(metadata.getDatabaseById(databaseId), metadata.getTableById(databaseId, tableId));
+        purge.bootstrap(metadata.getDatabaseById(databaseId), tableId, operationId, internalName);
+    }
+
+    @PostMapping("/purge-commit")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void commit(@PathVariable UUID databaseId, @PathVariable UUID tableId, @RequestParam UUID operationId)
+            throws DatabaseNotFoundException, TableNotFoundException, RemoteUnavailableException, MetadataServiceException, SQLException {
+        purge.purge(metadata.getDatabaseById(databaseId), metadata.getTableById(databaseId, tableId), operationId, TablePurgeService.Phase.COMMIT);
+    }
+
+    @PostMapping("/purge-prepare")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void prepare(@PathVariable UUID databaseId, @PathVariable UUID tableId, @RequestParam UUID operationId)
+            throws DatabaseNotFoundException, TableNotFoundException, RemoteUnavailableException, MetadataServiceException, SQLException {
+        purge.purge(metadata.getDatabaseById(databaseId), metadata.getTableById(databaseId, tableId), operationId, TablePurgeService.Phase.PREPARE);
     }
 
     @DeleteMapping("/purge")

@@ -93,8 +93,10 @@ public class DatabaseEndpoint {
                 throw new MalformedException("Failed to give readonly user read-access: password is hashed");
             }
             accessService.create(database, metadataMapper.createDatabaseDtoToReadonlyUser(data), AccessTypeDto.READ);
-            return ResponseEntity.status(HttpStatus.CREATED)
-                    .build();
+            var response = ResponseEntity.status(HttpStatus.CREATED);
+            if (data.getPurgeTombstones() != null && !data.getPurgeTombstones().isEmpty())
+                response.header("X-DBRepo-Purge-Bootstrap", "1");
+            return response.build();
         } catch (SQLException e) {
             log.error("Failed to establish connection to database: {}", e.getMessage());
             throw new DatabaseUnavailableException("Failed to establish connection to database: " + e.getMessage(), e);

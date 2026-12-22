@@ -30,7 +30,7 @@ class TablePurgeWorkerTest {
     private final TablePurgePreflightService preflight = mock(TablePurgePreflightService.class);
     private final RestTemplate rest = new RestTemplate();
     private final MockRestServiceServer server = MockRestServiceServer.bindTo(rest).build();
-    private final TablePurgeWorker worker = new TablePurgeWorker(jobs, preflight, rest, pids);
+    private final TablePurgeWorker worker = new TablePurgeWorker(jobs, preflight, rest, pids, mock(DistributedPurgeWorker.class));
 
     @BeforeEach
     void loadJob() {

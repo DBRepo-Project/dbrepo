@@ -2,6 +2,10 @@ package at.ac.tuwien.ifs.dbrepo.service.impl;
 
 import at.ac.tuwien.ifs.dbrepo.core.api.replication.HistorySnapshotDto.*;
 import at.ac.tuwien.ifs.dbrepo.core.api.replication.ReplicationJournalDto;
+import at.ac.tuwien.ifs.dbrepo.core.api.replication.PurgeBootstrapReceiptDto;
+import at.ac.tuwien.ifs.dbrepo.core.api.database.DatabaseDto;
+import at.ac.tuwien.ifs.dbrepo.core.api.database.table.TableDto;
+import at.ac.tuwien.ifs.dbrepo.service.outbox.ReplicationOutboxService;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.ResponseEntity;
@@ -20,7 +24,10 @@ final class HistorySnapshotTransfer {
     private final RestTemplate source;
     private final RestTemplate target;
 
-    HistorySnapshotTransfer(RestTemplate source, RestTemplate target) {
+    private final ReplicationOutboxService outbox;
+
+    HistorySnapshotTransfer(RestTemplate source, RestTemplate target, ReplicationOutboxService outbox) {
+        this.outbox = outbox;
         this.source = source;
         this.target = target;
     }
@@ -59,7 +66,7 @@ final class HistorySnapshotTransfer {
                 || receipt.boundary() != manifest.boundary() || !envelope.sha256().equals(receipt.manifestDigest())) {
             throw new IllegalStateException("Replica has not verified and reconciled the complete source snapshot");
         }
-        catchUp(sourceDatabase, sourceTable, manifest.boundary(), pageSize, requireActive, deliver);
+        catchUp(sourceDatabase, sourceTable, targetSite, targetDatabase, manifest.boundary(), pageSize, requireActive, deliver);
     }
 
     Checkpoint checkpoint(String targetSite, UUID database, UUID table) {
@@ -79,8 +86,9 @@ final class HistorySnapshotTransfer {
         }
     }
 
-    private void catchUp(UUID databaseId, UUID tableId, long boundary, int pageSize, Runnable requireActive,
+    private void catchUp(UUID databaseId, UUID tableId, String targetSite, UUID targetDatabase, long boundary, int pageSize, Runnable requireActive,
                          Consumer<ReplicationJournalDto.Event> deliver) {
+        var verified = new java.util.HashSet<UUID>();
         long after = boundary;
         Long through = null;
         do {
@@ -102,6 +110,17 @@ final class HistorySnapshotTransfer {
                     throw new IllegalStateException("Source journal contains a gap or conflicting event identity");
                 }
                 cursor = payload.getEventSequence();
+                if ("PURGED".equals(event.method())) {
+                    UUID erased = payload.getTable().getId();
+                    if (tableId.equals(erased) || payload.getTuple() != null
+                            || !TableDto.builder().id(erased).build().equals(payload.getTable())
+                            || !DatabaseDto.builder().id(databaseId).build().equals(payload.getDatabase()))
+                        throw new IllegalStateException("Conflicting purged journal event");
+                    if (verified.add(erased)) verifyErasure(databaseId, erased, targetSite, targetDatabase);
+                    continue;
+                }
+                if (!java.util.Set.of("POST", "PUT", "DELETE").contains(event.method()))
+                    throw new IllegalStateException("Unknown source journal operation");
                 if (tableId.equals(payload.getTable().getId())) {
                     requireActive.run();
                     deliver.accept(event);
@@ -112,6 +131,16 @@ final class HistorySnapshotTransfer {
             }
             after = cursor;
         } while (after < through);
+    }
+
+    private void verifyErasure(UUID database, UUID table, String targetSite, UUID targetDatabase) {
+        var fence = outbox.purgeFences().stream().filter(f -> f.databaseId().equals(database)
+                && f.tableId().equals(table) && f.committed()).findFirst().orElseThrow(
+                () -> new IllegalStateException("Purged journal marker has no matching local commitment"));
+        var receipt = request(target, targetSite + "/api/v1/database/" + targetDatabase + "/purge-bootstrap/" + table
+                + "/receipt?sourceDatabaseId=" + database, HttpMethod.GET, null, PurgeBootstrapReceiptDto.class);
+        if (!new PurgeBootstrapReceiptDto(fence.operationId(), database, table, targetSite, targetDatabase).equals(receipt))
+            throw new IllegalStateException("Purged journal marker has no matching destination tombstone");
     }
 
     private <T> T request(RestTemplate client, String path, HttpMethod method, Object body, Class<T> type) {

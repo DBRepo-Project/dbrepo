@@ -104,6 +104,17 @@ def source_inventory(root):
     found['GET /pid/{id}'] = ['dbrepo-gateway-service/dbrepo.conf']
     found['GET /health'] = ['dbrepo-gateway-service/dbrepo.conf']
     internal = {
+        'POST /api/v1/database/{id}/table/{id}/purge-prepare': 'Internal Data Service operation that reserves an archived table.',
+        'POST /api/v1/database/{id}/table/{id}/purge-commit': 'Internal Data Service operation that verifies a committed purge.',
+        'POST /api/v1/database/{id}/table/{id}/purge-bootstrap': 'Internal Data Service operation that confirms a bootstrap receipt.',
+        'POST /api/replication/database/{id}/table/{id}/purge-prepare': 'Internal Replication Service operation that fences deliveries.',
+        'POST /api/replication/database/{id}/table/{id}/purge-commit': 'Internal Replication Service operation that scrubs retained deliveries.',
+        'GET /api/v1/database/{id}/table/{id}/purge/peer/{id}': 'Authenticated replication peer reads a purge manifest.',
+        'POST /api/v1/database/{id}/table/{id}/purge/peer/{id}': 'Authenticated replication peer enrolls or reports progress.',
+        'GET /api/v1/database/purge-bootstrap-capability': 'Replication peer checks bootstrap protocol support.',
+        'GET /api/v1/database/{id}/purge-bootstrap': 'Replication peer verifies tombstones for a registered destination.',
+        'POST /api/v1/database/{id}/purge-bootstrap/{id}': 'Replication peer confirms installation of a tombstone.',
+        'GET /api/v1/database/{id}/purge-bootstrap/{id}/receipt': 'Replication peer verifies a journal replay receipt.',
         'DELETE /api/v1/database/{id}/table/{id}/purge': 'Internal Data Service operation with committed system authorization.',
         'GET /api/v1/database/{id}/table/{id}/purge-subsets': 'Internal Data Service query dependency inventory.',
         'GET /api/v1/database/{id}/table/{id}/purge-blockers': 'Internal Data Service physical inventory.',

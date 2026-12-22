@@ -35,5 +35,18 @@ public interface TablePurgeJobRepository extends JpaRepository<TablePurgeJob, UU
             """)
     List<TablePurgeJob> lockBlockingCitation(@Param("id") UUID databaseId, @Param("queryId") UUID queryId);
 
+    List<TablePurgeJob> findByDatabaseIdAndStatusOrderByTableId(UUID databaseId, TablePurgeJob.Status status);
+
+    @Query("""
+            select (count(j)>0) from TablePurgeJob j where j.databaseId = :db
+            and (j.tableId = :sourceTable or j.originTableId = :sourceTable or lower(j.physicalName) = lower(:name))
+            and (j.completedAt is not null or j.nextAttemptAt is not null)
+            """)
+    boolean reservesReplicaTable(@Param("db") UUID databaseId, @Param("sourceTable") UUID sourceTableId,
+                                 @Param("name") String internalName);
+
+    Optional<TablePurgeJob> findByDatabaseIdAndOriginDatabaseIdAndOriginTableId(
+            UUID databaseId, UUID originDatabaseId, UUID originTableId);
+
     boolean existsByDatabaseIdAndStatus(UUID databaseId, TablePurgeJob.Status status);
 }

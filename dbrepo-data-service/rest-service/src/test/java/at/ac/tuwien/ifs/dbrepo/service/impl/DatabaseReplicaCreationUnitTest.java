@@ -58,7 +58,8 @@ class DatabaseReplicaCreationUnitTest {
     private void verifyCreation(UUID identity) throws Exception {
         try (var ddl = mockStatic(ReplicaDdl.class)) {
             service.create(container, payload(identity));
-            ddl.verify(() -> ReplicaDdl.createDatabase(connection, ReplicationCreation.databaseName(identity), identity.toString()));
+            ddl.verify(() -> ReplicaDdl.createDatabase(same(connection), eq(ReplicationCreation.databaseName(identity)),
+                    eq(identity.toString()), any(ReplicaDdl.AfterReservation.class)));
             verify(connection).commit();
         }
     }

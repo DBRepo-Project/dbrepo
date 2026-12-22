@@ -1,6 +1,9 @@
 package at.ac.tuwien.ifs.dbrepo.service;
 
 import at.ac.tuwien.ifs.dbrepo.core.exception.TableNotFoundException;
+import at.ac.tuwien.ifs.dbrepo.core.entity.database.ReplicaLocation;
+import at.ac.tuwien.ifs.dbrepo.core.entity.database.ReplicaTableLocation;
+import at.ac.tuwien.ifs.dbrepo.metadata.entity.PurgeSite;
 import at.ac.tuwien.ifs.dbrepo.core.test.BaseTest;
 import at.ac.tuwien.ifs.dbrepo.endpoints.TablePurgeEndpoint;
 import at.ac.tuwien.ifs.dbrepo.metadata.*;
@@ -23,7 +26,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-@SpringBootTest
+@SpringBootTest(properties = "dbrepo.replication.allowedSites=https://replica.example")
 @Transactional
 class TablePurgeRequestTest extends BaseTest {
     @Autowired TablePurgeService service;
@@ -79,5 +82,67 @@ class TablePurgeRequestTest extends BaseTest {
         duplicate.complete(Instant.now());
         assertFalse(service.authorization(DATABASE_1_ID, TABLE_1_ID).committed());
         assertEquals(Status.COMPLETED, service.request(DATABASE_1_ID, TABLE_1_ID, "system-b", "case 17").getStatus());
+    }
+
+    @Test void coordinatedRequestPersistsTheRemoteIdentitiesAndSeparateGrants() throws Exception {
+        var table = tables.lockForPurge(TABLE_1_ID).orElseThrow();
+        table.setArchivedAt(Instant.now());
+        var remoteDb = UUID.randomUUID();
+        var remoteTable = UUID.randomUUID();
+        var site = "https://replica.example";
+        table.getDatabase().getReplicaUrls().add(new ReplicaLocation(remoteDb, site));
+        table.getReplicaUrls().add(new ReplicaTableLocation(remoteTable, site));
+        var job = service.request(DATABASE_1_ID, TABLE_1_ID, "system", "Depositor request");
+        assertEquals(Status.INVENTORY, job.getStatus());
+        jobs.flush();
+        entityManager.clear();
+
+        job = service.status(DATABASE_1_ID, TABLE_1_ID);
+        assertEquals(2, job.getSites().size());
+        var participant = job.getSites().stream().filter(s -> site.equals(s.getSite())).findFirst().orElseThrow();
+        assertEquals(remoteDb, participant.getSiteDatabaseId());
+        assertEquals(remoteTable, participant.getSiteTableId());
+        assertEquals(PurgeSite.Phase.WAITING, participant.getPhase());
+        assertFalse(service.authorization(DATABASE_1_ID, TABLE_1_ID).preparedAuthorized());
+        job.advance(Status.FENCING);
+        var grant = service.authorization(DATABASE_1_ID, TABLE_1_ID);
+        assertTrue(grant.preparedAuthorized());
+        assertFalse(grant.committed());
+        job.advance(Status.COMMITTING);
+        assertTrue(service.authorization(DATABASE_1_ID, TABLE_1_ID).committed());
+    }
+
+    @Test void aSystemUserOnAReplicaCannotInitiateThePurge() {
+        var table = tables.lockForPurge(TABLE_1_ID).orElseThrow();
+        table.setArchivedAt(Instant.now());
+        table.getDatabase().setCreationLocation("https://primary.example");
+        assertThrows(ResponseStatusException.class, () -> service.request(DATABASE_1_ID, TABLE_1_ID, "system", "case"));
+        assertFalse(jobs.existsById(TABLE_1_ID));
+    }
+
+    @Test void incompleteReplicaMappingsRequireReconciliationBeforeInventory() throws Exception {
+        var table = tables.lockForPurge(TABLE_1_ID).orElseThrow();
+        table.setArchivedAt(Instant.now());
+        table.getDatabase().getReplicaUrls().add(new ReplicaLocation(null, "https://replica.example"));
+        var job = service.request(DATABASE_1_ID, TABLE_1_ID, "system", "case");
+        assertEquals(Status.BLOCKED, job.getStatus());
+        assertTrue(job.getLastError().contains("https://replica.example"));
+        assertNull(job.getNextAttemptAt());
+        assertFalse(service.authorization(DATABASE_1_ID, TABLE_1_ID).committed());
+    }
+
+    @Test void alreadyAuthorizedLocalOperationCannotBeReusedUnderAnotherTopology() throws Exception {
+        var table = tables.lockForPurge(TABLE_1_ID).orElseThrow();
+        table.setArchivedAt(Instant.now());
+        var job = service.request(DATABASE_1_ID, TABLE_1_ID, "system", "case");
+        job.authorize(42, Set.of(), Set.of());
+        job.block("Storage rejected authorization");
+        table.getDatabase().getReplicaUrls().add(new ReplicaLocation(UUID.randomUUID(), "https://replica.example"));
+        table.getReplicaUrls().add(new ReplicaTableLocation(UUID.randomUUID(), "https://replica.example"));
+
+        var replay = service.request(DATABASE_1_ID, TABLE_1_ID, "system", "case");
+        assertEquals(Status.BLOCKED, replay.getStatus());
+        assertEquals(42L, replay.getPhysicalId());
+        assertTrue(replay.getSites().isEmpty());
     }
 }

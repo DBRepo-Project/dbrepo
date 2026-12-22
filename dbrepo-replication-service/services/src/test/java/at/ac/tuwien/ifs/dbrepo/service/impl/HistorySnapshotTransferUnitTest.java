@@ -22,7 +22,9 @@ import static org.mockito.Mockito.*;
 class HistorySnapshotTransferUnitTest {
     private final RestTemplate source = mock(RestTemplate.class);
     private final RestTemplate target = mock(RestTemplate.class);
-    private final HistorySnapshotTransfer transfer = new HistorySnapshotTransfer(source, target);
+    private final at.ac.tuwien.ifs.dbrepo.service.outbox.ReplicationOutboxService outbox =
+            mock(at.ac.tuwien.ifs.dbrepo.service.outbox.ReplicationOutboxService.class);
+    private final HistorySnapshotTransfer transfer = new HistorySnapshotTransfer(source, target, outbox);
     private final UUID database = UUID.randomUUID(), table = UUID.randomUUID(), targetDatabase = UUID.randomUUID();
     private final UUID targetTable = UUID.randomUUID(), snapshot = UUID.randomUUID();
     private final String local = "/api/v1/database/" + database + "/replication/snapshots";
@@ -43,6 +45,33 @@ class HistorySnapshotTransferUnitTest {
         assertEquals(List.of(first, last), delivered);
         verify(source, never()).exchange(eq(local), eq(HttpMethod.POST), any(), eq(Envelope.class));
         verify(target, never()).exchange(contains("/checkpoint"), any(), any(), eq(Checkpoint.class));
+    }
+
+    @Test
+    void erasedJournalSequenceNeedsMatchingSourceCommitAndTargetReceipt() {
+        ready();
+        UUID erased = UUID.randomUUID();
+        UUID operation = UUID.randomUUID();
+        var marker = new ReplicationJournalDto.Event("PURGED", event(11, erased).payload());
+        var unrelated = event(12, table);
+        journal(10, null, new ReplicationJournalDto(12, 0, 12, List.of(marker, unrelated)));
+        assertThrows(IllegalStateException.class, () -> run(new ArrayList<>()));
+        when(outbox.purgeFences()).thenReturn(List.of(new at.ac.tuwien.ifs.dbrepo.service.outbox.ReplicationPurgeFence(
+                database, erased, operation, true, java.util.Set.of())));
+        var path = "https://target.example/api/v1/database/" + targetDatabase + "/purge-bootstrap/" + erased
+                + "/receipt?sourceDatabaseId=" + database;
+        var wrong = new at.ac.tuwien.ifs.dbrepo.core.api.replication.PurgeBootstrapReceiptDto(
+                UUID.randomUUID(), database, erased, "https://target.example", targetDatabase);
+        var matching = new at.ac.tuwien.ifs.dbrepo.core.api.replication.PurgeBootstrapReceiptDto(
+                operation, database, erased, "https://target.example", targetDatabase);
+        when(target.exchange(eq(path), eq(HttpMethod.GET), any(), eq(at.ac.tuwien.ifs.dbrepo.core.api.replication.PurgeBootstrapReceiptDto.class)))
+                .thenReturn(ResponseEntity.ok(wrong)).thenReturn(ResponseEntity.ok(matching));
+        assertThrows(IllegalStateException.class, () -> run(new ArrayList<>()));
+        var delivered = new ArrayList<ReplicationJournalDto.Event>();
+        run(delivered);
+        assertEquals(List.of(unrelated), delivered);
+        marker.payload().getTable().setName("Unexpected retained payload");
+        assertThrows(IllegalStateException.class, () -> run(new ArrayList<>()));
     }
 
     @Test

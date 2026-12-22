@@ -32,6 +32,8 @@ class ReplicaPrivacyTest extends BaseTest {
     @Autowired ViewService views;
     @MockitoBean DatabaseRepository repository;
     @MockitoBean ReplicationService replication;
+    @MockitoBean PurgeBootstrapService bootstrap;
+    @MockitoBean ReplicaTopologyGuard topology;
     @MockitoBean DataServiceGateway data;
     @MockitoBean SearchServiceGateway search;
     @MockitoBean DatabaseCacheRepository databaseCache;

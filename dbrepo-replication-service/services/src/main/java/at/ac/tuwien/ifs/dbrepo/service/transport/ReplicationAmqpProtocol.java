@@ -43,6 +43,8 @@ public final class ReplicationAmqpProtocol {
                 || path.contains("%") || path.contains("..") || path.contains("//")) {
             throw new IllegalArgumentException("Invalid replication path");
         }
+        if (method.equals("GET") && path.matches(DB + "/purge-bootstrap/" + ID + "/receipt")
+                && uri.getRawQuery() != null && uri.getRawQuery().matches("sourceDatabaseId=" + ID)) return "metadata";
         if (uri.getRawQuery() != null) {
             if (!method.equals("DELETE") || !path.matches(DB + "/table/" + ID + "/replicate")
                     || !uri.getRawQuery().startsWith("archivedAt=")) throw new IllegalArgumentException("Invalid replication query");
@@ -50,6 +52,7 @@ public final class ReplicationAmqpProtocol {
         }
         if (method.equals("POST") && (path.equals("/api/v1/database/replicate")
                 || path.matches(DB + "/(table|view)/replicate"))) return "metadata";
+        if (method.equals("POST") && path.matches(DB + "/purge-bootstrap/" + ID)) return "metadata";
         if (method.equals("DELETE") && path.matches(DB + "/table/" + ID + "/replicate")) return "metadata";
         if (method.equals("PUT") && path.matches(DB + "(/table/" + ID + ")?/replication-url")) return "metadata";
         if (Set.of("POST", "PUT", "DELETE").contains(method) && path.matches(DB + "/table/" + ID + "/data/replicate")) return "data";

@@ -8,6 +8,8 @@ import org.hibernate.annotations.JdbcTypeCode;
 
 import java.sql.Types;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.Set;
@@ -18,7 +20,7 @@ import java.util.UUID;
 @NoArgsConstructor
 @Table(name = "mdb_table_purge_jobs")
 public class TablePurgeJob {
-    public enum Status { QUEUED, AUTHORIZED, BLOCKED, COMPLETED }
+    public enum Status { QUEUED, AUTHORIZED, BLOCKED, COMPLETED, INVENTORY, FENCING, PREPARED, COMMITTING }
 
     @Id
     @JdbcTypeCode(Types.VARCHAR)
@@ -47,6 +49,50 @@ public class TablePurgeJob {
 
     @Enumerated(EnumType.STRING)
     private Status status;
+
+    @Column(length = 512)
+    private String coordinatorSite;
+    @Column(length = 64)
+    private String physicalName;
+    @JdbcTypeCode(Types.VARCHAR)
+    private UUID originDatabaseId;
+    @JdbcTypeCode(Types.VARCHAR)
+    private UUID originTableId;
+
+    @ElementCollection(fetch = FetchType.EAGER)
+    @CollectionTable(name = "mdb_table_purge_sites", joinColumns = @JoinColumn(name = "table_id"))
+    @OrderColumn(name = "position_no")
+    private List<PurgeSite> sites = new ArrayList<>();
+
+    public void coordinate(UUID operation, String origin, UUID db, UUID table, String name, List<PurgeSite> roster) {
+        operationId = operation;
+        coordinatorSite = origin;
+        originDatabaseId = db;
+        originTableId = table;
+        physicalName = name;
+        sites.addAll(roster);
+        advance(Status.INVENTORY);
+    }
+
+    public static TablePurgeJob bootstrap(UUID localDatabaseId, UUID sourceDatabaseId, UUID sourceTableId,
+                                          UUID operation, String origin, String name, String actor,
+                                          String reason, Collection<UUID> subsets) {
+        var job = new TablePurgeJob(localDatabaseId, sourceTableId, actor, reason);
+        job.operationId = operation;
+        job.coordinatorSite = origin;
+        job.originDatabaseId = sourceDatabaseId;
+        job.originTableId = sourceTableId;
+        job.physicalName = name;
+        job.affectedSubsets.addAll(subsets);
+        job.complete(Instant.now());
+        return job;
+    }
+
+    public void advance(Status next) {
+        status = next;
+        nextAttemptAt = Instant.now();
+        lastError = null;
+    }
 
     @JsonIgnore
     @ElementCollection

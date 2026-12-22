@@ -156,6 +156,9 @@ public class AccessServiceMariaDbImpl extends DataConnector implements AccessSer
     }
 
     private String grants(Database database, User user, AccessTypeDto access) throws DatabaseMalformedException {
+        if (ReplicationSites.isReplica(database.getCreationLocation(), baseUrl)
+                && user.getUsername().equals(replicationUsername) && database.getContainer() != null
+                && !user.getUsername().equals(database.getContainer().getUsername())) return "SELECT";
         if (isReplicaReader(database, user)) {
             if (access != AccessTypeDto.READ) {
                 throw new DatabaseMalformedException("Replicated databases only allow local read access");

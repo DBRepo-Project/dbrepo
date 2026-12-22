@@ -1,6 +1,5 @@
 package at.ac.tuwien.ifs.dbrepo.service.transport;
 
-import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import java.io.IOException;
@@ -13,19 +12,52 @@ import java.util.*;
 /** Site-local configuration; owned by the same exclusive writer as the replication outbox. */
 public final class ReplicationTransportRoutes {
     public enum Transport { REST, RABBITMQ }
-    public record Route(UUID databaseId, String site, Transport transport, UUID remoteDatabaseId) { }
+    public record Route(UUID databaseId, String site, Transport transport, UUID remoteDatabaseId, boolean rabbitHistory) {
+        public Route(UUID databaseId, String site, Transport transport, UUID remoteDatabaseId) {
+            this(databaseId, site, transport, remoteDatabaseId, transport == Transport.RABBITMQ);
+        }
+    }
 
     private final ObjectMapper mapper;
     private final Path path;
     private List<Route> routes;
+    private final Path brokerHistory;
 
     public ReplicationTransportRoutes(ObjectMapper mapper, Path path) throws IOException {
         this.mapper = mapper;
         this.path = path.toAbsolutePath();
-        routes = Files.exists(path) ? mapper.readValue(Files.readAllBytes(path), new TypeReference<List<Route>>() { }) : List.of();
+        this.brokerHistory = this.path.resolveSibling(this.path.getFileName() + ".broker-history");
+        if (Files.exists(path)) {
+            var json = mapper.readTree(Files.readAllBytes(path));
+            if (!json.isArray()) throw new IOException("Invalid replication transport configuration");
+            var loaded = new ArrayList<Route>();
+            for (var item : json) {
+                Route route = mapper.treeToValue(item, Route.class);
+                // Old route files only recorded the most recent transport selection.
+                if (!item.path("rabbitHistory").isBoolean()) {
+                    route = new Route(route.databaseId(), route.site(), route.transport(), route.remoteDatabaseId(), true);
+                }
+                loaded.add(route);
+            }
+            routes = List.copyOf(loaded);
+        } else routes = List.of();
         if (routes == null || routes.stream().anyMatch(r -> r.databaseId() == null || r.site() == null || r.transport() == null)) {
             throw new IOException("Invalid replication transport configuration");
         }
+    }
+
+    /** Inbound queues are site-wide. Removing their configuration cannot certify disposal of retained requests. */
+    public synchronized void recordBrokerHistory() throws IOException {
+        Files.createDirectories(path.getParent());
+        try (var marker = FileChannel.open(brokerHistory, StandardOpenOption.CREATE, StandardOpenOption.WRITE)) {
+            marker.force(true);
+        }
+        try (var directory = FileChannel.open(path.getParent(), StandardOpenOption.READ)) { directory.force(true); }
+    }
+
+    public synchronized boolean hasBrokerHistory() {
+        // An unreadable marker cannot prove absence.
+        return !Files.notExists(brokerHistory);
     }
 
     public synchronized List<Route> findAll() { return List.copyOf(routes); }
@@ -42,7 +74,10 @@ public final class ReplicationTransportRoutes {
         if (resolvedRemote != null && next.stream().anyMatch(r -> r.site().equals(site) && resolvedRemote.equals(r.remoteDatabaseId()))) {
             throw new IllegalArgumentException("Target database already belongs to another transport route");
         }
-        next.add(new Route(database, site, transport, resolvedRemote));
+        boolean rabbitHistory = transport == Transport.RABBITMQ || routes.stream().anyMatch(r ->
+                r.databaseId().equals(database) && r.site().equals(site)
+                        && (r.transport() == Transport.RABBITMQ || r.rabbitHistory()));
+        next.add(new Route(database, site, transport, resolvedRemote, rabbitHistory));
         Files.createDirectories(path.getParent());
         Path temporary = Files.createTempFile(path.getParent(), "transports-", ".tmp");
         try {
@@ -75,7 +110,7 @@ public final class ReplicationTransportRoutes {
         save(route.databaseId(), route.site(), route.transport(), remote);
     }
 
-    private Route route(URI uri, byte[] body) throws IOException {
+    public synchronized Route route(URI uri, byte[] body) throws IOException {
         String origin = origin(uri);
         if (uri.getPath().equals("/api/v1/database/replicate")) {
             UUID database = UUID.fromString(mapper.readTree(body).required("creationId").asText());
