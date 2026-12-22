@@ -181,7 +181,7 @@ services:
     restart: "no"
     container_name: dbrepo-metadata-service
     hostname: metadata-service
-    image: ghcr.io/dbrepo-project/dbrepo/metadata-service:1.14.1
+    image: ghcr.io/dbrepo-project/dbrepo/metadata-service:1.15.0
     environment:
       ADMIN_EMAIL: "${ADMIN_EMAIL:-noreply@localhost}"
       AUTH_SERVICE_ADMIN: ${AUTH_SERVICE_ADMIN:-admin}
@@ -252,7 +252,7 @@ services:
     restart: "no"
     container_name: dbrepo-replication-service
     hostname: replication-service
-    image: ghcr.io/dbrepo-project/dbrepo/replication-service:1.14.1
+    image: ghcr.io/dbrepo-project/dbrepo/replication-service:1.15.0
     ports:
       - 9098:8080
     environment:
@@ -289,7 +289,7 @@ services:
     restart: "no"
     container_name: dbrepo-consumer-service
     hostname: consumer-service
-    image: ghcr.io/dbrepo-project/dbrepo/consumer-service:1.14.1
+    image: ghcr.io/dbrepo-project/dbrepo/consumer-service:1.15.0
     environment:
       AUTH_SERVICE_ADMIN: ${AUTH_SERVICE_ADMIN:-admin}
       AUTH_SERVICE_ADMIN_PASSWORD: ${AUTH_SERVICE_ADMIN_PASSWORD:-admin}
@@ -394,7 +394,7 @@ services:
     restart: "no"
     container_name: dbrepo-search-service
     hostname: search-service
-    image: ghcr.io/dbrepo-project/dbrepo/search-service:1.14.1
+    image: ghcr.io/dbrepo-project/dbrepo/search-service:1.15.0
     environment:
       AUTH_SERVICE_CLIENT: ${AUTH_SERVICE_CLIENT:-dbrepo-client}
       AUTH_SERVICE_CLIENT_SECRET: ${AUTH_SERVICE_CLIENT_SECRET:-MUwRc7yfXSJwX8AdRMWaQC3Nep1VjwgG}
@@ -416,7 +416,7 @@ services:
     restart: "no"
     container_name: dbrepo-ui
     hostname: ui
-    image: ghcr.io/dbrepo-project/dbrepo/ui:1.14.1
+    image: ghcr.io/dbrepo-project/dbrepo/ui:1.15.0
     environment:
       NUXT_STORAGE_OIDC_HOST: "${CACHE_DB_HOST:-cache-db}"
       NUXT_STORAGE_OIDC_USERNAME: "${CACHE_DB_USERNAME:-default}"
@@ -505,7 +505,7 @@ services:
     init: true
     container_name: dbrepo-search-service-init
     hostname: search-service-init
-    image: ghcr.io/dbrepo-project/dbrepo/search-service-init:1.14.1
+    image: ghcr.io/dbrepo-project/dbrepo/search-service-init:1.15.0
     environment:
       LOG_APPLICATION_LEVEL: ${LOG_APPLICATION_LEVEL:-info}
       METADATA_SERVICE_ENDPOINT: ${METADATA_SERVICE_ENDPOINT:-http://metadata-service:8080}
@@ -525,7 +525,7 @@ services:
     restart: "no"
     init: true
     container_name: dbrepo-dashboard-service-init
-    image: ghcr.io/dbrepo-project/dbrepo/dashboard-service-init:1.14.1
+    image: ghcr.io/dbrepo-project/dbrepo/dashboard-service-init:1.15.0
     environment:
       DASHBOARD_DATA_ENDPOINT: "${DASHBOARD_DATA_ENDPOINT:-http://gateway-service:8080}"
       DASHBOARD_MIGRATION_EXPORT: "${DASHBOARD_MIGRATION_EXPORT:-}"
@@ -592,7 +592,7 @@ services:
     init: true
     container_name: dbrepo-storage-service-init
     hostname: storage-service-init
-    image: ghcr.io/dbrepo-project/dbrepo/storage-service-init:1.14.1
+    image: ghcr.io/dbrepo-project/dbrepo/storage-service-init:1.15.0
     environment:
       S3_BUCKET: "${S3_BUCKET:-dbrepo}"
       S3_ACCESS_KEY_ID: "${S3_ADMIN_ACCESS_KEY_ID:-seaweedfsadmin}"
@@ -608,7 +608,7 @@ services:
     restart: "no"
     container_name: dbrepo-data-service
     hostname: data-service
-    image: ghcr.io/dbrepo-project/dbrepo/data-service:1.14.1
+    image: ghcr.io/dbrepo-project/dbrepo/data-service:1.15.0
     environment:
       AUTH_SERVICE_ADMIN: ${AUTH_SERVICE_ADMIN:-admin}
       AUTH_SERVICE_ADMIN_PASSWORD: ${AUTH_SERVICE_ADMIN_PASSWORD:-admin}
@@ -712,7 +712,7 @@ services:
     restart: "no"
     container_name: dbrepo-dashboard-service
     hostname: dashboard-service
-    image: ghcr.io/dbrepo-project/dbrepo/dashboard-service:1.14.1
+    image: ghcr.io/dbrepo-project/dbrepo/dashboard-service:1.15.0
     environment:
       DASHBOARD_ORG_ID: "${DASHBOARD_ORG_ID:-1}"
       AUTH_SERVICE_ENDPOINT: ${AUTH_SERVICE_ENDPOINT:-http://auth-service:8080}

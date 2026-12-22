@@ -17,7 +17,7 @@
     <groupId>at.ac.tuwien.ifs.dbrepo</groupId>
     <artifactId>replication-service</artifactId>
     <name>replication-service</name>
-    <version>1.14.1</version>
+    <version>1.15.0</version>
     <description>Service that manages replication orchestration</description>
 
     <packaging>pom</packaging>
@@ -53,7 +53,7 @@
         <dependency>
             <groupId>at.ac.tuwien.ifs.dbrepo</groupId>
             <artifactId>dbrepo-core</artifactId>
-            <version>1.14.1</version>
+            <version>1.15.0</version>
         </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>

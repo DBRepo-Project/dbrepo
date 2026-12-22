@@ -14,7 +14,7 @@ defaults:
     shell: bash
 
 env:
-  APP_VERSION: '1.14.1'
+  APP_VERSION: '1.15.0'
   DUCKDB_VERSION: '1.2.2'
   # Explicit synthetic fixtures for disposable CI containers; deployments generate their own secrets.
   NUXT_OIDC_TOKEN_KEY: 'data:;base64,AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='

@@ -1,7 +1,7 @@
 {
     "_meta": {
         "hash": {
-            "sha256": "f224c27987f6e65bf9d245d116acb858bb69e29beb5a74ab6d3194ab46e44d83"
+            "sha256": "9671283ae93bb9f82944abae4bc38bfe374a8b2e8186f32d1675a99d101d9f15"
         },
         "pipfile-spec": 6,
         "requires": {
@@ -338,7 +338,7 @@
                 "sha256:28eeef18df66d57d37d4a56c12b348eb0176dd804cc397f6a5cb6b024ef7645f",
                 "sha256:3b3960df5009812926c8960af3728f10c556dd3ecb7b521bf6f1dfb082ea4e7a"
             ],
-            "path": "./lib/dbrepo-1.14.0.tar.gz"
+            "path": "./lib/dbrepo-1.15.0.tar.gz"
         },
         "ecs-logging": {
             "hashes": [

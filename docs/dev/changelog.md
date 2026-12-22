@@ -7,6 +7,25 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v1.15.0](https://github.com/DBRepo-Project/dbrepo/releases/tag/v1.15.0)
+
+### Features
+
+* Replicate databases between DBRepo installations. Administrators can track queued jobs, retry failed transfers and restart setup after cancellation.
+* Configure HTTP credentials per destination and control the visibility of incoming replicas.
+* Synchronise archived tables and coordinate permanent deletion across replicas. Published citations retain a landing page when the data is no longer available.
+* Monitor replication jobs and administer replicas from the Python client.
+
+### Fixes
+
+* Preserve saved view ordering across pages, exports and historical queries. Keep user-defined replication_key columns in historical subsets.
+* Reconcile snapshots when a primary key is reused and report unsuccessful retries in the replication dashboard.
+* Refresh table and view data when navigating between resources and show when metadata could not be loaded.
+
+### Upgrade notes
+
+* Review the [replication migration guide](replication-existing-databases.md) before enabling replication on an existing database. Upgrade participating services together and verify peer credentials and persistent storage.
+
 ## [v1.14.1](https://github.com/DBRepo-Project/dbrepo/releases/tag/v1.14.1) - 2026-07-24
 
 ### Fixes
