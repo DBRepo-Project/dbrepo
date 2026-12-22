@@ -8,7 +8,6 @@ from pathlib import Path
 import re
 import shlex
 import subprocess
-import tempfile
 import uuid
 
 
@@ -16,10 +15,10 @@ class Blocked(Exception):
     pass
 
 
-def run(args, stdin, timeout):
+def run(args, stdin, timeout, *, env=None):
     try:
         result = subprocess.run(args, input=stdin, stdout=subprocess.PIPE,
-                                stderr=subprocess.PIPE, timeout=timeout, check=False)
+                                stderr=subprocess.PIPE, timeout=timeout, check=False, env=env)
     except (OSError, subprocess.TimeoutExpired):
         raise Blocked("SQL client unavailable or timed out; check isolated endpoint") from None
     if result.returncode:
@@ -29,15 +28,10 @@ def run(args, stdin, timeout):
 
 
 class MariaDB:
-    def __init__(self, args, password, directory):
+    def __init__(self, args, password):
         self.args, self.password = args, password
-        self.defaults = Path(directory) / "client.cnf"
-        if not args.ssh:
-            if not 1024 <= args.port <= 65535 or args.port == 3306:
-                raise Blocked("Use a dedicated loopback test port, never port 3306")
-            quoted = password.replace("\\", "\\\\").replace('"', '\\"')
-            self.defaults.write_text('[client]\npassword="' + quoted + '"\n')
-            self.defaults.chmod(0o600)
+        if not args.ssh and (not 1024 <= args.port <= 65535 or args.port == 3306):
+            raise Blocked("Use a dedicated loopback test port, never port 3306")
 
     def command(self, dump=False, extra=(), sql=b""):
         program = self.args.dump if dump else self.args.client
@@ -48,13 +42,11 @@ class MariaDB:
                       program, "--no-defaults", "--user=root", *extra]
             argv = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
                     self.args.ssh, shlex.join(remote)]
-            stdin = self.password.encode() + b"\n" + sql
-        else:
-            argv = [program, "--defaults-extra-file=" + str(self.defaults),
-                    "--protocol=tcp", "--host=127.0.0.1", "--port=" + str(self.args.port),
-                    "--user=root", *extra]
-            stdin = sql
-        return run(argv, stdin, self.args.timeout)
+            return run(argv, self.password.encode() + b"\n" + sql, self.args.timeout)
+
+        argv = [program, "--no-defaults", "--protocol=tcp", "--host=127.0.0.1",
+                "--port=" + str(self.args.port), "--user=root", *extra]
+        return run(argv, sql, self.args.timeout, env={**os.environ, "MYSQL_PWD": self.password})
 
     def sql(self, statement, database=None):
         extra = ["--batch", "--skip-column-names", "--raw"]
@@ -159,8 +151,7 @@ def main():
             raise Blocked("SSH requires an explicitly named isolated test container")
         args.output.mkdir(mode=0o700, parents=False, exist_ok=False)
         owns_output = True
-        with tempfile.TemporaryDirectory(prefix="replication-restore-") as directory:
-            verify(MariaDB(args, password, directory), args.output, report)
+        verify(MariaDB(args, password), args.output, report)
     except Blocked as error:
         report.update(status="BLOCKED", reason=str(error))
     except AssertionError as error:

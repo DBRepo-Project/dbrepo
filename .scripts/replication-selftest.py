@@ -686,22 +686,30 @@ class Checks(unittest.TestCase):
 
     def test_restore_loopback_namespace_and_password_not_in_argv(self):
         args = SimpleNamespace(ssh=None, port=13366, client="mariadb", dump="mariadb-dump", timeout=1)
-        db = r.MariaDB(args, 'secret"\\value', self.tmp.name)
-        self.assertEqual(0o600, db.defaults.stat().st_mode & 0o777)
+        password = 'secret"\\value'
+        db = r.MariaDB(args, password)
         with self.assertRaises(r.Blocked):
             db.sql("SELECT 1", "research")
-        with patch.object(r, "run", return_value=b"") as run:
+        with patch.dict(os.environ, MYSQL_PWD="unchanged"), patch.object(
+                subprocess, "run", return_value=subprocess.CompletedProcess([], 0, b"")) as run:
             db.sql("SELECT 1", "acceptance_restore_test_012345abcdef_source")
-            argv = run.call_args.args[0]
-            self.assertIn("--host=127.0.0.1", argv)
-            self.assertNotIn("secret", " ".join(argv))
+            db.command(dump=True)
+            self.assertEqual([args.client, args.dump], [c.args[0][0] for c in run.call_args_list])
+            for call in run.call_args_list:
+                argv = call.args[0]
+                self.assertIn("--host=127.0.0.1", argv)
+                self.assertIn("--no-defaults", argv)
+                self.assertNotIn(password, " ".join(argv))
+                self.assertNotIn(password.encode(), call.kwargs["input"])
+                self.assertEqual(password, call.kwargs["env"]["MYSQL_PWD"])
+            self.assertEqual("unchanged", os.environ["MYSQL_PWD"])
         args.port = 3306
         with self.assertRaises(r.Blocked):
-            r.MariaDB(args, "secret", self.tmp.name)
+            r.MariaDB(args, "secret")
 
     def test_restore_ssh_sends_secret_only_over_stdin_and_redacts_errors(self):
         args = SimpleNamespace(ssh="lab", container="acceptance-test", client="mariadb", dump="mariadb-dump", timeout=1)
-        db = r.MariaDB(args, "hidden-password", self.tmp.name)
+        db = r.MariaDB(args, "hidden-password")
         with patch.object(r, "run", return_value=b"") as run:
             db.sql("SELECT 1;")
             argv, stdin, timeout = run.call_args.args

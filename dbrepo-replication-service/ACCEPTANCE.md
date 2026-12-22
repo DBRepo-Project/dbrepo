@@ -359,8 +359,10 @@ unset ACCEPTANCE_DB_PASSWORD
 
 Local mode only connects to `127.0.0.1`, refuses port 3306, and requires installed
 `mariadb` and `mariadb-dump` clients (override their paths with `--client`/`--dump`).
-It writes a temporary mode-0600 option file and removes it afterward. Do not
-substitute MySQL's mysqldump: history support must actually be present.
+The probe passes the password to each local client through its own `MYSQL_PWD`
+environment variable. It does not write a credentials file. Run the probe on
+an isolated host where other users cannot inspect the client environment.
+Use MariaDB's dump client for its support for versioned history.
 
 Where the parent provides an isolated Docker test container over SSH, use its
 installed MariaDB clients without installing local clients:

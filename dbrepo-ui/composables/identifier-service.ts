@@ -187,22 +187,6 @@ export const useIdentifierService = (): any => {
     }
   }
 
-  function identifierToIdentifierScheme(data: string): 'ROR' | 'ORCID' | 'GRID' | 'ISNI' | null {
-    if (!data) {
-      return null
-    }
-    if (data.includes('ror.org')) {
-      return 'ROR'
-    } else if (data.includes('orcid.org')) {
-      return 'ORCID'
-    } else if (data.includes('grid.ac')) {
-      return 'GRID'
-    } else if (data.includes('isni.org')) {
-      return 'ISNI'
-    }
-    return null
-  }
-
   function identifierToPreferFirstLicenseUri(data: IdentifierDto): string | null {
     if (!data || data.licenses.length === 0) {
       return null
