@@ -133,7 +133,16 @@ public class DatabaseServiceIntegrationTest extends BaseTest {
 
         /* test */
         databaseService.update(DATABASE_1_CACHE, request);
-        MariaDbUtil.mockQuery(CONTAINER_1_HOST, CONTAINER_1_PORT, DATABASE_1_INTERNAL_NAME, "CREATE SEQUENCE debug2 NOCACHE", USER_1_USERNAME, USER_2_PASSWORD);
+        try {
+            MariaDbUtil.mockQuery(CONTAINER_1_HOST, CONTAINER_1_PORT, DATABASE_1_INTERNAL_NAME,
+                    "CREATE SEQUENCE debug2 NOCACHE", USER_1_USERNAME, USER_2_PASSWORD);
+        } finally {
+            // The MariaDB container and its users are shared across test classes.
+            databaseService.update(DATABASE_1_CACHE, UpdateUserPasswordDto.builder()
+                    .username(USER_1_USERNAME)
+                    .password(USER_1_PASSWORD)
+                    .build());
+        }
     }
 
     @Test
