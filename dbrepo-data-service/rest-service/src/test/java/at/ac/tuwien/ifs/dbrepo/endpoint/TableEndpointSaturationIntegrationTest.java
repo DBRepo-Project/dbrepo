@@ -82,7 +82,8 @@ public class TableEndpointSaturationIntegrationTest extends BaseTest {
         /* mock */
         when(metadataServiceGateway.getDatabaseById(DATABASE_1_ID))
                 .thenReturn(DATABASE_1_CACHE);
-        final long before = countConnections();
+        // Wait for the setup connections to leave MariaDB before measuring the rejected request.
+        assertEquals(0, awaitConnections(0));
         final CountDownLatch release = new CountDownLatch(1);
         /* occupy the only thread, so every response body is rejected */
         applicationTaskExecutor.execute(() -> {
@@ -102,10 +103,10 @@ public class TableEndpointSaturationIntegrationTest extends BaseTest {
                         .andExpect(request().asyncStarted())
                         .andReturn();
                 /* the endpoint opened the query, the rejected body never runs */
-                assertEquals(before + 1, awaitConnections(before + 1));
+                assertEquals(1, awaitConnections(1));
                 /* the servlet container completes the async request after the error dispatch */
                 result.getRequest().getAsyncContext().complete();
-                assertEquals(before, awaitConnections(before));
+                assertEquals(0, awaitConnections(0));
             }
         } finally {
             release.countDown();

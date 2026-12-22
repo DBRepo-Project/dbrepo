@@ -52,6 +52,13 @@
       "excluded": null
     },
     {
+      "operation": "DELETE /api/v1/database/{id}/table/{id}/purge",
+      "sources": [
+        "dbrepo-data-service/rest-service/src/main/java/at/ac/tuwien/ifs/dbrepo/endpoints/TablePurgeEndpoint.java"
+      ],
+      "excluded": "Internal Data Service operation with committed system authorization."
+    },
+    {
       "operation": "DELETE /api/v1/database/{id}/table/{id}/replicate",
       "sources": [
         "dbrepo-metadata-service/rest-service/src/main/java/at/ac/tuwien/ifs/dbrepo/endpoints/TableEndpoint.java"
@@ -98,6 +105,13 @@
       "operation": "GET /api/metadata/replication/outbox",
       "sources": [
         "dbrepo-metadata-service/rest-service/src/main/java/at/ac/tuwien/ifs/dbrepo/endpoints/ReplicationOutboxEndpoint.java"
+      ],
+      "excluded": null
+    },
+    {
+      "operation": "GET /api/replication/database/{id}/table/{id}/purge-inventory",
+      "sources": [
+        "dbrepo-replication-service/rest-service/src/main/java/at/ac/tuwien/ifs/dbrepo/endpoints/PurgeInventoryEndpoint.java"
       ],
       "excluded": null
     },
@@ -316,6 +330,41 @@
       "operation": "GET /api/v1/database/{id}/table/{id}/history",
       "sources": [
         "dbrepo-data-service/rest-service/src/main/java/at/ac/tuwien/ifs/dbrepo/endpoints/TableEndpoint.java"
+      ],
+      "excluded": null
+    },
+    {
+      "operation": "GET /api/v1/database/{id}/table/{id}/purge",
+      "sources": [
+        "dbrepo-metadata-service/rest-service/src/main/java/at/ac/tuwien/ifs/dbrepo/endpoints/TablePurgeEndpoint.java"
+      ],
+      "excluded": null
+    },
+    {
+      "operation": "GET /api/v1/database/{id}/table/{id}/purge-authorization",
+      "sources": [
+        "dbrepo-metadata-service/rest-service/src/main/java/at/ac/tuwien/ifs/dbrepo/endpoints/TablePurgeEndpoint.java"
+      ],
+      "excluded": "Internal authorization callback for a persistent purge job."
+    },
+    {
+      "operation": "GET /api/v1/database/{id}/table/{id}/purge-blockers",
+      "sources": [
+        "dbrepo-data-service/rest-service/src/main/java/at/ac/tuwien/ifs/dbrepo/endpoints/TablePurgeEndpoint.java"
+      ],
+      "excluded": "Internal Data Service physical inventory."
+    },
+    {
+      "operation": "GET /api/v1/database/{id}/table/{id}/purge-subsets",
+      "sources": [
+        "dbrepo-data-service/rest-service/src/main/java/at/ac/tuwien/ifs/dbrepo/endpoints/TablePurgeEndpoint.java"
+      ],
+      "excluded": "Internal Data Service query dependency inventory."
+    },
+    {
+      "operation": "GET /api/v1/database/{id}/table/{id}/purge/preflight",
+      "sources": [
+        "dbrepo-metadata-service/rest-service/src/main/java/at/ac/tuwien/ifs/dbrepo/endpoints/TablePurgePreflightEndpoint.java"
       ],
       "excluded": null
     },
@@ -842,6 +891,13 @@
       "excluded": null
     },
     {
+      "operation": "POST /api/v1/database/{id}/table/{id}/purge",
+      "sources": [
+        "dbrepo-metadata-service/rest-service/src/main/java/at/ac/tuwien/ifs/dbrepo/endpoints/TablePurgeEndpoint.java"
+      ],
+      "excluded": null
+    },
+    {
       "operation": "POST /api/v1/database/{id}/table/{id}/timestamps",
       "sources": [
         "dbrepo-data-service/rest-service/src/main/java/at/ac/tuwien/ifs/dbrepo/endpoints/TableEndpoint.java"
@@ -1187,6 +1243,45 @@
     "update_database_schema": [
       "/api/v1/database/{id}/metadata/table",
       "/api/v1/database/{id}/metadata/view"
+    ],
+    "add_database_replica": [
+      "/api/v1/database/{id}/replicas"
+    ],
+    "restrict_database_replica": [
+      "/api/v1/database/{id}/replica/privacy"
+    ],
+    "get_replication_transports": [
+      "/api/replication/transports"
+    ],
+    "update_replication_transport": [
+      "/api/replication/transports/{id}"
+    ],
+    "get_replication_access": [
+      "/api/v1/database/replication-access"
+    ],
+    "get_pending_replication_access": [
+      "/api/v1/database/replication-access/pending"
+    ],
+    "map_replication_access": [
+      "/api/v1/database/{id}/replication-access"
+    ],
+    "reconcile_replication_access": [
+      "/api/v1/database/{id}/replication-access/reconcile"
+    ],
+    "get_replication_outbox": [
+      "/api/replication/outbox"
+    ],
+    "retry_replication_outbox": [
+      "/api/replication/outbox/retry"
+    ],
+    "retry_replication_outbox_entry": [
+      "/api/replication/outbox/{id}/retry"
+    ],
+    "cancel_replication_outbox_entry": [
+      "/api/replication/outbox/{id}/cancel"
+    ],
+    "get_replication_journal": [
+      "/api/v1/database/{id}/replication/journal"
     ],
     "get_replication_status": [
       "/api/replication/status"

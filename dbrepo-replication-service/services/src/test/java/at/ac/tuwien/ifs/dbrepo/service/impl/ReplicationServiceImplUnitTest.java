@@ -156,12 +156,12 @@ public class ReplicationServiceImplUnitTest {
         final UUID remoteDatabaseId = UUID.randomUUID();
         final UUID remoteTableId = UUID.randomUUID();
         final UUID jobId = UUID.randomUUID();
-        final TableDto table = TableDto.builder().id(tableId)
+        final TableDto table = TableDto.builder().id(tableId).archivedAt(java.time.Instant.EPOCH)
                 .replicaUrls(Map.of("http://remote.test", remoteTableId)).build();
         final DatabaseDto database = DatabaseDto.builder().id(databaseId).creationLocation("http://local.test")
                 .replicaUrls(Map.of("http://remote.test", remoteDatabaseId))
                 .tables(List.of(table, TableDto.builder().id(UUID.randomUUID()).build())).build();
-        when(metadata.exchange(eq("/api/v1/database/" + databaseId), eq(HttpMethod.GET),
+        when(metadata.exchange(eq("/api/v1/database/" + databaseId + (wholeDatabase ? "?include_archived=true" : "")), eq(HttpMethod.GET),
                 eq(HttpEntity.EMPTY), eq(DatabaseDto.class))).thenReturn(ResponseEntity.ok(database));
         when(metadata.exchange(eq("/api/v1/database/" + databaseId + "/table/" + tableId), eq(HttpMethod.GET),
                 eq(HttpEntity.EMPTY), eq(TableDto.class))).thenReturn(ResponseEntity.ok(table));
@@ -216,7 +216,7 @@ public class ReplicationServiceImplUnitTest {
                 mock(ReplicationOutboxService.class));
         ReflectionTestUtils.setField(service, "baseUrl", "http://local.test");
         final UUID databaseId = UUID.randomUUID();
-        when(metadataRestTemplate.exchange(eq("/api/v1/database/" + databaseId), eq(HttpMethod.GET),
+        when(metadataRestTemplate.exchange(eq("/api/v1/database/" + databaseId + "?include_archived=true"), eq(HttpMethod.GET),
                 eq(HttpEntity.EMPTY), eq(DatabaseDto.class)))
                 .thenReturn(ResponseEntity.ok(DatabaseDto.builder()
                         .id(databaseId)

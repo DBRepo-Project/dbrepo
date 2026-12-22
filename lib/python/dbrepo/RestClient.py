@@ -3,6 +3,7 @@ import os
 import sys
 from io import BytesIO
 from uuid import uuid4
+from typing import Literal
 from urllib.parse import quote
 
 import requests
@@ -540,6 +541,103 @@ class RestClient:
         raise ResponseCodeError(
             f'Failed to update database schema: response code: {response.status_code} is not 200 (OK)')
 
+    def _replication_request(self, method: str, url: str, *, expected=(200,), payload=None,
+                             params=None) -> requests.Response:
+        if self.password is None:
+            raise AuthenticationError('Replication requires credentials or a bearer token')
+        response = self._wrapper(method=method, url=url, force_auth=True, payload=payload, params=params)
+        if response.status_code in expected:
+            return response
+        error = {
+            400: MalformedError,
+            401: AuthenticationError,
+            403: ForbiddenError,
+            404: NotExistsError,
+            422: MalformedError,
+            502: ServiceConnectionError,
+            503: ServiceError,
+        }.get(response.status_code, ResponseCodeError)
+        raise error(f'{method.upper()} {url} returned {response.status_code}: {response.text}')
+
+    def add_database_replica(self, database_id: str, replica_url: str) -> ReplicationQueued:
+        """Queue a replica on the primary site as its owner or a system administrator."""
+        url = f'/api/v1/database/{database_id}/replicas'
+        response = self._replication_request('post', url, expected=(202,),
+                                             payload=AddDatabaseReplica(replica_url=replica_url))
+        return ReplicationQueued.model_validate(response.json())
+
+    def restrict_database_replica(self, database_id: str) -> None:
+        """Make a local replica and its current and future tables and views private."""
+        url = f'/api/v1/database/{database_id}/replica/privacy'
+        self._replication_request('put', url, expected=(204,))
+
+    def get_replication_transports(self) -> ReplicationTransports:
+        """List trusted sites, RabbitMQ peers and saved transport routes."""
+        url = f'/api/replication/transports'
+        return ReplicationTransports.model_validate(self._replication_request('get', url).json())
+
+    def update_replication_transport(self, database_id: str, site: str,
+                                     transport: Literal["REST", "RABBITMQ"]) -> None:
+        """Select the transport for one database and peer. Requires system access."""
+        url = f'/api/replication/transports/{database_id}'
+        self._replication_request('put', url, payload=ReplicationTransportSelection(site=site, transport=transport))
+
+    def get_replication_access(self) -> List[ReplicationAccess]:
+        """List owner mappings for all target replicas, including pending mappings."""
+        url = f'/api/v1/database/replication-access'
+        return TypeAdapter(List[ReplicationAccess]).validate_python(self._replication_request('get', url).json())
+
+    def get_pending_replication_access(self) -> List[ReplicationAccess]:
+        """List replicas awaiting assignment to a local user."""
+        url = f'/api/v1/database/replication-access/pending'
+        return TypeAdapter(List[ReplicationAccess]).validate_python(self._replication_request('get', url).json())
+
+    def map_replication_access(self, database_id: str, local_username: str) -> ReplicationAccess:
+        """Map the origin owner of a target replica to a local user."""
+        url = f'/api/v1/database/{database_id}/replication-access'
+        response = self._replication_request('put', url, expected=(202,),
+                                             payload=ReplicationAccessMapping(local_username=local_username))
+        return ReplicationAccess.model_validate(response.json())
+
+    def reconcile_replication_access(self, database_id: str) -> None:
+        """Revoke legacy write privileges on the replica while preserving the owner mapping."""
+        url = f'/api/v1/database/{database_id}/replication-access/reconcile'
+        self._replication_request('post', url, expected=(204,))
+
+    def get_replication_outbox(self) -> List[ReplicationOutboxEntry]:
+        """List replication-service jobs, their dependencies and retry state."""
+        url = f'/api/replication/outbox'
+        response = self._replication_request('get', url)
+        return TypeAdapter(List[ReplicationOutboxEntry]).validate_python(response.json())
+
+    def retry_replication_outbox(self) -> int:
+        """Retry due replication-service jobs and return their count."""
+        url = f'/api/replication/outbox/retry'
+        response = self._replication_request('post', url)
+        return TypeAdapter(int).validate_python(response.json()['retried'], strict=True)
+
+    def retry_replication_outbox_entry(self, entry_id: str) -> bool:
+        """Retry one replication-service job and report whether it was retried."""
+        url = f'/api/replication/outbox/{entry_id}/retry'
+        response = self._replication_request('post', url)
+        return TypeAdapter(bool).validate_python(response.json()['retried'], strict=True)
+
+    def cancel_replication_outbox_entry(self, entry_id: str, reason: str) -> ReplicationOutboxEntry:
+        """Stop future retries and record the reason. Already delivered changes remain in place."""
+        url = f'/api/replication/outbox/{entry_id}/cancel'
+        response = self._replication_request('post', url, payload=ReplicationCancellation(reason=reason))
+        return ReplicationOutboxEntry.model_validate(response.json())
+
+    def get_replication_journal(self, database_id: str, after: int = 0, through: int | None = None,
+                                limit: int = 100) -> ReplicationJournal:
+        """Read retained events. Reuse through and pass next_after as after for the next page."""
+        url = f'/api/v1/database/{database_id}/replication/journal'
+        params = [('after', after), ('limit', limit)]
+        if through is not None:
+            params.append(('through', through))
+        response = self._replication_request('get', url, params=params)
+        return ReplicationJournal.model_validate(response.json())
+
     def get_replication_status(self) -> ReplicationStatus:
         """
         Get replication dependency health and local outbox backlog.
@@ -562,71 +660,38 @@ class RestClient:
         raise ResponseCodeError(f'Failed to get replication status: response code: {response.status_code} is not '
                                 f'200 (OK): {response.text}')
 
-    def synchronise_database_replication(self, database_id: str, page_size: int = 100) -> DatabaseSynchronisationResult:
+    def synchronise_database_replication(
+            self, database_id: str, page_size: int = 100
+    ) -> QueuedDatabaseSynchronisation | DatabaseSynchronisationResult:
         """
-        Synchronise existing tuples for all replicated tables in a database to configured replica sites.
+        Queue synchronisation for all replicated tables in a database.
 
         :param database_id: The database id.
-        :param page_size: The page size used when reading source tuples. Optional. Default: `100`.
-
-        :returns: The database synchronisation result, if successful.
-
-        :raises AuthenticationError: If authentication failed or is missing.
-        :raises MalformedError: If the page size or request was rejected by the service.
-        :raises ForbiddenError: If something went wrong with the authorization.
-        :raises NotExistsError: If the database does not exist.
-        :raises ResponseCodeError: If something went wrong with the synchronisation.
+        :param page_size: Maximum number of source tuples per page.
+        :returns: The table count and queued job IDs, or completed counters on older sites.
         """
         url = f'/api/replication/data/synchronise/database/{database_id}'
-        response = self._wrapper(method="post", url=url, params=[('pageSize', page_size)], force_auth=True)
-        if response.status_code == 200:
-            body = response.json()
-            return DatabaseSynchronisationResult.model_validate(body)
-        if response.status_code == 400:
-            raise MalformedError(f'Failed to synchronise database replication: {response.text}')
-        if response.status_code == 401:
-            raise AuthenticationError(f'Failed to synchronise database replication: authentication failed')
-        if response.status_code == 403:
-            raise ForbiddenError(f'Failed to synchronise database replication: not allowed')
-        if response.status_code == 404:
-            raise NotExistsError(f'Failed to synchronise database replication: not found')
-        raise ResponseCodeError(
-            f'Failed to synchronise database replication: response code: {response.status_code} is not '
-            f'200 (OK): {response.text}')
+        response = self._replication_request('post', url, expected=(202, 200), params=[('pageSize', page_size)])
+        if response.status_code == 202:
+            return QueuedDatabaseSynchronisation.model_validate(response.json())
+        return DatabaseSynchronisationResult.model_validate(response.json())
 
-    def synchronise_table_replication(self, database_id: str, table_id: str,
-                                      page_size: int = 100) -> DataSynchronisationResult:
+    def synchronise_table_replication(
+            self, database_id: str, table_id: str, page_size: int = 100
+    ) -> QueuedDataSynchronisation | DataSynchronisationResult:
         """
-        Synchronise existing table tuples to configured replica sites.
+        Queue synchronisation of one table to its configured replica sites.
 
         :param database_id: The database id.
         :param table_id: The table id.
-        :param page_size: The page size used when reading source tuples. Optional. Default: `100`.
-
-        :returns: The table synchronisation result, if successful.
-
-        :raises AuthenticationError: If authentication failed or is missing.
-        :raises MalformedError: If the page size or request was rejected by the service.
-        :raises ForbiddenError: If something went wrong with the authorization.
-        :raises NotExistsError: If the database or table does not exist.
-        :raises ResponseCodeError: If something went wrong with the synchronisation.
+        :param page_size: Maximum number of source tuples per page.
+        :returns: Queued job IDs, or completed counters on older sites.
         """
         url = f'/api/replication/data/synchronise/database/{database_id}/table/{table_id}'
-        response = self._wrapper(method="post", url=url, params=[('pageSize', page_size)], force_auth=True)
-        if response.status_code == 200:
-            body = response.json()
-            return DataSynchronisationResult.model_validate(body)
-        if response.status_code == 400:
-            raise MalformedError(f'Failed to synchronise table replication: {response.text}')
-        if response.status_code == 401:
-            raise AuthenticationError(f'Failed to synchronise table replication: authentication failed')
-        if response.status_code == 403:
-            raise ForbiddenError(f'Failed to synchronise table replication: not allowed')
-        if response.status_code == 404:
-            raise NotExistsError(f'Failed to synchronise table replication: not found')
-        raise ResponseCodeError(
-            f'Failed to synchronise table replication: response code: {response.status_code} is not '
-            f'200 (OK): {response.text}')
+        response = self._replication_request('post', url, expected=(202, 200), params=[('pageSize', page_size)])
+        if response.status_code == 202:
+            return QueuedDataSynchronisation.model_validate(response.json())
+        return DataSynchronisationResult.model_validate(response.json())
 
     def update_table_replication_url(self, database_id: str, table_id: str, replica_url: str,
                                      replica_table_id: str) -> TableBrief:

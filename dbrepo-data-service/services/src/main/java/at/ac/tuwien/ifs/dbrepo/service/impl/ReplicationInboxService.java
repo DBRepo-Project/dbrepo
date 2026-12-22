@@ -81,7 +81,7 @@ public class ReplicationInboxService extends DataConnector {
         final String payload = encode(Map.of("method", method.name(), "sequence", event.getEventSequence(), "target", table.getId(),
                 "database", event.getDatabase().getId(), "table", event.getTable().getId(), "tuple", event.getTuple()));
         final var pool = getDataSource(database);
-        try (Connection connection = pool.getConnection()) {
+        try (var guard = useInventory(database, table.getId(), table.getInternalName()); Connection connection = pool.getConnection()) {
             prepare(connection);
             TupleVersionHistory.prepare(connection, table);
             TupleVersionHistory.prepareImported(connection, table);
@@ -154,7 +154,26 @@ public class ReplicationInboxService extends DataConnector {
                 if (manifest.boundary() < baseline) {
                     throw new SQLException("Snapshot would regress the installed table baseline");
                 }
+                // Release reused primary keys before inserting their replacements under the same table lock.
                 String after = null;
+                while (true) {
+                    final List<String> keys = currentKeys(connection, table, after);
+                    if (keys.isEmpty()) break;
+                    for (String key : keys) {
+                        if (!snapshots.containsCurrentKey(connection, snapshotId, key)) {
+                            final var event = snapshotEvent(manifest, key, Map.of("replication_key", key));
+                            lockHead(connection, table, event);
+                            if (head(connection, table, event) <= manifest.boundary()) {
+                                final var deleted = mutate(connection, database, table, event, HttpMethod.DELETE);
+                                if (!Boolean.FALSE.equals(deleted.getApplied())) TupleVersionHistory.record(connection,
+                                        baseUrl, database.getId(), table.getId(), deleted, HttpMethod.DELETE, null);
+                                advance(connection, table, event);
+                            }
+                        }
+                    }
+                    after = keys.getLast();
+                }
+                after = null;
                 while (true) {
                     final var keys = snapshots.readCurrentKeys(connection, snapshotId, after, HistorySnapshotCodec.MAX_CHUNK_ROWS);
                     if (keys.isEmpty()) break;
@@ -183,25 +202,6 @@ public class ReplicationInboxService extends DataConnector {
                         }
                     }
                     after = keys.getLast().replicationKey();
-                }
-                // Keyset pages stay bounded; the table fence excludes concurrent delivery until publication.
-                after = null;
-                while (true) {
-                    final List<String> keys = currentKeys(connection, table, after);
-                    if (keys.isEmpty()) break;
-                    for (String key : keys) {
-                        if (!snapshots.containsCurrentKey(connection, snapshotId, key)) {
-                            final var event = snapshotEvent(manifest, key, Map.of("replication_key", key));
-                            lockHead(connection, table, event);
-                            if (head(connection, table, event) <= manifest.boundary()) {
-                                final var deleted = mutate(connection, database, table, event, HttpMethod.DELETE);
-                                if (!Boolean.FALSE.equals(deleted.getApplied())) TupleVersionHistory.record(connection,
-                                        baseUrl, database.getId(), table.getId(), deleted, HttpMethod.DELETE, null);
-                                advance(connection, table, event);
-                            }
-                        }
-                    }
-                    after = keys.getLast();
                 }
                 try (var update = connection.prepareStatement(
                         "UPDATE tuple_replication_table_heads SET event_sequence=? WHERE table_id=?")) {

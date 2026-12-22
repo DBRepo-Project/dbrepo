@@ -10,11 +10,16 @@ import at.ac.tuwien.ifs.dbrepo.core.exception.*;
 import org.springframework.core.io.InputStreamResource;
 import org.springframework.stereotype.Service;
 
+import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.UUID;
 
 @Service
 public interface IdentifierService {
+
+    /** Retains the first time data became unavailable for each affected published citation. */
+    void markDataUnavailable(UUID databaseId, Collection<UUID> identifierIds, Instant at);
 
     /**
      * Finds all identifiers.
