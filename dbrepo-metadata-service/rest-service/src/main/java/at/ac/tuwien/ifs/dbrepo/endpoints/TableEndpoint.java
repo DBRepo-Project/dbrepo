@@ -450,10 +450,10 @@ public class TableEndpoint extends RestEndpoint {
 
     @DeleteMapping("/{tableId}")
     @Transactional(rollbackFor = Exception.class)
-    @PreAuthorize("hasAuthority('delete-table') or hasAuthority('delete-foreign-table')")
+    @PreAuthorize("hasAnyAuthority('system', 'delete-table', 'delete-foreign-table')")
     @Observed(name = "dbrepo_table_delete")
     @Operation(summary = "Delete table",
-            description = "Archives a table and removes it from active listings while preserving historical data for stored queries. Requires ownership and role `delete-table`, or role `delete-foreign-table`.",
+            description = "Archives a table and removes it from active listings while preserving historical data for stored queries. Requires ownership and role `delete-table`, or role `delete-foreign-table`. A system user can also archive a cited table.",
             security = {@SecurityRequirement(name = "bearerAuth"), @SecurityRequirement(name = "basicAuth")})
     @ApiResponses(value = {
             @ApiResponse(responseCode = "202",
@@ -484,12 +484,13 @@ public class TableEndpoint extends RestEndpoint {
         final Database database = databaseService.findForUpdateById(databaseId);
         final Table table = tableService.findById(database, tableId);
         /* roles */
-        if (!table.getOwnedBy().equals(AuthUtil.getUsername(principal)) && !AuthUtil.hasRole(principal, "delete-foreign-table")) {
+        final boolean system = AuthUtil.isSystem(principal);
+        if (!system && !table.getOwnedBy().equals(AuthUtil.getUsername(principal)) && !AuthUtil.hasRole(principal, "delete-foreign-table")) {
             log.error("Failed to delete table: not owned by current user");
             throw new NotAllowedException("Failed to delete table: not owned by current user");
         }
         /* check */
-        if (!table.getIdentifiers().isEmpty()) {
+        if (!system && !table.getIdentifiers().isEmpty()) {
             log.error("Failed to delete table: identifier already associated");
             throw new NotAllowedException("Failed to delete table: identifier already associated");
         }
@@ -576,9 +577,7 @@ public class TableEndpoint extends RestEndpoint {
             SearchServiceConnectionException, MalformedException {
         log.debug("endpoint update table replication URL, databaseId={}, tableId={}, replicaUrl={}", databaseId,
                 tableId, data.getReplicaUrl());
-        final Database database = databaseService.findById(databaseId);
-        tableService.findById(database, tableId);
-        final Table table = tableService.updateReplicationUrl(tableId, data);
+        final Table table = tableService.updateReplicationUrl(databaseId, tableId, data);
         return ResponseEntity.accepted()
                 .body(metadataMapper.tableToTableBriefDto(table));
     }

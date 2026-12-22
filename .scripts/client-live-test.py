@@ -104,6 +104,10 @@ def source_inventory(root):
     found['GET /pid/{id}'] = ['dbrepo-gateway-service/dbrepo.conf']
     found['GET /health'] = ['dbrepo-gateway-service/dbrepo.conf']
     internal = {
+        'DELETE /api/v1/database/{id}/table/{id}/purge': 'Internal Data Service operation with committed system authorization.',
+        'GET /api/v1/database/{id}/table/{id}/purge-subsets': 'Internal Data Service query dependency inventory.',
+        'GET /api/v1/database/{id}/table/{id}/purge-blockers': 'Internal Data Service physical inventory.',
+        'GET /api/v1/database/{id}/table/{id}/purge-authorization': 'Internal authorization callback for a persistent purge job.',
         'PUT /api/v1/database/{id}/access/{id}/synchronize': 'Internal grant synchronization; requires the system identity and committed metadata.',
         'POST /api/v1/database/{id}/table/{id}/data/ingest': 'Internal Consumer write; requires the system identity and a broker-validated publisher.',
         'PUT /api/v1/database/{id}': 'Internal Data Service operation; gateway routes database metadata to Metadata.',

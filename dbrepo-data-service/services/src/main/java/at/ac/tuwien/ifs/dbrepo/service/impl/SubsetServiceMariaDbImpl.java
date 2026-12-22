@@ -258,7 +258,7 @@ public class SubsetServiceMariaDbImpl extends DataConnector implements SubsetSer
         final UUID queryId;
         final ComboPooledDataSource dataSource = getDataSource(database);
         final Connection connection = dataSource.getConnection();
-        try {
+        try (var guard = useInventory(database, null, null)) {
             /* insert query into query store */
             subsetReplication.prepare(connection, database, null);
             final var execution = SubsetHistory.capture(connection, database, subsetReplication.localSite(), query, timestamp);
@@ -304,7 +304,8 @@ public class SubsetServiceMariaDbImpl extends DataConnector implements SubsetSer
     public void persist(Database database, UUID subsetId, Boolean persist) throws SQLException,
             QueryStorePersistException {
         final ComboPooledDataSource dataSource = getDataSource(database);
-        try (Connection connection = dataSource.getConnection()) {
+        try (var guard = useInventory(database, null, null); Connection connection = dataSource.getConnection()) {
+            TablePurgeService.requireSubsetAvailable(connection, subsetId);
             subsetReplication.prepare(connection, database, null);
             connection.setAutoCommit(false);
             try {
@@ -355,6 +356,7 @@ public class SubsetServiceMariaDbImpl extends DataConnector implements SubsetSer
         }
         final var pool = getDataSource(database);
         try (Connection c = pool.getConnection()) {
+            TablePurgeService.requireSubsetAvailable(c, subset.getId());
             return SubsetHistory.replay(c, database, subset.getCreationLocation(), subset.getExecution(),
                     subset.getExecutionContext(), subset.getQuery(), subsetReplication.localSite());
         } finally { pool.close(); }

@@ -54,6 +54,11 @@
   },
   "pages": {
     "identifier": {
+      "unavailable": {
+        "title": "Cited data permanently unavailable",
+        "detail": "The repository purged data required for this citation on {date}. You can still cite the record and access its metadata.",
+        "metadata": "Download citation metadata (JSON)"
+      },
       "title": "Identifier",
       "export": {
         "text": "Metadata Export"

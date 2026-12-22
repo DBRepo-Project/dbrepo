@@ -30,6 +30,7 @@ import at.ac.tuwien.ifs.dbrepo.gateway.SearchServiceGateway;
 import at.ac.tuwien.ifs.dbrepo.metadata.DatabaseRepository;
 import at.ac.tuwien.ifs.dbrepo.service.DatabaseService;
 import at.ac.tuwien.ifs.dbrepo.service.ReplicationService;
+import at.ac.tuwien.ifs.dbrepo.service.ReplicaTopologyGuard;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -60,6 +61,9 @@ public class DatabaseServiceImpl implements DatabaseService {
 
     @PersistenceContext
     private EntityManager entityManager;
+
+    @Autowired
+    private ReplicaTopologyGuard replicaTopology;
 
     @Override
     @Transactional
@@ -536,8 +540,7 @@ public class DatabaseServiceImpl implements DatabaseService {
     public Database updateReplicationUrl(UUID databaseId, DatabaseUpdateReplicationUrlDto data)
             throws DatabaseNotFoundException, SearchServiceException, SearchServiceConnectionException,
             MalformedException {
-        final Database database = findById(databaseId);
-        lockForUpdate(database);
+        final Database database = replicaTopology.lock(databaseId);
         final Optional<ReplicaLocation> replicaLocation = database.getReplicaUrls()
                 .stream()
                 .filter(location -> location.getUrl().equals(data.getReplicaUrl()))
