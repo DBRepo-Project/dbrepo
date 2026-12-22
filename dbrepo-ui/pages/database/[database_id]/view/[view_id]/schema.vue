@@ -117,7 +117,7 @@ export default {
       if (!this.view) {
         return false
       }
-      if (this.view.is_schema_public) {
+      if (this.cacheStore.isSystemUser || this.view.is_schema_public) {
         return true
       }
       if (!this.access) {

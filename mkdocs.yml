@@ -37,6 +37,7 @@ nav:
     - Management:
       - Backup Data: maintainer-guide/backup-data.md
       - Restore Data: maintainer-guide/restore-data.md
+      - Purge an Archived Table: maintainer-guide/purge-archived-table.md
     - maintainer-guide/troubleshooting.md
     - Updating the Application: maintainer-guide/updating.md
   - API:

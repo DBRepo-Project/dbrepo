@@ -146,6 +146,24 @@ class ReplicationInboxIntegrationTest {
     }
 
     @Test
+    void snapshotReplacesAMissedDeleteWhenTheSourceReusesThePrimaryKey() throws Exception {
+        try (var connection = connection()) {
+            connection.createStatement().execute("SET SESSION system_versioning_alter_history=KEEP");
+            connection.createStatement().execute("ALTER TABLE samples DROP PRIMARY KEY, "
+                    + "ADD PRIMARY KEY (sample_value), ADD UNIQUE (replication_key)");
+        }
+        apply(event(1, "A", "7"), HttpMethod.POST);
+        final UUID id = UUID.randomUUID();
+        final var snapshots = snapshot(id, 3, Map.of("B", "7"));
+
+        receiver.reconcile(database, table, id, snapshots);
+        receiver.reconcile(database, table, id, snapshots);
+        assertEquals(1, count("samples WHERE sample_value=7 AND replication_key='B'"));
+        assertEquals(1, count("samples FOR SYSTEM_TIME ALL WHERE replication_key='A'"));
+        assertEquals(2, count("samples FOR SYSTEM_TIME ALL"));
+    }
+
+    @Test
     void snapshotReconcilesCurrentRowsWithoutRewritingNewerEventsOrNativeHistory() throws Exception {
         apply(event(1, "a", "1"), HttpMethod.POST);
         apply(event(2, "removed", "2"), HttpMethod.POST);

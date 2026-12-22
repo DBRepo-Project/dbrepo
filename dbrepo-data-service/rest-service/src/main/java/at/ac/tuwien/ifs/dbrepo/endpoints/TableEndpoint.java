@@ -281,10 +281,6 @@ public class TableEndpoint {
             size = 10L;
             log.debug("size not set: default to {}", size);
         }
-        if (timestamp == null) {
-            timestamp = Instant.now();
-            log.debug("timestamp not set: default to {}", timestamp);
-        }
         final Database database = metadataServiceGateway.getDatabaseById(databaseId);
         final Table table = currentTable(database, databaseId, tableId);
         if (!Boolean.TRUE.equals(table.getIsPublic())) {
@@ -297,6 +293,7 @@ public class TableEndpoint {
             }
         }
         try {
+            tableService.requireDataAvailable(database, table);
             final HttpHeaders headers = new HttpHeaders();
             if (request.getMethod().equals("HEAD")) {
                 headers.set("Access-Control-Expose-Headers", "X-Count");
@@ -349,7 +346,7 @@ public class TableEndpoint {
         if (sortColumn != null) {
             return List.of(validateSortColumn(table, sortColumn));
         }
-        return resolvePrimaryKeySortColumns(database, table);
+        return tableService.getPrimaryKeyColumns(database, table.getInternalName());
     }
 
     private String validateSortColumn(Table table, String sortColumn) throws ColumnNotFoundException {
@@ -359,17 +356,6 @@ public class TableEndpoint {
                 .filter(sortColumn::equals)
                 .findFirst()
                 .orElseThrow(() -> new ColumnNotFoundException("Failed to find column: " + sortColumn));
-    }
-
-    private List<String> resolvePrimaryKeySortColumns(Database database, Table table)
-            throws SQLException, TableNotFoundException {
-        final TableDto inspectedTable = tableService.inspect(database, table.getInternalName());
-        if (inspectedTable.getConstraints() == null || inspectedTable.getConstraints().getPrimaryKey() == null) {
-            return List.of();
-        }
-        return inspectedTable.getConstraints().getPrimaryKey().stream()
-                .map(primaryKey -> primaryKey.getColumn().getInternalName())
-                .toList();
     }
 
     private void validateTimestampBatch(List<TupleReplicationTimestampDto> timestamps, boolean requireRowEnd)
@@ -907,6 +893,7 @@ public class TableEndpoint {
             endpointValidator.validateOnlyAccess(database, principal);
         }
         try {
+            tableService.requireDataAvailable(database, table);
             final List<TableHistoryDto> dto = tableService.history(database, table, size);
             return ResponseEntity.status(HttpStatus.OK)
                     .body(dto);

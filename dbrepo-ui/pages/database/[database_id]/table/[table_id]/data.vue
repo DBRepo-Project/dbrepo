@@ -1,10 +1,13 @@
 <template>
-  <v-alert v-if="!canViewTableData" :type="resourceError ? 'error' : 'info'" variant="tonal" role="status">
+  <IdentifierSummary
+    v-if="unavailableCitation"
+    :identifier="unavailableCitation" />
+  <v-alert v-else-if="!canViewTableData" :type="resourceError ? 'error' : 'info'" variant="tonal" role="status">
     {{ $t(resourceError ? 'dataState.metadataFailed' : !table ? 'dataState.loading' : 'dataState.private') }}
     <v-btn v-if="resourceError" variant="text" @click="retryMetadata">{{ $t('dataState.retry') }}</v-btn>
   </v-alert>
   <div
-    v-if="canViewTableData">
+    v-else-if="canViewTableData">
     <TableToolbar />
     <v-toolbar
       :color="versionColor"
@@ -192,6 +195,9 @@ export default {
     }
   },
   computed: {
+    unavailableCitation () {
+      return this.table?.identifiers?.find(identifier => identifier.data_unavailable_at)
+    },
     resourceError () {
       return this.cacheStore.resourceErrors.table
     },
@@ -245,10 +251,10 @@ export default {
       return this.table.constraints.primary_key.map(pk => pk.column)
     },
     canViewTableData () {
-      if (!this.table) {
+      if (this.unavailableCitation || !this.table) {
         return false
       }
-      if (this.table.is_public) {
+      if (this.cacheStore.isSystemUser || this.table.is_public) {
         return true
       }
       if (!this.roles || !this.roles.includes('view-table-data') || !this.access) {

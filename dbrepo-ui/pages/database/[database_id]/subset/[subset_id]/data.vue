@@ -1,6 +1,9 @@
 <template>
+  <IdentifierSummary
+    v-if="unavailableCitation"
+    :identifier="unavailableCitation" />
   <div
-    v-if="canViewSubsetData">
+    v-else-if="canViewSubsetData">
     <SubsetToolbar />
     <v-toolbar
       color="secondary"
@@ -92,6 +95,9 @@ export default {
     }
   },
   computed: {
+    unavailableCitation () {
+      return this.subset?.identifiers?.find(identifier => identifier.data_unavailable_at)
+    },
     database () {
       return this.cacheStore.getDatabase
     },
@@ -108,10 +114,10 @@ export default {
       return formatTimestampUTCLabel(this.subset.created)
     },
     canViewSubsetData () {
-      if (!this.database || !this.subset) {
+      if (this.unavailableCitation || !this.database || !this.subset) {
         return false
       }
-      if (this.database.is_public) {
+      if (this.cacheStore.isSystemUser || this.database.is_public) {
         return true
       }
       if (!this.access) {
@@ -129,11 +135,11 @@ export default {
       this.loadingSubset = true
       const queryService = useQueryService()
       queryService.findOne(this.$route.params.database_id, this.$route.params.subset_id)
-        .then((subset) => {
-          this.subset = subset
-          this.$refs.queryResults.reExecute(subset.id)
-          this.$refs.queryResults.reExecuteCount(subset.id)
-          this.loadingSubset = false
+        .then(async (subset) => {
+          this.cacheStore.setSubset(subset)
+          await this.$nextTick()
+          this.$refs.queryResults?.reExecute(subset.id)
+          this.$refs.queryResults?.reExecuteCount(subset.id)
         })
         .catch(({code, message}) => {
           this.loadingSubset = false

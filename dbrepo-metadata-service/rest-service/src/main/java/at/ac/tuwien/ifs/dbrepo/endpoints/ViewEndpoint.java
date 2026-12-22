@@ -138,7 +138,7 @@ public class ViewEndpoint extends RestEndpoint {
         } else if (!notification.getCreationId().equals(notification.getViewDto().getId())) {
             throw new MalformedException("Replication view id does not match creation id");
         }
-        final Database database = databaseService.findById(databaseId);
+        final Database database = databaseService.findForUpdateById(databaseId);
         final View existing = findExistingReplicatedView(database, notification.getCreationId());
         if (existing != null) {
             if (existing.getArchivedAt() == null && notification.getViewDto().getArchivedAt() != null) {

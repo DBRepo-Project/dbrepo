@@ -402,6 +402,32 @@ public class DatabaseEndpoint extends RestEndpoint {
                         databaseService.updateViewMetadata(database))), principal));
     }
 
+    @PutMapping("/{databaseId}/replica/privacy")
+    @Transactional(rollbackFor = Exception.class)
+    @PreAuthorize("hasAnyAuthority('modify-database-visibility', 'system')")
+    @Operation(summary = "Make a local replica and its present and future tables and views private")
+    @ApiResponses({
+            @ApiResponse(responseCode = "204", description = "Local replica is private", content = @Content),
+            @ApiResponse(responseCode = "403", description = "Caller cannot restrict this database", content = @Content),
+            @ApiResponse(responseCode = "404", description = "Database does not exist", content = @Content),
+            @ApiResponse(responseCode = "502", description = "Search or dashboard service is unreachable", content = @Content),
+            @ApiResponse(responseCode = "503", description = "Search or dashboard update failed", content = @Content)
+    })
+    public ResponseEntity<Void> restrictReplica(@PathVariable UUID databaseId, Principal principal)
+            throws DatabaseNotFoundException, NotAllowedException, SearchServiceException,
+            SearchServiceConnectionException, DashboardServiceException, DashboardServiceConnectionException {
+        final Database database = databaseService.findForUpdateById(databaseId);
+        if (!isReplica(database) || (!AuthUtil.isSystem(principal)
+                && !database.getOwnedBy().equals(AuthUtil.getUsername(principal)))) {
+            throw new NotAllowedException("Only a local owner or system administrator can restrict a replica");
+        }
+        databaseService.restrictReplica(database);
+        if (database.getDashboardUid() != null) {
+            dashboardService.update(database);
+        }
+        return ResponseEntity.noContent().build();
+    }
+
     @PutMapping("/{databaseId}/visibility")
     @Transactional(rollbackFor = {DashboardServiceException.class, DashboardServiceConnectionException.class})
     @PreAuthorize("hasAuthority('modify-database-visibility')")

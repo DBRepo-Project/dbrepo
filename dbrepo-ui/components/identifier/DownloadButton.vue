@@ -40,12 +40,15 @@ export default {
       const identifierService = useIdentifierService()
       identifierService.findOne(this.pid, this.contentType)
         .then((data) => {
-          const url = URL.createObjectURL(data)
+          const content = this.contentType === 'application/json' ? JSON.stringify(data, null, 2) : data
+          const url = URL.createObjectURL(new Blob([content], {type: this.contentType}))
           const link = document.createElement('a')
           link.href = url
           link.download = this.filename
           document.body.appendChild(link)
           link.click()
+          link.remove()
+          setTimeout(() => URL.revokeObjectURL(url), 0)
         })
         .finally(() => {
           this.loading = false

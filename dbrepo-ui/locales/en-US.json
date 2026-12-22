@@ -54,6 +54,11 @@
   },
   "pages": {
     "identifier": {
+      "unavailable": {
+        "title": "Cited data permanently unavailable",
+        "detail": "The repository purged data required for this citation on {date}. You can still cite the record and access its metadata.",
+        "metadata": "Download citation metadata (JSON)"
+      },
       "title": "Identifier",
       "export": {
         "text": "Metadata Export"
@@ -822,6 +827,12 @@
             "submit": {
               "text": "Transfer"
             }
+          },
+          "replica": {
+            "title": "Replica visibility",
+            "hint": "Restrict this copy, its tables, views and future additions to authorized users at this site. This also disables its dashboard.",
+            "restrict": "Make this replica private",
+            "private": "This replica is private"
           },
           "visibility": {
             "title": "Visibility",

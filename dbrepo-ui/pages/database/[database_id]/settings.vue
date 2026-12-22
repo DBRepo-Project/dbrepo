@@ -1,9 +1,23 @@
 <template>
   <div
-    v-if="canViewSettings">
+    v-if="canViewSettings || canRestrictReplica">
     <DatabaseToolbar
       ref="toolbar" />
+    <v-card
+      v-if="canRestrictReplica"
+      variant="flat"
+      :title="$t('pages.database.subpages.settings.replica.title')"
+      :subtitle="$t('pages.database.subpages.settings.replica.hint')">
+      <v-card-actions>
+        <v-btn
+          :loading="loading"
+          :disabled="database.replica_private"
+          :text="$t(database.replica_private ? 'pages.database.subpages.settings.replica.private' : 'pages.database.subpages.settings.replica.restrict')"
+          @click="restrictReplica" />
+      </v-card-actions>
+    </v-card>
     <v-window
+      v-if="canViewSettings"
       v-model="tab">
       <v-window-item>
         <v-card
@@ -471,6 +485,10 @@ export default {
     secondaryReplica () {
       return isSecondaryReplica(this.database, this.$config.public.api.client)
     },
+    canRestrictReplica () {
+      return this.database && this.cacheUser && this.secondaryReplica &&
+        (this.cacheStore.isSystemUser || (this.canViewSettings && this.roles?.includes('modify-database-visibility')))
+    },
     canViewSettings () {
       if (!this.database || !this.cacheUser) {
         return false
@@ -514,19 +532,22 @@ export default {
     }
   },
   watch: {
+    canViewSettings: {
+      immediate: true,
+      handler (allowed) {
+        if (allowed && this.users.length === 0) this.loadUsers()
+      }
+    },
     database (val) {
       if (!val) {
         return
       }
       this.modifyVisibility.is_public = this.database.is_public
       this.modifyOwner.username = this.database.owner.username
-      this.findGrants()
+      if (this.canViewSettings) this.findGrants()
     }
   },
   mounted () {
-    if (this.users.length === 0) {
-      this.loadUsers()
-    }
     if (!this.database) {
       return
     }
@@ -587,9 +608,14 @@ export default {
       this.cacheStore.dashboardSyncFailures[this.dashboardSyncKey] = this.pendingDashboardSyncs.filter(p => p.username !== username)
     },
     updateDatabaseVisibility () {
+      this.saveVisibility(useDatabaseService().updateVisibility(this.$route.params.database_id, this.modifyVisibility))
+    },
+    restrictReplica () {
+      this.saveVisibility(useDatabaseService().restrictReplica(this.$route.params.database_id))
+    },
+    saveVisibility (request) {
       this.loading = true
-      const databaseService = useDatabaseService()
-      databaseService.updateVisibility(this.$route.params.database_id, this.modifyVisibility)
+      request
         .then(() => {
           const toast = useToastInstance()
           toast.success(this.$t('success.database.visibility'))

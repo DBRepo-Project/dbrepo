@@ -1,6 +1,8 @@
 package at.ac.tuwien.ifs.dbrepo.service.impl;
 
 import at.ac.tuwien.ifs.dbrepo.cache.DatabaseCacheRepository;
+import at.ac.tuwien.ifs.dbrepo.cache.TableCacheRepository;
+import at.ac.tuwien.ifs.dbrepo.cache.ViewCacheRepository;
 import at.ac.tuwien.ifs.dbrepo.config.RabbitConfig;
 import at.ac.tuwien.ifs.dbrepo.core.api.database.CreateDatabaseDto;
 import at.ac.tuwien.ifs.dbrepo.core.api.database.AccessTypeDto;
@@ -28,11 +30,14 @@ import at.ac.tuwien.ifs.dbrepo.gateway.SearchServiceGateway;
 import at.ac.tuwien.ifs.dbrepo.metadata.DatabaseRepository;
 import at.ac.tuwien.ifs.dbrepo.service.DatabaseService;
 import at.ac.tuwien.ifs.dbrepo.service.ReplicationService;
+import at.ac.tuwien.ifs.dbrepo.service.ReplicaTopologyGuard;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
 import jakarta.persistence.PersistenceContext;
@@ -57,6 +62,9 @@ public class DatabaseServiceImpl implements DatabaseService {
     @PersistenceContext
     private EntityManager entityManager;
 
+    @Autowired
+    private ReplicaTopologyGuard replicaTopology;
+
     @Override
     @Transactional
     public void lockForUpdate(Database database) {
@@ -74,6 +82,15 @@ public class DatabaseServiceImpl implements DatabaseService {
 
     @Value("${dbrepo.replication.allowedSites:}")
     private String allowedSites;
+
+    @Value("${dbrepo.replication.privateReplicas:false}")
+    private boolean privateReplicas;
+
+    @Autowired
+    private TableCacheRepository tableCacheRepository;
+
+    @Autowired
+    private ViewCacheRepository viewCacheRepository;
 
     @Autowired
     public DatabaseServiceImpl(RabbitConfig rabbitConfig, MetadataMapper metadataMapper,
@@ -161,10 +178,12 @@ public class DatabaseServiceImpl implements DatabaseService {
                 return existing;
             }
         }
+        final boolean restrict = creationId != null && privateReplicas;
         final Database entity = Database.builder()
+                .replicaPrivate(restrict)
                 .id(localId)
-                .isPublic(data.getIsPublic())
-                .isSchemaPublic(data.getIsSchemaPublic())
+                .isPublic(restrict ? Boolean.FALSE : data.getIsPublic())
+                .isSchemaPublic(restrict ? Boolean.FALSE : data.getIsSchemaPublic())
                 .isDashboardEnabled(false)
                 .name(data.getName())
                 .internalName(localId == null
@@ -240,6 +259,35 @@ public class DatabaseServiceImpl implements DatabaseService {
                 .build();
         dataServiceGateway.updateDatabase(database.getId(), payload);
         log.info("Updated user password in database with id {}", database.getId());
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void restrictReplica(Database database) throws DatabaseNotFoundException, SearchServiceException,
+            SearchServiceConnectionException {
+        database.setReplicaPrivate(true);
+        database.setIsPublic(false);
+        database.setIsSchemaPublic(false);
+        database.setIsDashboardEnabled(false);
+        database.getTables().forEach(table -> {
+            table.setIsPublic(false);
+            table.setIsSchemaPublic(false);
+        });
+        database.getViews().forEach(view -> {
+            view.setIsPublic(false);
+            view.setIsSchemaPublic(false);
+        });
+        searchServiceGateway.update(databaseRepository.save(database));
+        final var tableIds = database.getTables().stream().map(Table::getId).toList();
+        final var viewIds = database.getViews().stream().map(View::getId).toList();
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                databaseCacheRepository.deleteById(database.getId());
+                tableCacheRepository.deleteAllById(tableIds);
+                viewCacheRepository.deleteAllById(viewIds);
+            }
+        });
     }
 
     @Override
@@ -492,8 +540,7 @@ public class DatabaseServiceImpl implements DatabaseService {
     public Database updateReplicationUrl(UUID databaseId, DatabaseUpdateReplicationUrlDto data)
             throws DatabaseNotFoundException, SearchServiceException, SearchServiceConnectionException,
             MalformedException {
-        final Database database = findById(databaseId);
-        lockForUpdate(database);
+        final Database database = replicaTopology.lock(databaseId);
         final Optional<ReplicaLocation> replicaLocation = database.getReplicaUrls()
                 .stream()
                 .filter(location -> location.getUrl().equals(data.getReplicaUrl()))

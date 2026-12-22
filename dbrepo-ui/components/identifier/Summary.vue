@@ -4,6 +4,22 @@
     variant="flat"
     rounded="0">
     <v-card-text>
+      <v-alert
+        v-if="identifier?.data_unavailable_at"
+        type="info"
+        variant="tonal"
+        :title="$t('pages.identifier.unavailable.title')">
+        {{ $t('pages.identifier.unavailable.detail', { date: formatTimestampUTCLabel(identifier.data_unavailable_at) }) }}
+        <div class="mt-2">
+          <IdentifierDownloadButton
+            :pid="identifier.id"
+            content-type="application/json"
+            filename="citation.json"
+            variant="outlined">
+            {{ $t('pages.identifier.unavailable.metadata') }}
+          </IdentifierDownloadButton>
+        </div>
+      </v-alert>
       <v-list
         v-if="identifier"
         lines="two"
@@ -172,7 +188,7 @@ import RorIcon from '@/components/icons/RorIcon.vue'
 import Banner from '@/components/identifier/Banner.vue'
 import Persist from '@/components/identifier/Persist.vue'
 import Creators from '@/components/identifier/Creators.vue'
-import {formatLanguage, languages} from '@/utils'
+import {formatLanguage, formatTimestampUTCLabel, languages} from '@/utils'
 import { useCacheStore } from '@/stores/cache.js'
 
 export default {
@@ -243,6 +259,7 @@ export default {
     }
   },
   methods: {
+    formatTimestampUTCLabel,
     languages,
     language(code) {
       const filter = languages().filter(lang => lang.code === code)

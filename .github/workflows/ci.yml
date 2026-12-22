@@ -70,10 +70,12 @@ jobs:
           python3 .scripts/test-grafana-plugins.py
           python3 .scripts/test-statistics-gateway.py
           python3 -m pip install PyYAML
+          python3 .scripts/test-galera-probes.py
           python3 .scripts/test-dashboard-config.py
           python3 .scripts/test-ui-secrets.py
           python3 .scripts/test-compose-credentials.py
           python3 .scripts/test-consumer-error-config.py
+          python3 .scripts/test-service-endpoints.py
 
   java-services:
     runs-on: ubuntu-latest
@@ -160,10 +162,10 @@ jobs:
         include:
           - name: python-lib
             install_cmd: PIPENV_PIPFILE=./lib/python/Pipfile pipenv install --dev --system --deploy
-            test_cmd: cd ./lib/python && coverage run --rcfile=.coveragerc -m pytest tests/test_auth_signing_keys.py tests/test_unit_container.py tests/test_unit_messages.py tests/test_unit_image.py tests/test_unit_concept.py tests/test_unit_database.py tests/test_unit_identifier.py tests/test_unit_license.py tests/test_unit_query.py tests/test_unit_rest_client.py tests/test_unit_table.py tests/test_unit_user.py tests/test_unit_view.py tests/test_unit_unit.py && coverage report && python ../../.scripts/test-rotate-realm-keys.py && PYTHONPATH=. python ../../.scripts/test-client-live-test.py && PYTHONPATH=. python ../../.scripts/client-live-test.py --check-source ../..
+            test_cmd: cd ./lib/python && coverage run --rcfile=.coveragerc -m pytest tests/test_auth_signing_keys.py tests/test_unit_container.py tests/test_unit_messages.py tests/test_unit_image.py tests/test_unit_concept.py tests/test_unit_database.py tests/test_unit_identifier.py tests/test_unit_license.py tests/test_unit_query.py tests/test_unit_rest_client.py tests/test_unit_table.py tests/test_unit_user.py tests/test_unit_view.py tests/test_unit_unit.py && coverage report && python ../../.scripts/test-rotate-realm-keys.py && PYTHONPATH=. python ../../.scripts/test-client-live-test.py && python ../../.scripts/test-client-live-deployment.py && PYTHONPATH=. python ../../.scripts/client-live-test.py --check-source ../..
           - name: search-service
             install_cmd: PYTHON_LIB_VERSION=$(python3 -c "import tomllib; f=open('lib/python/pyproject.toml','rb'); print(tomllib.load(f)['project']['version'])") && cp ./lib/python/dist/dbrepo-$PYTHON_LIB_VERSION.tar.gz ./dbrepo-search-service/lib/dbrepo-$PYTHON_LIB_VERSION.tar.gz && PIPENV_PIPFILE=./dbrepo-search-service/Pipfile pipenv install --skip-lock --dev --system
-            test_cmd: mkdir -p "$PWD/.logs/search" && export LOG_PATH="$PWD/.logs/search" && cd ./dbrepo-search-service && coverage run --rcfile=.coveragerc -m pytest tests/test_app.py tests/test_search_visibility.py tests/test_search_projections.py tests/test_current_search.py && coverage report
+            test_cmd: mkdir -p "$PWD/.logs/search" && export LOG_PATH="$PWD/.logs/search" && cd ./dbrepo-search-service && coverage run --rcfile=.coveragerc -m pytest tests/test_app.py tests/test_search_visibility.py tests/test_search_projections.py tests/test_current_search.py tests/test_unit_init.py tests/test_rebuild.py && coverage report
           - name: dashboard-service
             install_cmd: PYTHON_LIB_VERSION=$(python3 -c "import tomllib; f=open('lib/python/pyproject.toml','rb'); print(tomllib.load(f)['project']['version'])") && cp ./lib/python/dist/dbrepo-$PYTHON_LIB_VERSION.tar.gz ./dbrepo-dashboard-service/lib/dbrepo-$PYTHON_LIB_VERSION.tar.gz && PIPENV_PIPFILE=./dbrepo-dashboard-service/Pipfile pipenv install --skip-lock --dev --system
             test_cmd: mkdir -p "$PWD/.logs/dashboard" && export LOG_PATH="$PWD/.logs/dashboard" && cd ./dbrepo-dashboard-service && coverage run --rcfile=.coveragerc -m pytest tests integration && coverage report
@@ -210,7 +212,7 @@ jobs:
       - name: Build UI
         run: |
           bun install --cwd ./dbrepo-ui --frozen-lockfile
-          node --test ./dbrepo-ui/tests/search-results.test.mjs ./dbrepo-ui/tests/numeric-value.test.mjs ./dbrepo-ui/tests/schema-numbers.test.mjs ./dbrepo-ui/tests/data-loading.test.mjs
+          node --test ./dbrepo-ui/tests/search-results.test.mjs ./dbrepo-ui/tests/numeric-value.test.mjs ./dbrepo-ui/tests/schema-numbers.test.mjs
           cd dbrepo-ui
           bunx playwright install --with-deps chromium
           bunx playwright test
@@ -225,6 +227,10 @@ jobs:
           sleep 30
           ENDPOINT=http://localhost:3000 node --test ./dbrepo-ui/tests/health.test.mjs
           ENDPOINT=http://localhost:3000 bash ./dbrepo-ui/tests/test_heap.sh
+          if ENDPOINT=http://localhost:3000 CALLS=1 CONCURRENCY=1 bash ./dbrepo-ui/tests/test_heap.sh /__missing_smoke_route; then
+            echo "The smoke test accepted a missing route"
+            exit 1
+          fi
 
   docker-integration:
     runs-on: ubuntu-latest

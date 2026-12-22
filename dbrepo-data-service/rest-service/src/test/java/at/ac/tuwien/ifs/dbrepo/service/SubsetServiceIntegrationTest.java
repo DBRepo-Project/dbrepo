@@ -3,6 +3,7 @@ package at.ac.tuwien.ifs.dbrepo.service;
 import at.ac.tuwien.ifs.dbrepo.api.SubsetMetadata;
 import at.ac.tuwien.ifs.dbrepo.config.MariaDbContainerConfig;
 import at.ac.tuwien.ifs.dbrepo.config.RedisContainerConfig;
+import at.ac.tuwien.ifs.dbrepo.core.api.database.AccessTypeDto;
 import at.ac.tuwien.ifs.dbrepo.core.api.database.query.QueryDto;
 import at.ac.tuwien.ifs.dbrepo.core.api.identifier.IdentifierBriefDto;
 import at.ac.tuwien.ifs.dbrepo.core.entity.cache.Subset;
@@ -14,6 +15,8 @@ import lombok.extern.slf4j.Slf4j;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -22,6 +25,7 @@ import org.testcontainers.containers.MariaDBContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
+import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -30,6 +34,8 @@ import java.util.Map;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @Slf4j
@@ -40,6 +46,9 @@ public class SubsetServiceIntegrationTest extends BaseTest {
 
     @Autowired
     private SubsetService subsetService;
+
+    @Autowired
+    private AccessService accessService;
 
     @MockitoBean
     private DataService dataService;
@@ -54,11 +63,36 @@ public class SubsetServiceIntegrationTest extends BaseTest {
     private static RedisContainerConfig.CustomRedisContainer redisContainer = RedisContainerConfig.getContainer();
 
     @BeforeEach
-    public void beforeEach() throws SQLException {
+    public void beforeEach() throws Exception {
         /* metadata database */
         MariaDbUtil.dropDatabase(CONTAINER_1_CACHE, DATABASE_1_INTERNAL_NAME);
         MariaDbUtil.createInitDatabase(DATABASE_1_CACHE);
         subsetService.upgradeQueryStore(DATABASE_1_CACHE);
+        when(metadataServiceGateway.getDatabaseById(DATABASE_1_ID)).thenReturn(DATABASE_1_CACHE);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"DROP TABLE replication_activation", "DELETE FROM replication_activation"})
+    void restoredDatabaseRecoversMissingActivationState(String omitActivationState) throws Exception {
+        final UUID original = subsetService.storeQuery(DATABASE_1_CACHE, "SELECT 1", "SELECT 1",
+                QUERY_1_EXECUTION, USER_1_USERNAME);
+        clearInvocations(metadataServiceGateway);
+
+        final var container = DATABASE_1_CACHE.getContainer();
+        final String jdbcUrl = "jdbc:mariadb://" + container.getHost() + ":" + container.getPort()
+                + "/" + DATABASE_1_INTERNAL_NAME + "?sslMode=disable";
+        try (var connection = DriverManager.getConnection(jdbcUrl, container.getUsername(), container.getPassword());
+             var statement = connection.createStatement()) {
+            statement.execute(omitActivationState);
+        }
+
+        accessService.create(DATABASE_1_CACHE, USER_1_CACHE, AccessTypeDto.READ);
+        verify(metadataServiceGateway).getDatabaseById(DATABASE_1_ID);
+        assertTrue(MariaDbUtil.getPrivileges(DATABASE_1_CACHE, USER_1_USERNAME).contains("SELECT"));
+        assertEquals(original, subsetService.findById(DATABASE_1_CACHE, original).getId());
+        final UUID added = subsetService.storeQuery(DATABASE_1_CACHE, "SELECT 2", "SELECT 2",
+                QUERY_1_EXECUTION, USER_1_USERNAME);
+        assertEquals(added, subsetService.findById(DATABASE_1_CACHE, added).getId());
     }
 
     @Test

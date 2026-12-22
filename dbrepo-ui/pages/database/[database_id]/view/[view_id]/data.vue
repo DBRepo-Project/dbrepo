@@ -1,10 +1,13 @@
 <template>
-  <v-alert v-if="!canReadData" :type="resourceError ? 'error' : 'info'" variant="tonal" role="status">
+  <IdentifierSummary
+    v-if="unavailableCitation"
+    :identifier="unavailableCitation" />
+  <v-alert v-else-if="!canReadData" :type="resourceError ? 'error' : 'info'" variant="tonal" role="status">
     {{ $t(resourceError ? 'dataState.metadataFailed' : !view ? 'dataState.loading' : 'dataState.private') }}
     <v-btn v-if="resourceError" variant="text" @click="retryMetadata">{{ $t('dataState.retry') }}</v-btn>
   </v-alert>
   <div
-    v-if="canReadData">
+    v-else-if="canReadData">
     <ViewToolbar
       v-if="view" />
     <v-toolbar
@@ -77,6 +80,9 @@ export default {
     }
   },
   computed: {
+    unavailableCitation () {
+      return this.view?.identifiers?.find(identifier => identifier.data_unavailable_at)
+    },
     resourceError () {
       return this.cacheStore.resourceErrors.view
     },
@@ -97,10 +103,10 @@ export default {
       return this.cacheStore.getUser
     },
     canReadData () {
-      if (!this.view) {
+      if (this.unavailableCitation || !this.view) {
         return false
       }
-      if (this.view.is_public) {
+      if (this.cacheStore.isSystemUser || this.view.is_public) {
         return true
       }
       if (!this.access) {

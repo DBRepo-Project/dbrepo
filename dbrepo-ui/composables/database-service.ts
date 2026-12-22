@@ -117,6 +117,14 @@ export const useDatabaseService = (): any => {
     });
   }
 
+  async function restrictReplica(id: string): Promise<void> {
+    try {
+      await useAxiosInstance().put(`/api/v1/database/${id}/replica/privacy`)
+    } catch (error) {
+      throw axiosErrorToApiError(error)
+    }
+  }
+
   async function updateVisibility(id: string, payload: DatabaseModifyVisibilityDto): Promise<DatabaseDto> {
     const axios = useAxiosInstance()
     console.debug('update database visibility for database with id', id);
@@ -240,6 +248,7 @@ export const useDatabaseService = (): any => {
     refreshTablesMetadata,
     refreshViewsMetadata,
     findOne,
+    restrictReplica,
     updateVisibility,
     updateImage,
     updateOwner,

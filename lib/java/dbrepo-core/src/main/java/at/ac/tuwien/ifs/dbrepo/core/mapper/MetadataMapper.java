@@ -84,6 +84,7 @@ import java.text.Normalizer;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.time.temporal.ChronoUnit;
 import java.util.*;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -565,6 +566,9 @@ public interface MetadataMapper {
                 .self("/api/v1/identifier/" + data.getId())
                 .selfHtml("/pid/" + data.getId())
                 .build();
+        if (data.getDataUnavailableAt() != null) {
+            return links;
+        }
         switch (data.getType()) {
             case VIEW ->
                     links.setData("/api/v1/database/" + data.getDatabase().getId() + "/view/" + data.getViewId() + "/data");
@@ -877,9 +881,7 @@ public interface MetadataMapper {
     LicenseDto licenseToLicenseDto(License data);
 
     default String instantToDatestamp(Instant data) {
-        final String datestamp = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss'Z'")
-                .withZone(ZoneId.systemDefault())
-                .format(data);
+        final String datestamp = data.truncatedTo(ChronoUnit.SECONDS).toString();
         log.trace("mapped instant {} to string {}", data, datestamp);
         return datestamp;
     }

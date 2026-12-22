@@ -12,6 +12,7 @@ import {useToastInstance} from '../../composables/toast-instance'
 import 'vue-toast-notification/dist/theme-default.css'
 import SubsetBuilder from '../../components/subset/Builder.vue'
 import SubsetInfo from '../../pages/database/[database_id]/subset/[subset_id]/info.vue'
+import {useDatabaseService} from '../../composables/database-service'
 import {useUserService} from '../../composables/user-service'
 import {useQueryService} from '../../composables/query-service'
 import EditTuple from '../../components/dialogs/EditTuple.vue'
@@ -40,7 +41,7 @@ Object.assign(globalThis, {
   useContainerService: () => ({findOne: () => Promise.resolve({image: {data_types: []}})}), useAxiosInstance: () => http, useRuntimeConfig: () => config,
   useToastInstance,
   useUserService,
-  useDatabaseService: () => ({findOne: () => http.get('/api/v1/database/db').then(r => r.data)}),
+  useDatabaseService,
   useGrantService: () => ({findOne: () => Promise.resolve({type: 'read', grants: ['SELECT']})})
 })
 const mode = new URLSearchParams(location.search).get('mode')

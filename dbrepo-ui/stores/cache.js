@@ -33,6 +33,7 @@ export const useCacheStore = defineStore('cache', {
     getMessages: (state) => state.messages,
     getUser: (state) => state.user,
     getRoles: (state) => state.roles,
+    isSystemUser: (state) => Boolean(state.user && state.roles?.includes('system')),
     getUploadProgress: (state) => state.uploadProgress,
   },
   actions: {
