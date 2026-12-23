@@ -157,7 +157,11 @@ the tagged client and packages the operations guides. It uploads
 template revision and SHA-256 checksums.
 
 The [documentation repository](https://github.com/DBRepo-Project/dbrepo-docs)
-checks for new stable releases twice an hour. A missing or inconsistent bundle
+checks for new stable releases twice an hour. For immediate publication, set
+`DOCS_ACTIONS_TOKEN` on the application repository to a fine-grained token
+with Actions write access only to the documentation repository. This also lets
+the workflow resume an inactive schedule. Without it, the release check fails
+if the site workflow is disabled. A missing or inconsistent bundle
 blocks publication. Verify that the version selector, the changelog, Swagger
 and the Python examples match the release at
 [the documentation site](https://dbrepo-project.github.io/dbrepo-docs/).

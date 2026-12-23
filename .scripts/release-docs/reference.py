@@ -50,6 +50,32 @@ def flask_schema(service):
     return {"paths": paths, "components": {"schemas": components["schemas"]}}
 
 
+# Controllers without @Operation summaries still need useful entries in Swagger.
+SUMMARIES = {
+    "PUT transports/{databaseId}": "Select a transport for the replica",
+    "POST deliver": "Deliver a queued peer request",
+    "GET transports": "List available replication transports",
+    "POST purge-prepare": "Prepare permanent deletion on participating sites",
+    "POST purge-commit": "Commit permanent deletion on participating sites",
+    "POST prepare": "Prepare a database for replication",
+    "POST bootstrap": "Queue initial replication of the database",
+    "POST replicas": "Queue a new replica for an existing database",
+    "POST register": "Register the prepared tables and replica",
+    "GET chunks/{index}": "Read a snapshot chunk",
+    "PUT chunks/{index}": "Import a snapshot chunk",
+    "POST snapshots": "Create a historical snapshot",
+    "POST verify": "Verify a historical snapshot",
+    "POST reconcile": "Reconcile the imported snapshot with local data",
+    "POST imports": "Begin a snapshot import",
+    "POST activate": "Prepare tables and activate replication",
+    "GET snapshots/{snapshotId}": "Read the snapshot manifest",
+    "GET status": "Check the snapshot transfer status",
+    "GET checkpoint": "Read the table checkpoint",
+    "GET checkpoint-with-inbox": "Read the checkpoint with received events",
+    "GET journal": "Read the replication journal",
+}
+
+
 def build(version, raw, dest):
     doc = yaml.safe_load(Path("docs/.openapi/api.base.yaml").read_text())
     if doc["info"]["version"] != version:
@@ -91,7 +117,11 @@ def build(version, raw, dest):
                     raise ValueError(f"Duplicate route {verb} {path}")
                 op["operationId"] = service + "_" + verb + "_" + re.sub(r"\W+", "_", path.strip("/"))
                 paths[path][verb] = op
-                summary = op.get("summary", op.get("description", "")).split("\n")[0].replace("|", r"\|")
+                if not op.get("summary"):
+                    suffix = path.rsplit("/", 2 if path.endswith("}") else 1)
+                    key = verb.upper() + " " + "/".join(suffix[1:])
+                    op["summary"] = SUMMARIES[key]
+                summary = op["summary"].split("\n")[0].replace("|", r"\|")
                 lines.append(f"| {verb.upper()} | `{path}` | {summary} |")
         lines.append("")
     if "/api/v1/database/{databaseId}/replicas" not in paths:

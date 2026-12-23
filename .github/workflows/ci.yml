@@ -189,6 +189,7 @@ jobs:
         run: |
           rm ./dbrepo-dashboard-service/Pipfile.lock
           PIPENV_PIPFILE=./dbrepo-dashboard-service/Pipfile pipenv lock
+          python .scripts/lock-local-client.py dbrepo-dashboard-service
           docker build -f dbrepo-dashboard-service/init.Dockerfile -t dbrepo-dashboard-setup-ci .
       - name: Check installed wheel imports
         if: matrix.name == 'python-lib'
