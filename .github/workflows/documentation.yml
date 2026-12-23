@@ -102,23 +102,14 @@ jobs:
              files: ([inputs | split("  ") | {(.[1]): .[0]}] | add)}' > docs-manifest.json
           gh release upload "$TAG" "${files[@]}" --clobber
           gh release upload "$TAG" docs-manifest.json --clobber
-      - name: Check the site publisher and request immediate deployment when authorized
+      - name: Verify the scheduled site publisher is active
         env:
           GH_TOKEN: ${{ github.token }}
-          DOCS_ACTIONS_TOKEN: ${{ secrets.DOCS_ACTIONS_TOKEN }}
         run: |
           repo=DBRepo-Project/dbrepo-docs
-          workflow=publish-docs.yml
-          state=$(gh api "repos/$repo/actions/workflows/$workflow" --jq .state)
-          if [[ -n "$DOCS_ACTIONS_TOKEN" ]]; then
-            export GH_TOKEN="$DOCS_ACTIONS_TOKEN"
-            if [[ "$state" == disabled_inactivity ]]; then
-              gh workflow enable "$workflow" -R "$repo"
-            fi
-            gh workflow run "$workflow" --ref main -R "$repo"
-          elif [[ "$state" != active ]]; then
+          state=$(gh api "repos/$repo/actions/workflows/publish-docs.yml" --jq .state)
+          if [[ "$state" != active ]]; then
             echo "::error::The documentation workflow is $state. Enable it in $repo and run it on main."
             exit 1
-          else
-            echo "The site checks for verified bundles twice an hour."
           fi
+          echo "The site checks for verified bundles twice an hour."
