@@ -156,7 +156,7 @@ do
 done
 
 # Python doc URLs (but NOT the Python lib version — handled by bump-python)
-sed_in_place "s|/dbrepo/${CUR_DOC}/|/dbrepo/${DOC_VERSION}/|g" lib/python/pyproject.toml
+sed_in_place "s|/dbrepo-docs/${CUR_APP}/|/dbrepo-docs/${NEW_VERSION}/|g" lib/python/pyproject.toml
 sed_in_place "s/doc_version = os.environ.get(\"DOC_VERSION\", \"${CUR_DOC}\")/doc_version = os.environ.get(\"DOC_VERSION\", \"${DOC_VERSION}\")/" lib/python/setup.py
 
 for svc in dbrepo-consumer-service dbrepo-data-service dbrepo-metadata-service dbrepo-replication-service; do
