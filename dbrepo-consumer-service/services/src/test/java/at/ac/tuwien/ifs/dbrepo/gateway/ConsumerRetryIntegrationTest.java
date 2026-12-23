@@ -72,7 +72,7 @@ class ConsumerRetryIntegrationTest {
         RestTemplate http=new RestTemplate();http.setUriTemplateHandler(new DefaultUriBuilderFactory("http://127.0.0.1:"+backend.getAddress().getPort()));
         RabbitConfig settings=new RabbitConfig(json,new DataServiceGatewayImpl(http));
         ReflectionTestUtils.setField(settings,"queueName","dbrepo");ReflectionTestUtils.setField(settings,"minConcurrent",1);
-        ReflectionTestUtils.setField(settings,"maxConcurrent",1);ReflectionTestUtils.setField(settings,"requeueRejected",false);
+        ReflectionTestUtils.setField(settings,"maxConcurrent",1);
         ReflectionTestUtils.setField(settings,"connectionTimeout",100);
         var listener=settings.container(factory);
         try {

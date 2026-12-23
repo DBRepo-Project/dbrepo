@@ -28,13 +28,19 @@ import pydantic
 import urllib3
 from dbrepo.RestClient import RestClient
 from dbrepo.api import dto
+from client_live_evidence import deployment, replication_fixture, toolchain
 
 HERE = Path(__file__).resolve().parent
+_auth_spec = importlib.util.spec_from_file_location('client_live_auth', HERE / 'client_live_auth.py')
+_auth_module = importlib.util.module_from_spec(_auth_spec)
+_auth_spec.loader.exec_module(_auth_module)
+BearerSession = _auth_module.BearerSession
 
 
 def canonical(method, url, params=None):
     parsed = urlsplit(url)
     path = re.sub(r'\{[^}]+\}|<[^>]+>|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', '{id}', parsed.path)
+    path = re.sub(r'(/replication/snapshots/\{id\}/chunks/)\d+$', r'\1{id}', path)
     if '/user/' in path or '/access/' in path or '/grant/' in path:
         path = re.sub(r'/(user|access|grant)/[^/]+$', r'/\1/{id}', path)
     path = re.sub(r'(^/api/v1/dashboard/)(?!user(?:/|$))[^/]+', r'\1{id}', path)
@@ -52,7 +58,7 @@ def canonical(method, url, params=None):
 def source_inventory(root):
     """Read Spring mappings and Flask decorators; no server imports or requests."""
     found = {}
-    for service in ('metadata', 'data'):
+    for service in ('metadata', 'data', 'replication'):
         directory = root / f'dbrepo-{service}-service/rest-service/src/main/java/at/ac/tuwien/ifs/dbrepo/endpoints'
         for file in directory.glob('*.java'):
             text = file.read_text()
@@ -98,6 +104,22 @@ def source_inventory(root):
     found['GET /pid/{id}'] = ['dbrepo-gateway-service/dbrepo.conf']
     found['GET /health'] = ['dbrepo-gateway-service/dbrepo.conf']
     internal = {
+        'POST /api/v1/database/{id}/table/{id}/purge-prepare': 'Internal Data Service operation that reserves an archived table.',
+        'POST /api/v1/database/{id}/table/{id}/purge-commit': 'Internal Data Service operation that verifies a committed purge.',
+        'POST /api/v1/database/{id}/table/{id}/purge-bootstrap': 'Internal Data Service operation that confirms a bootstrap receipt.',
+        'POST /api/replication/database/{id}/table/{id}/purge-prepare': 'Internal Replication Service operation that fences deliveries.',
+        'POST /api/replication/database/{id}/table/{id}/purge-commit': 'Internal Replication Service operation that scrubs retained deliveries.',
+        'GET /api/v1/database/{id}/table/{id}/purge/peer/{id}': 'Authenticated replication peer reads a purge manifest.',
+        'POST /api/v1/database/{id}/table/{id}/purge/peer/{id}': 'Authenticated replication peer enrolls or reports progress.',
+        'GET /api/v1/database/purge-bootstrap-capability': 'Replication peer checks bootstrap protocol support.',
+        'GET /api/v1/database/{id}/purge-bootstrap': 'Replication peer verifies tombstones for a registered destination.',
+        'POST /api/v1/database/{id}/purge-bootstrap/{id}': 'Replication peer confirms installation of a tombstone.',
+        'GET /api/v1/database/{id}/purge-bootstrap/{id}/receipt': 'Replication peer verifies a journal replay receipt.',
+        'DELETE /api/v1/database/{id}/table/{id}/purge': 'Internal Data Service operation with committed system authorization.',
+        'GET /api/v1/database/{id}/table/{id}/purge-subsets': 'Internal Data Service query dependency inventory.',
+        'GET /api/v1/database/{id}/table/{id}/purge-blockers': 'Internal Data Service physical inventory.',
+        'GET /api/v1/database/{id}/table/{id}/purge-authorization': 'Internal authorization callback for a persistent purge job.',
+        'PUT /api/v1/database/{id}/access/{id}/synchronize': 'Internal grant synchronization; requires the system identity and committed metadata.',
         'POST /api/v1/database/{id}/table/{id}/data/ingest': 'Internal Consumer write; requires the system identity and a broker-validated publisher.',
         'PUT /api/v1/database/{id}': 'Internal Data Service operation; gateway routes database metadata to Metadata.',
     }
@@ -138,6 +160,14 @@ class Runner:
         if ca is not True and (not isinstance(ca,str) or not ca.strip()): raise ValueError('TLS verification cannot be disabled')
         self.clients = {role: make_client(self.endpoint, config.get(role)) for role in ('owner', 'peer', 'admin', 'system')}
         self.clients['anonymous'] = make_client(self.endpoint, {})
+        self.bearer_sessions = {}
+        if config.get('oidc'):
+            for role in ('owner', 'peer', 'admin'):
+                client = self.clients[role]
+                if client.username and client.password:
+                    self.bearer_sessions[(client.username, client.password)] = BearerSession(
+                        self.endpoint, client.username, client.password, config['oidc'], ca)
+
         for client in self.clients.values(): client.secure = config.get('ca_bundle', True)
         if not self.clients['owner'].password: raise ValueError('owner credentials are required')
         self.run_id = 'client-live-' + datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S') + '-' + uuid4().hex[:8]
@@ -149,10 +179,26 @@ class Runner:
         self.original_wrapper = RestClient._wrapper
         self.active = None
         self.catalog = json.loads((HERE / 'client-live-endpoints.json').read_text())
+        client_file = Path(importlib.import_module('dbrepo.RestClient').__file__).resolve()
+        self.client_sha256 = hashlib.sha256(client_file.read_bytes()).hexdigest()
+        self.runner_sha256 = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+        self.toolchain = toolchain(HERE, client_file.parent)
+        self.deployment = deployment(config['deployment_evidence'], self.endpoint) if 'deployment_evidence' in config else None
+        self.replication_ids, self.replication = None, {}
+        if 'replication_report' in config:
+            if self.profile != 'full':
+                raise ValueError('Replication evidence requires the full profile')
+            self.replication_ids, self.replication = replication_fixture(
+                config['replication_report'], self.endpoint, self.deployment, HERE)
 
     def transport(self, **kwargs):
         if not kwargs['url'].startswith(self.endpoint + '/'):
             raise ValueError('Request escaped the configured endpoint')
+        credentials = kwargs.get('auth')
+        session = self.bearer_sessions.get(credentials) if isinstance(credentials, tuple) else None
+        if session:
+            kwargs['auth'] = None
+            kwargs['headers'] = {**(kwargs.get('headers') or {}), 'Authorization': 'Bearer ' + session.token()}
         kwargs.setdefault('timeout', (5, self.config.get('read_timeout', 30)))
         kwargs.setdefault('allow_redirects', False)
         started = time.monotonic()
@@ -255,12 +301,14 @@ class Runner:
                 (path == '/api/v1/user/{id}' and method == 'PUT') or
                 path in ('/api/v1/identifier/retrieve','/api/v1/identifier/{id}/publish') or
                 (('/access/' in path or '/grant/' in path) and not self.clients['peer'].password))
-            coverage.append({**endpoint, 'attempts': len(calls), 'passed_cases': len(successful),
-                             'state': 'excluded' if endpoint.get('excluded') else 'not_in_profile' if outside else 'passed' if successful else 'attempted' if calls else 'uncovered'})
+            observed = self.replication.get('http_successes', {}).get(endpoint['operation'], 0)
+            coverage.append({**endpoint, 'attempts': len(calls), 'passed_cases': len(successful), 'replication_successes': observed,
+                             'state': 'excluded' if endpoint.get('excluded') else 'not_in_profile' if outside else 'passed' if successful else 'observed_in_replication' if observed else 'attempted' if calls else 'uncovered'})
         report = {'runtime_versions': {'python': sys.version.split()[0], 'requests': requests.__version__, 'urllib3': urllib3.__version__, 'pydantic': pydantic.__version__, 'pandas': pd.__version__}, 'instance': self.instance, 'profile': self.profile, 'setup': self.config.get('setup', []), 'completed': self.finished, 'run_id': self.run_id, 'endpoint': self.endpoint,
                   'client_module': str(Path(importlib.import_module('dbrepo.RestClient').__file__).resolve()),
-                  'runner_sha256': hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
-                  'client_sha256': hashlib.sha256(Path(importlib.import_module('dbrepo.RestClient').__file__).read_bytes()).hexdigest(),
+                  'runner_sha256': self.runner_sha256,
+                  'client_sha256': self.client_sha256, 'toolchain': self.toolchain, 'deployment': self.deployment,
+                  'replication_evidence': self.replication,
                   'contracts': {'table_deletion': self.table_deletion},
                   'summary': dict(counts), 'resources': self.resources, 'cases': self.results,
                   'requests': self.http_calls, 'endpoint_coverage': coverage,
@@ -284,6 +332,11 @@ class Runner:
             self.instance={'frontend_http_status':response.status_code,
                 'advertised_commits':re.findall(r'/(?:commit|-/commit)/([a-f0-9]{7,40})',response.text),
                 'advertised_versions':re.findall(r'https://www\.ifs\.tuwien\.ac\.at/infrastructures/dbrepo/([^/\"<> ]+)',response.text)}
+        for role in ('owner', 'peer', 'admin'):
+            client = self.clients[role]
+            session = self.bearer_sessions.get((client.username, client.password))
+            if session:
+                step('auth.' + role + '.bearer', lambda session=session: bool(session.token()))
         step('instance.version',instance_version)
         step('gateway.health',lambda:self.http('GET','/health',role='anonymous'),check=lambda r:r.json().get('status')=='UP')
         step('client.whoami', lambda: call('whoami'))
@@ -380,6 +433,8 @@ class Runner:
         self.amqp_steps(step, call, db, tid, table)
         self.identifier_steps(step, call, db, qid, tid, vid, publish, external_doi, keep)
         self.search_steps(step, dp)
+        if self.profile == 'full':
+            self.replication_reads(step)
         step('database.visibility.public',lambda:call('update_database_visibility',db,True,True,False),need=('database',))
         step('database.public.anonymous',lambda:self.http('GET',dp,role='anonymous'),need=('database',))
         step('database.visibility.private',lambda:call('update_database_visibility',db,False,False,False),need=('database',))
@@ -527,21 +582,63 @@ c.publish_dataframe(v['key'],pd.DataFrame([{'id':5,'value':50,'label':'amqp-fram
         if not keep and self.table_deletion == 'physical':
             step('identifier.delete',lambda:self.http('DELETE',ip,expected=(202,)),need=('identifier',))
 
+    def replication_reads(self, step):
+        system = None if self.clients['system'].password else 'System credentials required'
+        def call(method, *args):
+            return self.sdk(method, *args, role='system')
+        step('replication.status', lambda: call('get_replication_status'), reason=system,
+             check=lambda status: status.health.status == 'UP' and status.outbox.total >= 0)
+        # This database was created by the portable runner without replica URLs.
+        fresh = self.resources.get('database')
+        queued = step('replication.data_outbox', lambda: call('get_data_replication_outbox', fresh),
+                      need=('database',), reason=system, check=lambda entries: isinstance(entries, list)
+                      and all(row.database_id == fresh and row.attempts >= 0 for row in entries))
+        step('replication.data_outbox.retry_empty_own', lambda: call('retry_data_replication_outbox', fresh),
+             need=('database',), reason=system or (None if queued == [] else 'A verified empty fixture outbox is required'),
+             check=lambda count: type(count) is int and count == 0)
+
+        fixture = self.replication_ids or {}
+        reason = system or (None if fixture else 'Dedicated three-site fixture report required')
+        step('replication.metadata_outbox', lambda: call('get_metadata_replication_outbox'), reason=reason,
+             check=lambda records: isinstance(records, list) and all(row.attempts >= 0 for row in records))
+        step('replication.database_mapping', lambda: call('find_local_database_id_by_replica_database_id',
+             fixture['peer_database']), reason=reason, check=lambda ids: (
+                 ids.local_database_id == fixture['local_database'] and ids.replica_database_id == fixture['peer_database']))
+        step('replication.table_mapping', lambda: call('find_local_table_id_by_replica_table_id',
+             fixture['local_database'], fixture['peer_table']), reason=reason, check=lambda ids: (
+                 ids.local_table_id == fixture['local_table'] and ids.replica_table_id == fixture['peer_table']))
+
+        step('replication.outbox', lambda: call('get_replication_outbox'), reason=reason,
+             check=lambda entries: isinstance(entries, list) and all(row.attempts >= 0 for row in entries))
+        step('replication.transports', lambda: call('get_replication_transports'), reason=reason,
+             check=lambda value: isinstance(value, dto.ReplicationTransports))
+
+        def mapped(records):
+            if not isinstance(records, list) or any(row.status not in ('MAPPED', 'PENDING') for row in records):
+                return False
+            return not fixture['receiver'] or any(row.database_id == fixture['local_database']
+                and row.status == 'MAPPED' for row in records)
+        step('replication.access', lambda: call('get_replication_access'), reason=reason, check=mapped)
+        step('replication.access.pending', lambda: call('get_pending_replication_access'), reason=reason,
+             check=lambda records: isinstance(records, list) and all(row.status == 'PENDING' for row in records))
+
+        step('replication.journal', lambda: call('get_replication_journal', fixture['local_database'], 0, None, 1),
+             reason=reason, check=lambda page: len(page.events) <= 1 and 0 <= page.next_after <= page.through)
+        step('replication.export.deleted_roundtrip', lambda: self.http('GET', '/api/v1/database/'
+             + fixture['local_database'] + '/table/' + fixture['local_table'] + '/data/replicate',
+             role='system', params={'page': 0, 'size': 10}).json(), reason=reason,
+             check=lambda result: isinstance(result, dict) and result.get('tuples') == [])
+
     def search_steps(self, step, dp):
         credentials=self.config.get('oidc')
         bearer=self.clients['owner']
         if credentials:
             def token():
-                owner=self.clients['owner']; response=requests.request(method='post',url=self.endpoint+'/realms/dbrepo/protocol/openid-connect/token',
-                     data={'grant_type':'password','client_id':credentials.get('client_id','dbrepo-client'),'client_secret':credentials['client_secret'],
-                           'username':owner.username,'password':owner.password})
-                assert response.status_code==200,'Could not obtain an owner token'
-                secret=response.json()['access_token']
-                self.clients['search']=make_client(self.endpoint,{'token':secret})
-                return True
-            step('search.owner.token',token)
-            bearer=self.clients.get('search')
-        public_search=not (bearer and bearer.username is None)
+                owner = self.clients['owner']
+                session = self.bearer_sessions.get((owner.username, owner.password))
+                return bool(session.token()) if session else bool(owner.password)
+            step('search.owner.token', token)
+        public_search = not (bearer and (bearer.username is None or credentials))
         if self.config.get('search'):
             bearer=make_client(self.endpoint,self.config['search'])
             bearer.secure=self.config.get('ca_bundle',True)
@@ -551,12 +648,19 @@ c.publish_dataframe(v['key'],pd.DataFrame([{'id':5,'value':50,'label':'amqp-fram
             step('search.public.enable',lambda:self.http('PUT',dp+'/visibility',
                  {'is_public':True,'is_schema_public':True,'is_dashboard_enabled':False},expected=(202,)),need=('database',))
         else: self.clients['search']=bearer
+        def contains_fixture(response):
+            records = response.json()
+            return isinstance(records, list) and any(
+                isinstance(item, dict) and item.get('id') == self.resources['database'] for item in records)
+
         for name,method,path,kwargs in [
             ('search.fuzzy','GET','/api/v1/search',{'params':[('q',self.run_id)]}),
             ('search.index','GET','/api/v1/search/database',{}),
             ('search.fields','GET','/api/v1/search/database/fields',{}),
             ('search.general','POST','/api/v1/search/database',{'payload':{'name':self.run_id}}),
-        ]: step(name,lambda m=method,p=path,k=kwargs:self.http(m,p,role='search',**k),need=('database',))
+        ]:
+            step(name, lambda m=method,p=path,k=kwargs:self.http(m,p,role='search',**k), need=('database',),
+                 check=contains_fixture if name in ('search.fuzzy', 'search.general') else None)
         if public_search:
             step('search.public.restore_private',lambda:self.http('PUT',dp+'/visibility',
                  {'is_public':False,'is_schema_public':False,'is_dashboard_enabled':False},expected=(202,)),need=('database',))
@@ -596,11 +700,45 @@ c.publish_dataframe(v['key'],pd.DataFrame([{'id':5,'value':50,'label':'amqp-fram
         step('message.delete.own',lambda:self.http('DELETE','/api/v1/message/'+mid,role='admin',expected=(202,)),need=('message',),reason=reason)
 
 
+def run_replication(config, report, allow_faults=False):
+    """Reuse the three-site acceptance harness and keep incomplete checks visible."""
+    command = [sys.executable, str(HERE / 'replication-acceptance.py'), '--config', str(config),
+               '--report', str(report), '--allow-writes', '--http-timeout', '60', '--wait', '300',
+               '--sync-wait', '900', '--deadline', '3600']
+    if allow_faults:
+        command.append('--allow-faults')
+    if report.exists() or report.resolve() == config.resolve():
+        raise ValueError('Replication report must be a new file, separate from configuration')
+    try:
+        process = subprocess.run(command, timeout=3660)
+        result = json.loads(report.read_text())
+        if (not isinstance(result, dict) or not isinstance(result.get('checks'), list)
+                or not all(isinstance(check, dict) for check in result['checks'])):
+            raise ValueError('Invalid replication report')
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return 2, {'status': 'BLOCKED', 'reason': 'Replication run did not produce a complete report',
+                   'report': str(report.resolve())}
+    status = result.get('status')
+    checks = result.get('checks', [])
+    if status == 'FAIL' or process.returncode == 1 or any(c.get('status') == 'FAIL' for c in checks):
+        code = 1
+    elif status == 'PASS' and process.returncode == 0 and checks and all(c.get('status') == 'PASS' for c in checks):
+        code = 0
+    else:
+        code = 2
+    return code, {'status': {0: 'PASS', 1: 'FAIL', 2: 'BLOCKED'}[code],
+                  'report': str(report.resolve()), 'checks': checks}
+
+
 def main(argv=None):
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--config',type=Path,help='JSON file: endpoint, owner, optional peer/admin/system/oidc/test_container')
     parser.add_argument('--endpoint',help='Any DBRepo instance base URL')
     parser.add_argument('--table-deletion', choices=('physical', 'archive'), help='Expected server table-removal contract; default physical')
+    parser.add_argument('--deployment-evidence', type=Path,
+                        help='JSON with the tested endpoint, deployed source commit and running image digests')
+    parser.add_argument('--replication-report', type=Path,
+                        help='Passing three-site acceptance report for read-only fixture checks in the full profile')
     parser.add_argument('--container-id',help='Optional existing container ID for the new test database')
     parser.add_argument('--profile',choices=('user','full'),help='user: ordinary account; full: additionally admin/system checks')
     parser.add_argument('--username',help='Owner username; password is prompted without echo')
@@ -617,7 +755,19 @@ def main(argv=None):
     parser.add_argument('--publish',action='store_true',help='Publish a synthetic immutable local identifier; record remains')
     parser.add_argument('--external-doi',help='Exercise external metadata retrieval for this DOI')
     parser.add_argument('--check-source',type=Path,help='Compare the endpoint catalogue to this repository checkout, without network calls')
+    parser.add_argument('--replication-config',type=Path,help='Private three-site acceptance configuration; credentials come from named environment variables')
+    parser.add_argument('--replication-only',action='store_true',help='Run only the three-site acceptance checks')
+    parser.add_argument('--replication-allow-faults',action='store_true',help='Enable configured faults scoped to newly created acceptance fixtures')
     args=parser.parse_args(argv)
+    if (args.replication_only or args.replication_allow_faults) and not args.replication_config:
+        parser.error('--replication-config is required for replication options')
+    if args.replication_only:
+        report = args.output or Path('replication-live-report-' + datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ') + '.json')
+        if report.exists() or report.resolve() == args.replication_config.resolve():
+            parser.error('--output must be a new file separate from --replication-config')
+        code, result = run_replication(args.replication_config, report, args.replication_allow_faults)
+        print(json.dumps(result))
+        return code
     if args.check_source:
         expected=json.loads((HERE/'client-live-endpoints.json').read_text())
         actual=source_inventory(args.check_source)
@@ -641,11 +791,29 @@ def main(argv=None):
         detail=str(error) if isinstance(error,(ValueError,RuntimeError)) else type(error).__name__
         print('Account setup was not completed: '+detail,file=sys.stderr)
         return 2
+    if args.deployment_evidence:
+        try:
+            config['deployment_evidence'] = deployment(json.loads(args.deployment_evidence.read_text()), config['endpoint'])
+        except (ValueError, OSError) as error:
+            parser.error(str(error))
+    if args.replication_report:
+        try:
+            config['replication_report'] = json.loads(args.replication_report.read_text())
+            replication_fixture(config['replication_report'], config['endpoint'], config.get('deployment_evidence'), HERE)
+        except (ValueError, OSError) as error:
+            parser.error(str(error))
+        if config['profile'] != 'full':
+            parser.error('--replication-report requires the full profile')
     if args.table_deletion: config['table_deletion'] = args.table_deletion
     if (args.publish or args.external_doi) and config['profile']!='full': parser.error('--publish and --external-doi require --profile full')
     if args.output is None:
         host=re.sub(r'[^a-zA-Z0-9.-]','_',urlsplit(config['endpoint']).netloc)
         args.output=Path('client-live-report-'+host+'-'+config['profile']+'-'+datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')+'.json')
+    if args.replication_config:
+        replication_report = args.output.with_name(args.output.stem + '-replication.json')
+        if (replication_report.exists() or args.output.resolve() == args.replication_config.resolve()
+                or replication_report.resolve() == args.replication_config.resolve()):
+            parser.error('Replication reports must be new files separate from configuration')
     logging.getLogger().setLevel(logging.WARNING)
     runner=Runner(config,args.output)
     try:
@@ -660,7 +828,14 @@ def main(argv=None):
     report=json.loads(args.output.read_text())
     uncovered=[r for r in report['endpoint_coverage'] if r['state']=='uncovered']
     print(f"Report: {args.output.resolve()} | {dict(summary)} | {len(uncovered)} uncovered operations")
-    return 1 if summary['failed'] else 2 if summary['skipped'] or uncovered else 0
+    code = 1 if summary['failed'] else 2 if summary['skipped'] or uncovered else 0
+    if args.replication_config:
+        replication_code, result = run_replication(args.replication_config, replication_report, args.replication_allow_faults)
+        report['replication'] = result
+        args.output.write_text(json.dumps(report, indent=2) + '\n')
+        code = 1 if 1 in (code, replication_code) else max(code, replication_code)
+        print('Replication: ' + result['status'] + ' | ' + result['report'])
+    return code
 
 
 if __name__=='__main__':

@@ -247,7 +247,8 @@ try:
         extra=['--network-alias', 'dashboard-ui'] + (['-v', os.environ['DBREPO_NATIVE_PLUGINS'] + ':/var/lib/grafana/plugins:ro'] if os.getenv('DBREPO_NATIVE_PLUGINS') else []))
     gateway = (WORK / 'dbrepo-gateway-service/dbrepo.conf').read_text()
     location = re.search(r'    location /dashboard/ \{.*?\n    \}', gateway, re.S).group()
-    nginx = 'server { listen 8443 ssl; ssl_certificate /fixture/fixture.pem; ssl_certificate_key /fixture/fixture-key.pem;\n' + location + '\n' + '''
+    forwarded_maps = '\n'.join(re.search(r'map \$http_x_forwarded_' + name + r' \$forwarded_' + name + r' \{.*?\n\}', gateway, re.S).group() for name in ('proto', 'port'))
+    nginx = forwarded_maps + '\nserver { listen 8443 ssl; ssl_certificate /fixture/fixture.pem; ssl_certificate_key /fixture/fixture-key.pem;\n' + location + '\n' + '''
     location /realms { proxy_set_header Host $http_host; proxy_set_header X-Forwarded-Proto $scheme;
         proxy_set_header X-Forwarded-Host $http_host; proxy_pass http://auth-service:8080; }
     location /resources { proxy_set_header Host $http_host; proxy_pass http://auth-service:8080; }

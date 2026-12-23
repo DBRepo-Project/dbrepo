@@ -2,9 +2,13 @@ package at.ac.tuwien.ifs.dbrepo.service;
 
 import at.ac.tuwien.ifs.dbrepo.core.api.database.CreateDatabaseDto;
 import at.ac.tuwien.ifs.dbrepo.core.api.database.DatabaseModifyVisibilityDto;
+import at.ac.tuwien.ifs.dbrepo.core.api.database.DatabaseUpdateReplicationUrlDto;
+import at.ac.tuwien.ifs.dbrepo.core.api.database.LocalDatabaseIdDto;
+import at.ac.tuwien.ifs.dbrepo.core.api.replication.ReplicationOwnerDto;
 import at.ac.tuwien.ifs.dbrepo.core.api.user.UserDto;
 import at.ac.tuwien.ifs.dbrepo.core.entity.container.Container;
 import at.ac.tuwien.ifs.dbrepo.core.entity.database.Database;
+import at.ac.tuwien.ifs.dbrepo.core.entity.database.ReplicationAccessStatus;
 import at.ac.tuwien.ifs.dbrepo.core.exception.*;
 import org.springframework.stereotype.Service;
 
@@ -73,6 +77,8 @@ public interface DatabaseService {
      */
     Database findById(UUID databaseId) throws DatabaseNotFoundException;
 
+    void lockForUpdate(Database database);
+
     Database findForUpdateById(UUID databaseId) throws DatabaseNotFoundException;
 
     /**
@@ -92,6 +98,11 @@ public interface DatabaseService {
      * @throws DashboardServiceConnectionException The connection to the dashboard service could not be established.
      */
     Database create(Container container, CreateDatabaseDto createDto, UserDto user)
+            throws DataServiceException, DataServiceConnectionException, DatabaseNotFoundException,
+            SearchServiceException, SearchServiceConnectionException, DashboardServiceException,
+            DashboardServiceConnectionException;
+
+    Database create(Container container, CreateDatabaseDto createDto, UserDto user, UUID creationId)
             throws DataServiceException, DataServiceConnectionException, DatabaseNotFoundException,
             SearchServiceException, SearchServiceConnectionException, DashboardServiceException,
             DashboardServiceConnectionException;
@@ -121,6 +132,9 @@ public interface DatabaseService {
     Database modifyVisibility(Database database, DatabaseModifyVisibilityDto data) throws DatabaseNotFoundException,
             SearchServiceException, SearchServiceConnectionException;
 
+    void restrictReplica(Database database) throws DatabaseNotFoundException, SearchServiceException,
+            SearchServiceConnectionException;
+
     /**
      * Transfer ownership of a database
      *
@@ -133,6 +147,10 @@ public interface DatabaseService {
      */
     Database modifyOwner(Database database, String username) throws DatabaseNotFoundException, SearchServiceException,
             SearchServiceConnectionException, DataServiceException, DataServiceConnectionException, AccessNotFoundException;
+
+    Database modifyReplicationAccess(Database database, ReplicationOwnerDto owner, ReplicationAccessStatus status,
+                                     String localUsername) throws DatabaseNotFoundException, SearchServiceException,
+            SearchServiceConnectionException;
 
     /**
      * Modify image of database with given id.
@@ -192,4 +210,9 @@ public interface DatabaseService {
     Database updateViewMetadata(Database database) throws DatabaseNotFoundException, DataServiceException,
             SearchServiceException, SearchServiceConnectionException, DataServiceConnectionException,
             ViewNotFoundException;
+
+    Database updateReplicationUrl(UUID databaseId, DatabaseUpdateReplicationUrlDto data) throws DatabaseNotFoundException,
+            SearchServiceException, SearchServiceConnectionException, MalformedException;
+
+    LocalDatabaseIdDto findLocalDatabaseIdByReplicaDatabaseId(UUID replicaDatabaseId) throws DatabaseNotFoundException;
 }

@@ -1,8 +1,8 @@
 .PHONY: all
 
-DOC_VERSION ?= 1.14
-APP_VERSION ?= 1.14.1
-CHART_VERSION ?= 1.14.1
+DOC_VERSION ?= 1.15
+APP_VERSION ?= 1.15.0
+CHART_VERSION ?= 1.15.0
 REPOSITORY_URL ?= ghcr.io/dbrepo-project/dbrepo
 
 .PHONY: all

@@ -17,6 +17,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.HttpServerErrorException;
 import org.springframework.web.client.ResourceAccessException;
+import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestTemplate;
 
 import java.util.UUID;
@@ -47,14 +48,15 @@ public class DataServiceGatewayImpl implements DataServiceGateway {
         try {
             response = restTemplate.exchange(url, HttpMethod.POST, new HttpEntity<>(tuple, headers), Void.class);
         } catch (ResourceAccessException | HttpServerErrorException e) {
-            log.error("Failed to insert raw tuple: {}", e.getMessage());
-            throw new RemoteUnavailableException("Failed to insert raw tuple: " + e.getMessage(), e);
+            throw new RemoteUnavailableException("Failed to contact ingestion backend");
         } catch (HttpClientErrorException.TooManyRequests e) {
             throw new RemoteUnavailableException("Ingestion backend rate limited the request");
         } catch (HttpClientErrorException.NotFound e) {
-            log.error("Failed to find table with id {}: {}", tableId, e.getMessage());
-            throw new TableNotFoundException("Failed to find table: " + e.getMessage(), e);
+            throw new TableNotFoundException("Ingestion target not found");
         } catch (HttpClientErrorException e) {
+            if (e.getStatusCode() == HttpStatus.REQUEST_TIMEOUT) {
+                throw new RemoteUnavailableException("Ingestion backend timed out");
+            }
             throw new DataServiceException("Data Service rejected ingestion (HTTP " + e.getStatusCode().value() + ")");
         }
         if (response.getStatusCode() != HttpStatus.CREATED) {

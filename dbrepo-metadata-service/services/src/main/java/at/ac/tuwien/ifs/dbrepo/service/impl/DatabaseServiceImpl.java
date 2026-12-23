@@ -1,12 +1,17 @@
 package at.ac.tuwien.ifs.dbrepo.service.impl;
 
 import at.ac.tuwien.ifs.dbrepo.cache.DatabaseCacheRepository;
+import at.ac.tuwien.ifs.dbrepo.cache.TableCacheRepository;
+import at.ac.tuwien.ifs.dbrepo.cache.ViewCacheRepository;
 import at.ac.tuwien.ifs.dbrepo.config.RabbitConfig;
 import at.ac.tuwien.ifs.dbrepo.core.api.database.CreateDatabaseDto;
 import at.ac.tuwien.ifs.dbrepo.core.api.database.AccessTypeDto;
 import at.ac.tuwien.ifs.dbrepo.core.api.database.DatabaseModifyVisibilityDto;
+import at.ac.tuwien.ifs.dbrepo.core.api.database.DatabaseUpdateReplicationUrlDto;
+import at.ac.tuwien.ifs.dbrepo.core.api.database.LocalDatabaseIdDto;
 import at.ac.tuwien.ifs.dbrepo.core.api.database.ViewDto;
 import at.ac.tuwien.ifs.dbrepo.core.api.database.table.TableDto;
+import at.ac.tuwien.ifs.dbrepo.core.api.replication.ReplicationOwnerDto;
 import at.ac.tuwien.ifs.dbrepo.core.api.user.UserDto;
 import at.ac.tuwien.ifs.dbrepo.core.api.user.internal.UpdateUserPasswordDto;
 import at.ac.tuwien.ifs.dbrepo.core.entity.container.Container;
@@ -18,20 +23,32 @@ import at.ac.tuwien.ifs.dbrepo.core.entity.database.table.constraints.foreignKey
 import at.ac.tuwien.ifs.dbrepo.core.entity.database.table.constraints.primaryKey.PrimaryKey;
 import at.ac.tuwien.ifs.dbrepo.core.entity.database.table.constraints.unique.Unique;
 import at.ac.tuwien.ifs.dbrepo.core.exception.*;
+import at.ac.tuwien.ifs.dbrepo.core.replication.ReplicationPeers;
+import at.ac.tuwien.ifs.dbrepo.core.replication.ReplicationSites;
 import at.ac.tuwien.ifs.dbrepo.core.mapper.MetadataMapper;
 import at.ac.tuwien.ifs.dbrepo.gateway.DataServiceGateway;
 import at.ac.tuwien.ifs.dbrepo.gateway.SearchServiceGateway;
 import at.ac.tuwien.ifs.dbrepo.metadata.DatabaseRepository;
 import at.ac.tuwien.ifs.dbrepo.service.DatabaseService;
+import at.ac.tuwien.ifs.dbrepo.service.PurgeBootstrapService;
+import at.ac.tuwien.ifs.dbrepo.service.ReplicationService;
+import at.ac.tuwien.ifs.dbrepo.service.ReplicaTopologyGuard;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
+import jakarta.persistence.PersistenceContext;
 
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 @Slf4j
 @Service
@@ -43,6 +60,42 @@ public class DatabaseServiceImpl implements DatabaseService {
     private final DataServiceGateway dataServiceGateway;
     private final SearchServiceGateway searchServiceGateway;
     private final DatabaseCacheRepository databaseCacheRepository;
+
+    @PersistenceContext
+    private EntityManager entityManager;
+
+    @Autowired
+    private ReplicaTopologyGuard replicaTopology;
+
+    @Autowired
+    private PurgeBootstrapService purgeBootstrap;
+
+    @Override
+    @Transactional
+    public void lockForUpdate(Database database) {
+        entityManager.refresh(database, LockModeType.PESSIMISTIC_WRITE);
+    }
+
+    @Autowired
+    private ReplicationService replicationService;
+
+    @Autowired
+    private at.ac.tuwien.ifs.dbrepo.service.SqlAccessSyncService sqlAccessSyncService;
+
+    @Value("${dbrepo.baseUrl:http://localhost}")
+    private String baseUrl;
+
+    @Value("${dbrepo.replication.allowedSites:}")
+    private String allowedSites;
+
+    @Value("${dbrepo.replication.privateReplicas:false}")
+    private boolean privateReplicas;
+
+    @Autowired
+    private TableCacheRepository tableCacheRepository;
+
+    @Autowired
+    private ViewCacheRepository viewCacheRepository;
 
     @Autowired
     public DatabaseServiceImpl(RabbitConfig rabbitConfig, MetadataMapper metadataMapper,
@@ -105,17 +158,42 @@ public class DatabaseServiceImpl implements DatabaseService {
     }
 
     @Override
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public Database create(Container container, CreateDatabaseDto data, UserDto owner)
             throws DataServiceException, SearchServiceException, DataServiceConnectionException,
             DatabaseNotFoundException, SearchServiceConnectionException, DashboardServiceException,
             DashboardServiceConnectionException {
+        return create(container, data, owner, null);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Database create(Container container, CreateDatabaseDto data, UserDto owner, UUID creationId)
+            throws DataServiceException, SearchServiceException, DataServiceConnectionException,
+            DatabaseNotFoundException, SearchServiceConnectionException, DashboardServiceException,
+            DashboardServiceConnectionException {
+        final UUID localId;
+        if (creationId == null) {
+            localId = null;
+        } else {
+            localId = replicationService.reserveCreation("DATABASE", container.getId(), data.getCreationLocation(),
+                    creationId, null, data);
+            final Database existing = replicationService.findCreated(Database.class, localId);
+            if (existing != null) {
+                return existing;
+            }
+        }
+        final boolean restrict = creationId != null && privateReplicas;
         final Database entity = Database.builder()
-                .isPublic(data.getIsPublic())
-                .isSchemaPublic(data.getIsSchemaPublic())
+                .replicaPrivate(restrict)
+                .id(localId)
+                .isPublic(restrict ? Boolean.FALSE : data.getIsPublic())
+                .isSchemaPublic(restrict ? Boolean.FALSE : data.getIsSchemaPublic())
                 .isDashboardEnabled(false)
                 .name(data.getName())
-                .internalName(metadataMapper.nameToInternalName(data.getName()) + metadataMapper.databaseSuffix())
+                .internalName(localId == null
+                        ? metadataMapper.nameToInternalName(data.getName()) + metadataMapper.databaseSuffix()
+                        : ReplicationCreation.databaseName(localId))
                 .cid(data.getCid())
                 .container(container)
                 .ownedBy(owner.getUsername())
@@ -124,9 +202,12 @@ public class DatabaseServiceImpl implements DatabaseService {
                 .views(new LinkedList<>())
                 .accesses(new LinkedList<>())
                 .identifiers(new LinkedList<>())
+                .replicaUrls(replicaLocations(data, creationId))
+                .creationLocation(data.getCreationLocation() == null ? baseUrl : data.getCreationLocation())
                 .build();
         /* create in data database */
         dataServiceGateway.createDatabase(at.ac.tuwien.ifs.dbrepo.core.api.database.internal.CreateDatabaseDto.builder()
+                .purgeTombstones(creationId == null ? null : purgeBootstrap.fresh(entity, creationId))
                 .containerId(data.getCid())
                 .userId(owner.getId())
                 .username(owner.getUsername())
@@ -136,6 +217,8 @@ public class DatabaseServiceImpl implements DatabaseService {
                 .readonlyUsername(container.getReadonlyUsername())
                 .readonlyPassword(container.getReadonlyPassword())
                 .internalName(entity.getInternalName())
+                .creationLocation(entity.getCreationLocation())
+                .replicaUrls(metadataMapper.replicaLocationListToMap(entity.getReplicaUrls()))
                 .build());
         entity.setExchangeName(rabbitConfig.getExchangeName());
         /* create in metadata database */
@@ -154,6 +237,19 @@ public class DatabaseServiceImpl implements DatabaseService {
         return database;
     }
 
+    private List<ReplicaLocation> replicaLocations(CreateDatabaseDto data, UUID creationId) {
+        if (data.getReplicaUrls() == null) {
+            return new LinkedList<>();
+        }
+        return data.getReplicaUrls()
+                .stream()
+                .map(url -> ReplicaLocation.builder()
+                        .url(url)
+                        .replicaDatabaseId(url.equals(data.getCreationLocation()) ? creationId : null)
+                        .build())
+                .collect(Collectors.toCollection(LinkedList::new));
+    }
+
     @Override
     @Transactional(readOnly = true)
     public void updatePassword(Database database, UserDto user) throws DataServiceException, DataServiceConnectionException,
@@ -169,6 +265,35 @@ public class DatabaseServiceImpl implements DatabaseService {
                 .build();
         dataServiceGateway.updateDatabase(database.getId(), payload);
         log.info("Updated user password in database with id {}", database.getId());
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void restrictReplica(Database database) throws DatabaseNotFoundException, SearchServiceException,
+            SearchServiceConnectionException {
+        database.setReplicaPrivate(true);
+        database.setIsPublic(false);
+        database.setIsSchemaPublic(false);
+        database.setIsDashboardEnabled(false);
+        database.getTables().forEach(table -> {
+            table.setIsPublic(false);
+            table.setIsSchemaPublic(false);
+        });
+        database.getViews().forEach(view -> {
+            view.setIsPublic(false);
+            view.setIsSchemaPublic(false);
+        });
+        searchServiceGateway.update(databaseRepository.save(database));
+        final var tableIds = database.getTables().stream().map(Table::getId).toList();
+        final var viewIds = database.getViews().stream().map(View::getId).toList();
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                databaseCacheRepository.deleteById(database.getId());
+                tableCacheRepository.deleteAllById(tableIds);
+                viewCacheRepository.deleteAllById(viewIds);
+            }
+        });
     }
 
     @Override
@@ -198,12 +323,11 @@ public class DatabaseServiceImpl implements DatabaseService {
         final Optional<DatabaseAccess> existing = database.getAccesses().stream()
                 .filter(access -> username.equals(access.getUsername())).findFirst();
         if (existing.isEmpty()) {
-            dataServiceGateway.createAccess(database.getId(), username, AccessTypeDto.WRITE_ALL);
             database.getAccesses().add(DatabaseAccess.builder().database(database).hdbid(database.getId())
-                    .username(username).type(AccessType.WRITE_ALL).build());
+                    .username(username).type(AccessType.WRITE_ALL).sqlGrantPending(true).build());
         } else if (existing.get().getType() != AccessType.WRITE_ALL) {
-            dataServiceGateway.updateAccess(database.getId(), username, AccessTypeDto.WRITE_ALL);
             existing.get().setType(AccessType.WRITE_ALL);
+            existing.get().setSqlGrantPending(true);
         }
         /* update in metadata database */
         database.setOwnedBy(username);
@@ -213,7 +337,33 @@ public class DatabaseServiceImpl implements DatabaseService {
         databaseCacheRepository.deleteById(database.getId());
         /* save in search service */
         searchServiceGateway.update(database);
-        log.info("Updated database owner of database with id {}", database);
+        sqlAccessSyncService.afterCommit(database.getId());
+        log.info("Updated database owner of database with id {}", database.getId());
+        return database;
+    }
+
+    @Override
+    @Transactional
+    public Database modifyReplicationAccess(Database database, ReplicationOwnerDto owner,
+                                            ReplicationAccessStatus status, String localUsername)
+            throws DatabaseNotFoundException, SearchServiceException, SearchServiceConnectionException {
+        if (owner != null) {
+            database.setOriginOwnerSite(owner.getSiteUrl());
+            database.setOriginOwnerIssuer(owner.getIssuer());
+            database.setOriginOwnerSubject(owner.getSubject());
+            database.setOriginOwnerUsername(owner.getUsername());
+        }
+        database.setReplicationAccessStatus(status);
+        database.setReplicationLocalUsername(localUsername);
+        if (status == ReplicationAccessStatus.MAPPED && localUsername != null) {
+            database.setOwnedBy(localUsername);
+            database.setContactPerson(localUsername);
+        }
+        database = databaseRepository.save(database);
+        databaseCacheRepository.deleteById(database.getId());
+        if (status == ReplicationAccessStatus.MAPPED) {
+            searchServiceGateway.update(database);
+        }
         return database;
     }
 
@@ -389,6 +539,55 @@ public class DatabaseServiceImpl implements DatabaseService {
         searchServiceGateway.update(database);
         log.info("Updated view metadata of database with id {} & search database", database.getId());
         return database;
+    }
+
+    @Override
+    @Transactional
+    public Database updateReplicationUrl(UUID databaseId, DatabaseUpdateReplicationUrlDto data)
+            throws DatabaseNotFoundException, SearchServiceException, SearchServiceConnectionException,
+            MalformedException {
+        final Database database = replicaTopology.lock(databaseId);
+        final String site;
+        try {
+            site = new ReplicationPeers(allowedSites).requireAllowedSite(data.getReplicaUrl());
+        } catch (IllegalArgumentException e) {
+            throw new MalformedException("Untrusted replica URL", e);
+        }
+        final Optional<ReplicaLocation> replicaLocation = database.getReplicaUrls()
+                .stream()
+                .filter(location -> location.getUrl().equals(site))
+                .findFirst();
+        final ReplicaLocation location;
+        if (replicaLocation.isPresent()) {
+            location = replicaLocation.get();
+            if (location.getReplicaDatabaseId() != null && !location.getReplicaDatabaseId().equals(data.getReplicaDatabaseId())) {
+                throw new MalformedException("Cannot replace an established replica database identity");
+            }
+        } else {
+            if (!ReplicationSites.isReplica(database.getCreationLocation(), baseUrl)) {
+                throw new MalformedException("Replica site must be registered on the primary before mapping its identity");
+            }
+            location = ReplicaLocation.builder().url(site).build();
+            database.getReplicaUrls().add(location);
+        }
+        location.setReplicaDatabaseId(data.getReplicaDatabaseId());
+        final Database updatedDatabase = databaseRepository.save(database);
+        databaseCacheRepository.deleteById(updatedDatabase.getId());
+        searchServiceGateway.update(updatedDatabase);
+        log.info("Updated replica database id for database {}", updatedDatabase.getId());
+        return updatedDatabase;
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public LocalDatabaseIdDto findLocalDatabaseIdByReplicaDatabaseId(UUID replicaDatabaseId)
+            throws DatabaseNotFoundException {
+        final Optional<Database> database = databaseRepository.findByReplicaDatabaseId(replicaDatabaseId);
+        if (database.isEmpty()) {
+            log.error("Failed to find database with replica database id {}", replicaDatabaseId);
+            throw new DatabaseNotFoundException("Failed to find database with replica database id " + replicaDatabaseId);
+        }
+        return new LocalDatabaseIdDto(database.get().getId(), replicaDatabaseId);
     }
 
 }

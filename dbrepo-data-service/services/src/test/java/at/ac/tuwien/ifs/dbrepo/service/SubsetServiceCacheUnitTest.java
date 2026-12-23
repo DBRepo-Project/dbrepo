@@ -54,23 +54,12 @@ class SubsetServiceCacheUnitTest {
         when(connection.prepareStatement("SELECT * FROM query_store WHERE id = ?")).thenReturn(statement);
         when(statement.executeQuery()).thenReturn(resultSet);
         service = spy(new SubsetServiceMariaDbImpl(mock(DSLContext.class), mapper, sqlMapper,
-                mock(MetadataMapper.class), cache, mock(MetadataServiceGateway.class)));
+                mock(MetadataMapper.class), cache, mock(MetadataServiceGateway.class), mock(SubsetReplicationService.class)));
         doReturn(dataSource).when(service).getDataSource(database);
     }
 
     static Stream<Optional<Subset>> cacheMisses() {
-        return Stream.of(Optional.empty(), Optional.of(subset(OTHER_DATABASE_ID)), Optional.of(subset(null)));
-    }
-
-    @Test
-    void matchingParent_returnsCachedObjectWithoutOpeningDatabase() throws Exception {
-        final Subset cached = subset(DATABASE_ID);
-        when(cache.findById(QUERY_ID)).thenReturn(Optional.of(cached));
-
-        assertSame(cached, service.findById(database, QUERY_ID));
-
-        verify(service, never()).getDataSource(any(Database.class));
-        verify(cache, never()).save(any());
+        return Stream.of(Optional.empty(), Optional.of(subset(OTHER_DATABASE_ID)), Optional.of(subset(null)), Optional.of(subset(DATABASE_ID)));
     }
 
     @ParameterizedTest
@@ -80,15 +69,14 @@ class SubsetServiceCacheUnitTest {
         when(cache.findById(QUERY_ID)).thenReturn(cached);
         when(resultSet.next()).thenReturn(true);
         when(mapper.resultSetToSubset(resultSet)).thenReturn(fetched);
-        when(cache.save(fetched)).thenReturn(fetched);
 
         assertSame(fetched, service.findById(database, QUERY_ID));
         assertEquals(DATABASE_ID, fetched.getDatabaseId());
         assertEquals(SubsetType.QUERY, fetched.getType());
-        cached.ifPresent(value -> assertNotEquals(DATABASE_ID, value.getDatabaseId()));
+        verify(cache, never()).findById(any());
         verify(service).getDataSource(database);
         verify(statement).setString(1, QUERY_ID.toString());
-        verify(cache).save(fetched);
+        verify(cache, never()).save(any());
         verify(dataSource).close();
     }
 

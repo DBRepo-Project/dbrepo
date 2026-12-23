@@ -17,6 +17,31 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class SubsetAccessValidatorUnitTest extends BaseTest {
     private final SubsetAccessValidator validator = new SubsetAccessValidator();
+
+    @Test
+    void storedReplicaQueryUsesCurrentLocalPermissionsAndOriginIdentity() throws Exception {
+        final UUID originDatabase = UUID.randomUUID(), originTable = UUID.randomUUID();
+        final String origin = "https://origin.example";
+        final Table local = table("local_rows", true);
+        local.setReplicaUrls(java.util.Map.of(origin, originTable));
+        database.setTables(List.of(local));
+        final var execution = new at.ac.tuwien.ifs.dbrepo.service.impl.SubsetHistory.Execution(
+                2, "origin_database", originDatabase, 0,
+                java.util.Map.of("origin_rows", new at.ac.tuwien.ifs.dbrepo.service.impl.SubsetHistory.Binding(
+                        originTable, true, null)), java.util.Map.of());
+        final var subset = at.ac.tuwien.ifs.dbrepo.core.entity.cache.Subset.builder()
+                .creationLocation(origin).queryNormalized("SELECT * FROM origin_database.origin_rows")
+                .executionContext(new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(execution)).build();
+        assertDoesNotThrow(() -> validator.validateStored(database, subset, null));
+        local.setIsPublic(false);
+        assertThrows(NotAllowedException.class, () -> validator.validateStored(database, subset, null));
+        local.setIsPublic(true);
+        local.setReplicaUrls(java.util.Map.of(origin, UUID.randomUUID()));
+        assertThrows(NotAllowedException.class, () -> validator.validateStored(database, subset, null));
+        local.setReplicaUrls(java.util.Map.of(origin, originTable));
+        subset.setQueryNormalized("SELECT * FROM another_database.origin_rows");
+        assertThrows(NotAllowedException.class, () -> validator.validateStored(database, subset, null));
+    }
     private final Database database = Database.builder().id(UUID.randomUUID()).internalName("testdb").accesses(List.of())
             .tables(List.of(table("public_rows", true), table("secret", false), table("Secret", true),
                     table("we`ird", true)))

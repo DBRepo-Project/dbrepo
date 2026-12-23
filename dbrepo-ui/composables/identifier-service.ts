@@ -187,22 +187,6 @@ export const useIdentifierService = (): any => {
     }
   }
 
-  function identifierToIdentifierScheme(data: string): 'ROR' | 'ORCID' | 'GRID' | 'ISNI' | null {
-    if (!data) {
-      return null
-    }
-    if (data.includes('ror.org')) {
-      return 'ROR'
-    } else if (data.includes('orcid.org')) {
-      return 'ORCID'
-    } else if (data.includes('grid.ac')) {
-      return 'GRID'
-    } else if (data.includes('isni.org')) {
-      return 'ISNI'
-    }
-    return null
-  }
-
   function identifierToPreferFirstLicenseUri(data: IdentifierDto): string | null {
     if (!data || data.licenses.length === 0) {
       return null
@@ -247,15 +231,16 @@ export const useIdentifierService = (): any => {
     return filtered[0].title
   }
 
-  function identifierToResourceUrl(identifier: IdentifierDto): string | null {
-    const config = useRuntimeConfig()
+  function identifierToResourceUrl(identifier: IdentifierBriefDto): string | null {
+    if (identifier.data_unavailable_at) return null
+    const base = `${useRuntimeConfig().public.api.client}/api/v1/database/${identifier.database_id}`
     switch (identifier.type) {
-      case 1:
-        return `${config.public.api.client}/api/v1/database/${identifier.database_id}/subset/${identifier.subset_id}/data`
-      case 2:
-        return `${config.public.api.client}/api/v1/database/${identifier.database_id}/table/${identifier.table_id}/data`
-      case 3:
-        return `${config.public.api.client}/api/v1/database/${identifier.database_id}/view/${identifier.view_id}/data`
+      case 'subset':
+        return `${base}/subset/${identifier.query_id}/data`
+      case 'table':
+        return `${base}/table/${identifier.table_id}/data`
+      case 'view':
+        return `${base}/view/${identifier.view_id}/data`
       default:
         return null
     }
@@ -331,11 +316,10 @@ export const useIdentifierService = (): any => {
     return jsonLd
   }
 
-  function identifiersToServerHead(identifiers: IdentifierBriefDto[]): any {
-    if (!identifiers || !identifiers[0]) {
+  function identifiersToServerHead(identifiers: IdentifierBriefDto[], identifier = identifiers?.[0]): any {
+    if (!identifier) {
       return null
     }
-    const identifier = identifiers[0]
     /* Google Rich Results */
     const json: any = {
       '@context': 'https://schema.org/',
@@ -363,16 +347,11 @@ export const useIdentifierService = (): any => {
     })
     meta.push({rel: 'describedby', type: 'application/x-bibtex', href: identifierToUrl(identifier)})
     meta.push({rel: 'describedby', type: 'application/vnd.datacite.datacite+json', href: identifierToUrl(identifier)})
-    meta.push({
-      rel: 'item',
-      type: 'application/json',
-      href: identifierToResourceUrl(identifier)
-    })
-    meta.push({
-      rel: 'item',
-      type: 'text/csv',
-      href: identifierToResourceUrl(identifier)
-    })
+    const resourceUrl = identifierToResourceUrl(identifier)
+    if (resourceUrl) {
+      meta.push({rel: 'item', type: 'application/json', href: resourceUrl})
+      meta.push({rel: 'item', type: 'text/csv', href: resourceUrl})
+    }
     return {
       script: [
         {

@@ -40,7 +40,8 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.when;
 
 @Slf4j
-@SpringBootTest
+// Scheduled retries would call getDatabases() on the same mock while each test stubs refreshDatabase().
+@SpringBootTest(properties = {"dbrepo.replication.tupleOutbox.enabled=false", "dbrepo.replication.subset.enabled=false"})
 @ExtendWith(SpringExtension.class)
 @Testcontainers
 public class TableServiceIntegrationTest extends BaseTest {
@@ -51,6 +52,9 @@ public class TableServiceIntegrationTest extends BaseTest {
     @MockitoBean
     private StorageService storageService;
 
+    @MockitoBean
+    private MetadataService metadataService;
+
     @Autowired
     private TableService tableService;
 
@@ -58,7 +62,10 @@ public class TableServiceIntegrationTest extends BaseTest {
     private static MariaDBContainer<?> mariaDBContainer = MariaDbContainerConfig.getContainer();
 
     @BeforeEach
-    public void beforeEach() throws SQLException {
+    public void beforeEach() throws Exception {
+        when(metadataService.refreshDatabase(DATABASE_1_ID)).thenReturn(DATABASE_1_CACHE);
+        when(metadataService.refreshDatabase(DATABASE_2_ID)).thenReturn(DATABASE_2_CACHE);
+        when(metadataService.refreshDatabase(DATABASE_3_ID)).thenReturn(DATABASE_3_CACHE);
         /* metadata database */
         MariaDbUtil.dropDatabase(CONTAINER_1_CACHE, DATABASE_1_INTERNAL_NAME);
         MariaDbUtil.dropDatabase(CONTAINER_1_CACHE, DATABASE_2_INTERNAL_NAME);
@@ -277,11 +284,11 @@ public class TableServiceIntegrationTest extends BaseTest {
     }
 
     @Test
-    public void delete_succeeds() throws SQLException, QueryMalformedException, TableNotFoundException {
+    public void delete_preservesHistoricalTable() throws SQLException, QueryMalformedException, TableNotFoundException {
 
         /* test */
-        tableService.delete(DATABASE_1_CACHE, TABLE_1_CACHE);
-        assertFalse(MariaDbUtil.tableExists(DATABASE_1_CACHE, TABLE_1_INTERNAL_NAME));
+        assertThrows(QueryMalformedException.class, () -> tableService.delete(DATABASE_1_CACHE, TABLE_1_CACHE));
+        assertTrue(MariaDbUtil.tableExists(DATABASE_1_CACHE, TABLE_1_INTERNAL_NAME));
     }
 
     @Test
@@ -292,7 +299,7 @@ public class TableServiceIntegrationTest extends BaseTest {
         MariaDbUtil.createDatabase(CONTAINER_1_CACHE, DATABASE_2_INTERNAL_NAME);
 
         /* test */
-        assertThrows(TableNotFoundException.class, () -> {
+        assertThrows(QueryMalformedException.class, () -> {
             tableService.delete(DATABASE_2_CACHE, TABLE_5_CACHE);
         });
     }
@@ -621,6 +628,18 @@ public class TableServiceIntegrationTest extends BaseTest {
         assertEquals("complex_primary_key", fk0.getReferencedTable().getInternalName());
         assertNotNull(fk0.getOnDelete());
         assertNotNull(fk0.getOnUpdate());
+    }
+
+    @Test
+    public void getPrimaryKeyColumns_returnsCompositeKeyInOrder() throws SQLException, TableNotFoundException {
+        assertEquals(List.of("id", "other_id"),
+                tableService.getPrimaryKeyColumns(DATABASE_1_CACHE, "complex_primary_key"));
+    }
+
+    @Test
+    public void getPrimaryKeyColumns_missingTable_throwsTableNotFound() {
+        assertThrows(TableNotFoundException.class,
+                () -> tableService.getPrimaryKeyColumns(DATABASE_1_CACHE, "missing_table"));
     }
 
     @Test

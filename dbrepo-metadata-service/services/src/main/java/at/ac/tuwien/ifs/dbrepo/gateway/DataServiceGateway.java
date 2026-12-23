@@ -17,6 +17,9 @@ import java.util.UUID;
 
 public interface DataServiceGateway {
 
+    /** Apply the user's currently committed metadata grant; safe to retry. */
+    void synchronizeAccess(UUID databaseId, String username);
+
     /**
      * Create r/w access for a given user to a given database.
      *
@@ -118,6 +121,19 @@ public interface DataServiceGateway {
      */
     ViewDto createView(UUID databaseId, CreateViewDto data) throws DataServiceConnectionException, DataServiceException,
             ColumnNotFoundException;
+
+    /**
+     * Creates a replicated view in the given database with its original internal name and query.
+     *
+     * @param databaseId   The database id.
+     * @param internalName The original internal view name.
+     * @param query        The original view query.
+     * @return The created view, if successful.
+     * @throws DataServiceConnectionException The connection to the data service could not be established.
+     * @throws DataServiceException           The data service responded unexpectedly.
+     */
+    ViewDto createViewRaw(UUID databaseId, String internalName, String query)
+            throws DataServiceConnectionException, DataServiceException;
 
     /**
      * Deletes a given view in the given database.

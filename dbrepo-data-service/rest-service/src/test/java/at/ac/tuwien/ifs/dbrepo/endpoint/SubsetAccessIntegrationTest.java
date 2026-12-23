@@ -80,7 +80,7 @@ class SubsetAccessIntegrationTest extends BaseTest {
         MariaDbMapper mapper = mock(MariaDbMapper.class, CALLS_REAL_METHODS);
         var context = DSL.using(SQLDialect.MARIADB);
         subsets = spy(new SubsetServiceMariaDbImpl(context, mock(DataMapper.class, CALLS_REAL_METHODS),
-                mapper, null, repository, gateway));
+                mapper, null, repository, gateway, mock(at.ac.tuwien.ifs.dbrepo.service.SubsetReplicationService.class)));
         data = spy(new DataServiceSparkImpl(null, null));
         endpoint = new SubsetEndpoint(data, mapper, subsets, null, metadataCache, new EndpointValidator(), gateway,
                 new SubsetAccessValidator(), context);
@@ -113,13 +113,13 @@ class SubsetAccessIntegrationTest extends BaseTest {
     }
 
     @Test
-    void cachedSubsetUsesCurrentGrantsForEveryReplayMode() throws Exception {
+    void storedSubsetUsesCurrentGrantsForEveryReplayMode() throws Exception {
         ResponseEntity<StreamingResponseBody> created = endpoint.create(DATABASE_1_ID, QUERY_1_SUBSET_DTO,
                 USER_1_PRINCIPAL, new MockHttpServletRequest("POST", "/"), Instant.now(), 0L, 10L);
         assertEquals(201, created.getStatusCode().value());
         assertTrue(body(created).contains("Albury"));
         UUID id = UUID.fromString(created.getHeaders().getFirst("X-Id"));
-        assertTrue(subsetCache.containsKey(id));
+        assertFalse(subsetCache.containsKey(id));
         current = catalog(false, false);
         clearInvocations(subsets, data);
         for (String mode : List.of("json", "csv", "head")) {

@@ -8,6 +8,9 @@ import lombok.*;
 import lombok.extern.jackson.Jacksonized;
 
 import java.util.UUID;
+import java.util.Map;
+import java.util.List;
+import at.ac.tuwien.ifs.dbrepo.core.api.replication.PurgeBootstrapStorageDto;
 
 @Getter
 @Setter
@@ -17,6 +20,15 @@ import java.util.UUID;
 @Jacksonized
 @ToString
 public class CreateDatabaseDto {
+
+    @JsonProperty("purge_tombstones")
+    private List<PurgeBootstrapStorageDto> purgeTombstones;
+
+    @JsonProperty("creation_location")
+    private String creationLocation;
+
+    @JsonProperty("replica_urls")
+    private Map<String, UUID> replicaUrls;
 
     @NotNull
     @JsonProperty("container_id")

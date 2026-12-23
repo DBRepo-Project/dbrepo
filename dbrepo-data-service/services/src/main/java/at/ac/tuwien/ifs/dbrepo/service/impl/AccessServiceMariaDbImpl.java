@@ -5,6 +5,7 @@ import at.ac.tuwien.ifs.dbrepo.core.entity.cache.Database;
 import at.ac.tuwien.ifs.dbrepo.core.entity.cache.User;
 import at.ac.tuwien.ifs.dbrepo.core.exception.DatabaseMalformedException;
 import at.ac.tuwien.ifs.dbrepo.core.i18n.Constants;
+import at.ac.tuwien.ifs.dbrepo.core.replication.ReplicationSites;
 import at.ac.tuwien.ifs.dbrepo.mapper.MariaDbMapper;
 import at.ac.tuwien.ifs.dbrepo.service.AccessService;
 import com.mchange.v2.c3p0.ComboPooledDataSource;
@@ -15,6 +16,7 @@ import org.springframework.stereotype.Service;
 
 import java.sql.Connection;
 import java.sql.PreparedStatement;
+import java.sql.ResultSet;
 import java.sql.SQLException;
 
 @Slf4j
@@ -27,6 +29,12 @@ public class AccessServiceMariaDbImpl extends DataConnector implements AccessSer
     @Value("${dbrepo.grant.default.write}")
     private String grantDefaultWrite;
 
+    @Value("${dbrepo.baseUrl:http://localhost}")
+    private String baseUrl;
+
+    @Value("${dbrepo.replication.username}")
+    private String replicationUsername;
+
     private final MariaDbMapper mariaDbMapper;
 
     @Autowired
@@ -37,9 +45,14 @@ public class AccessServiceMariaDbImpl extends DataConnector implements AccessSer
     @Override
     public void create(Database database, User user, AccessTypeDto access)
             throws SQLException, DatabaseMalformedException {
+        if (TablePurgeService.isPrivateSchema(database.getInternalName())) {
+            throw new DatabaseMalformedException("Cannot grant research access to the private purge schema");
+        }
+        final String grants = grants(database, user, access);
         final ComboPooledDataSource dataSource = getDataSource(database);
         final Connection connection = dataSource.getConnection();
-        try {
+        try (var guard = useInventory(database, null, null)) {
+            TablePurgeService.protectPrivateSchemaGrant(connection, database.getInternalName());
             /* create user if not exists */
             long start = System.currentTimeMillis();
             final PreparedStatement statement;
@@ -61,7 +74,6 @@ public class AccessServiceMariaDbImpl extends DataConnector implements AccessSer
                     .log();
             revokeQueryStoreAccess(connection, database, user);
             /* grant access */
-            final String grants = access != AccessTypeDto.READ ? grantDefaultWrite : grantDefaultRead;
             start = System.currentTimeMillis();
             connection.prepareStatement(mariaDbMapper.databaseGrantPrivilegesQuery(database.getInternalName(), user.getUsername(), grants))
                     .execute();
@@ -95,12 +107,17 @@ public class AccessServiceMariaDbImpl extends DataConnector implements AccessSer
     @Override
     public void update(Database database, User user, AccessTypeDto access) throws DatabaseMalformedException,
             SQLException {
+        if (TablePurgeService.isPrivateSchema(database.getInternalName())) {
+            throw new DatabaseMalformedException("Cannot grant research access to the private purge schema");
+        }
+        final String grants = grants(database, user, access);
         final ComboPooledDataSource dataSource = getDataSource(database);
         final Connection connection = dataSource.getConnection();
-        try {
+        try (var guard = useInventory(database, null, null)) {
+            TablePurgeService.protectPrivateSchemaGrant(connection, database.getInternalName());
+            // GRANT is additive; a downgrade must revoke the previous database privileges first.
+            revokeDatabaseAccess(connection, database, user);
             revokeQueryStoreAccess(connection, database, user);
-            /* grant access */
-            final String grants = access != AccessTypeDto.READ ? grantDefaultWrite : grantDefaultRead;
             final long start = System.currentTimeMillis();
             connection.prepareStatement(mariaDbMapper.databaseGrantPrivilegesQuery(database.getInternalName(), user.getUsername(), grants))
                     .execute();
@@ -123,6 +140,38 @@ public class AccessServiceMariaDbImpl extends DataConnector implements AccessSer
         log.info("Updated access to database with id {} for user with id {}", database.getId(), user.getId());
     }
 
+    private boolean isReplicaReader(Database database, User user) {
+        return ReplicationSites.isReplica(database.getCreationLocation(), baseUrl)
+                && !isServiceUser(database, user);
+    }
+
+    private boolean isReplicatedDatabase(Database database) {
+        return ReplicationSites.isReplica(database.getCreationLocation(), baseUrl)
+                || database.getReplicaUrls() != null && !database.getReplicaUrls().isEmpty();
+    }
+
+    private boolean isServiceUser(Database database, User user) {
+        return user.getUsername().equals(replicationUsername)
+                || database.getContainer() != null && user.getUsername().equals(database.getContainer().getUsername());
+    }
+
+    private String grants(Database database, User user, AccessTypeDto access) throws DatabaseMalformedException {
+        if (ReplicationSites.isReplica(database.getCreationLocation(), baseUrl)
+                && user.getUsername().equals(replicationUsername) && database.getContainer() != null
+                && !user.getUsername().equals(database.getContainer().getUsername())) return "SELECT";
+        if (isReplicaReader(database, user)) {
+            if (access != AccessTypeDto.READ) {
+                throw new DatabaseMalformedException("Replicated databases only allow local read access");
+            }
+            return "SELECT";
+        }
+        // Direct SQL cannot atomically enqueue replication events or canonical subsets.
+        if (isReplicatedDatabase(database) && !isServiceUser(database, user)) {
+            return "SELECT";
+        }
+        return access == AccessTypeDto.READ ? grantDefaultRead : grantDefaultWrite;
+    }
+
     @Override
     public void delete(Database database, User user) throws DatabaseMalformedException,
             SQLException {
@@ -132,8 +181,7 @@ public class AccessServiceMariaDbImpl extends DataConnector implements AccessSer
             revokeQueryStoreAccess(connection, database, user);
             /* revoke access */
             long start = System.currentTimeMillis();
-            connection.prepareStatement(mariaDbMapper.databaseRevokePrivilegesQuery(database.getInternalName(), user.getUsername()))
-                    .execute();
+            revokeDatabaseAccess(connection, database, user);
             log.atDebug()
                     .setMessage("revoke privileges in database: " + database.getInternalName())
                     .addKeyValue(Constants.DURATION, System.currentTimeMillis() - start)
@@ -158,6 +206,16 @@ public class AccessServiceMariaDbImpl extends DataConnector implements AccessSer
             dataSource.close();
         }
         log.info("Deleted access to database with id {} for user with id {}", database.getId(), user.getId());
+    }
+
+    private void revokeDatabaseAccess(Connection connection, Database database, User user) throws SQLException {
+        try (PreparedStatement revoke = connection.prepareStatement(
+                mariaDbMapper.databaseRevokePrivilegesQuery(database.getInternalName(), user.getUsername()))) {
+            revoke.execute();
+        } catch (SQLException e) {
+            // A pending owner grant may not have reached SQL yet. Other SQL errors must still fail.
+            if (e.getErrorCode() != 1141 || !"42000".equals(e.getSQLState())) throw e;
+        }
     }
 
     private void closeUserConnections(Connection connection, Database database, User user) throws SQLException {

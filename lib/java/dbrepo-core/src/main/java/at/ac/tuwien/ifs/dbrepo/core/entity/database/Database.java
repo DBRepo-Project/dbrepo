@@ -105,10 +105,42 @@ public class Database implements Serializable {
     @Column(nullable = false, columnDefinition = "boolean default true")
     private Boolean isDashboardEnabled;
 
+    @Column(name = "replica_private", nullable = false, columnDefinition = "boolean default false")
+    private boolean replicaPrivate;
+
+    @Column(name = "creation_location")
+    private String creationLocation;
+
+    @Column(name = "origin_owner_site")
+    private String originOwnerSite;
+
+    @Column(name = "origin_owner_issuer")
+    private String originOwnerIssuer;
+
+    @Column(name = "origin_owner_subject")
+    private String originOwnerSubject;
+
+    @Column(name = "origin_owner_username")
+    private String originOwnerUsername;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "replication_access_status", length = 32)
+    private ReplicationAccessStatus replicationAccessStatus;
+
+    @Column(name = "replication_local_username")
+    private String replicationLocalUsername;
+
     @Lob
     @Basic(fetch = FetchType.LAZY)
     @Column(columnDefinition = "LONGBLOB")
     private byte[] image;
+
+    @ElementCollection(fetch = FetchType.LAZY)
+    @CollectionTable(
+            name = "mdb_databases_replica_urls",
+            joinColumns = @JoinColumn(name = "database_id")
+    )
+    private List<ReplicaLocation> replicaUrls = new LinkedList<>();
 
     @EqualsAndHashCode.Exclude
     @CreatedDate

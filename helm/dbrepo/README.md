@@ -11,13 +11,13 @@ sample [
 for your deployment and update the variables, especially `hostname`.
 
 ```shell
-helm install my-release "oci://ghcr.io/dbrepo-project/helm/dbrepo" --values ./overlay-values.yaml --version "1.14.1"
+helm install my-release "oci://ghcr.io/dbrepo-project/helm/dbrepo" --values ./overlay-values.yaml --version "1.15.0"
 ```
 
 You can auto-generate the `overlay-values.yaml` file with random secrets:
 
 ```shell
-curl -fsSL https://gitlab.phaidra.org/fair-data-austria-db-repository/fda-services/-/raw/v1.14.1/helm/dbrepo/gen-overlay-values.sh | bash
+curl -fsSL https://gitlab.phaidra.org/fair-data-austria-db-repository/fda-services/-/raw/v1.15.0/helm/dbrepo/gen-overlay-values.sh | bash
 ```
 
 ## Prerequisites
@@ -40,7 +40,7 @@ variable when you increase the available Pod memory for performance.
 To install the chart with the release name `my-release`:
 
 ```bash
-helm install my-release "oci://ghcr.io/dbrepo-project/helm/dbrepo" --values ./values.yaml --version "1.14.1"
+helm install my-release "oci://ghcr.io/dbrepo-project/helm/dbrepo" --values ./values.yaml --version "1.15.0"
 ```
 
 The command deploys DBRepo on the Kubernetes cluster in the default configuration. The Parameters section lists the
@@ -242,7 +242,7 @@ mqtt.prefetch = 10
 | `metadataservice.resourcesPreset`                                   | The container resource preset                                                                                     | `small`                          |
 | `metadataservice.resources`                                         | Set container requests and limits for different resources like CPU or memory (essential for production workloads) | `{}`                             |
 | `metadataservice.endpoint`                                          | The Metadata Service endpoint.                                                                                    | `http://metadata-service`        |
-| `metadataservice.crossref.endpoint`                                 | The CrossRef endpoint.                                                                                            | `http://data.crossref.org`       |
+| `metadataservice.crossref.endpoint`                                 | The CrossRef endpoint.                                                                                            | `https://data.crossref.org`       |
 | `metadataservice.ror.endpoint`                                      | The ROR endpoint.                                                                                                 | `https://api.ror.org`            |
 | `metadataservice.admin.email`                                       | The OAI-PMH exposed e-mail for contacting the metadata records responsible person.                                | `noreply@example.com`            |
 | `metadataservice.deletedRecord`                                     | The OAI-PMH exposed delete policy.                                                                                | `permanent`                      |

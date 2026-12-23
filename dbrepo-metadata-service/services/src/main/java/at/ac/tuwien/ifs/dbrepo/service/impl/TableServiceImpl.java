@@ -3,65 +3,88 @@ package at.ac.tuwien.ifs.dbrepo.service.impl;
 import at.ac.tuwien.ifs.dbrepo.cache.DatabaseCacheRepository;
 import at.ac.tuwien.ifs.dbrepo.config.RabbitConfig;
 import at.ac.tuwien.ifs.dbrepo.core.api.database.table.CreateTableDto;
+import at.ac.tuwien.ifs.dbrepo.core.api.database.table.LocalTableIdDto;
 import at.ac.tuwien.ifs.dbrepo.core.api.database.table.TableStatisticDto;
 import at.ac.tuwien.ifs.dbrepo.core.api.database.table.TableUpdateDto;
+import at.ac.tuwien.ifs.dbrepo.core.api.database.table.TableUpdateReplicationUrlDto;
 import at.ac.tuwien.ifs.dbrepo.core.api.database.table.columns.ColumnStatisticDto;
 import at.ac.tuwien.ifs.dbrepo.core.api.database.table.columns.CreateTableColumnDto;
 import at.ac.tuwien.ifs.dbrepo.core.api.database.table.columns.concepts.ColumnSemanticsUpdateDto;
 import at.ac.tuwien.ifs.dbrepo.core.entity.database.Database;
+import at.ac.tuwien.ifs.dbrepo.core.entity.database.ReplicaTableLocation;
 import at.ac.tuwien.ifs.dbrepo.core.entity.database.table.Table;
 import at.ac.tuwien.ifs.dbrepo.core.entity.database.table.columns.ColumnEnum;
 import at.ac.tuwien.ifs.dbrepo.core.entity.database.table.columns.ColumnSet;
 import at.ac.tuwien.ifs.dbrepo.core.entity.database.table.columns.TableColumn;
-import at.ac.tuwien.ifs.dbrepo.core.entity.database.table.constraints.foreignKey.ForeignKey;
 import at.ac.tuwien.ifs.dbrepo.core.exception.*;
 import at.ac.tuwien.ifs.dbrepo.core.mapper.MetadataMapper;
 import at.ac.tuwien.ifs.dbrepo.gateway.DataServiceGateway;
 import at.ac.tuwien.ifs.dbrepo.gateway.SearchServiceGateway;
-import at.ac.tuwien.ifs.dbrepo.metadata.ColumnDependencyRepository;
+import at.ac.tuwien.ifs.dbrepo.cache.TableCacheRepository;
 import at.ac.tuwien.ifs.dbrepo.metadata.DatabaseRepository;
-import at.ac.tuwien.ifs.dbrepo.metadata.ForeignKeyRepository;
+import at.ac.tuwien.ifs.dbrepo.metadata.TableRepository;
 import at.ac.tuwien.ifs.dbrepo.service.TableService;
+import at.ac.tuwien.ifs.dbrepo.service.ReplicationService;
+import at.ac.tuwien.ifs.dbrepo.service.ReplicaTopologyGuard;
 import at.ac.tuwien.ifs.dbrepo.utils.AuthUtil;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import at.ac.tuwien.ifs.dbrepo.core.replication.ReplicationPeers;
+import at.ac.tuwien.ifs.dbrepo.core.replication.ReplicationSites;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.security.Principal;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 @Slf4j
 @Service
 public class TableServiceImpl implements TableService {
 
+    @Value("${dbrepo.replication.allowedSites:}")
+    private String allowedSites;
+
+    @Autowired
+    private ReplicaTopologyGuard replicaTopology;
+
     private final RabbitConfig rabbitConfig;
     private final MetadataMapper metadataMapper;
     private final DataServiceGateway dataServiceGateway;
     private final DatabaseRepository databaseRepository;
-    private final ColumnDependencyRepository columnDependencyRepository;
-    private final ForeignKeyRepository foreignKeyRepository;
+    private final TableRepository tableRepository;
     private final SearchServiceGateway searchServiceGateway;
     private final DatabaseCacheRepository databaseCacheRepository;
+    private final TableCacheRepository tableCacheRepository;
+
+    @Autowired
+    private ReplicationService replicationService;
+
+    @Value("${dbrepo.baseUrl:http://localhost}")
+    private String baseUrl;
 
     @Autowired
     public TableServiceImpl(RabbitConfig rabbitConfig, MetadataMapper metadataMapper,
                             DataServiceGateway dataServiceGateway, DatabaseRepository databaseRepository,
-                            ColumnDependencyRepository columnDependencyRepository,
-                            ForeignKeyRepository foreignKeyRepository,
+                            TableRepository tableRepository,
                             SearchServiceGateway searchServiceGateway,
-                            DatabaseCacheRepository databaseCacheRepository) {
+                            DatabaseCacheRepository databaseCacheRepository, TableCacheRepository tableCacheRepository) {
         this.rabbitConfig = rabbitConfig;
         this.metadataMapper = metadataMapper;
         this.dataServiceGateway = dataServiceGateway;
         this.databaseRepository = databaseRepository;
-        this.columnDependencyRepository = columnDependencyRepository;
-        this.foreignKeyRepository = foreignKeyRepository;
+        this.tableRepository = tableRepository;
         this.searchServiceGateway = searchServiceGateway;
         this.databaseCacheRepository = databaseCacheRepository;
+        this.tableCacheRepository = tableCacheRepository;
     }
 
     @Override
@@ -93,10 +116,19 @@ public class TableServiceImpl implements TableService {
     }
 
     @Override
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public Table createTable(Database database, CreateTableDto data, Principal principal) throws DataServiceException,
             DataServiceConnectionException, TableNotFoundException, DatabaseNotFoundException,
             TableExistsException, SearchServiceException, SearchServiceConnectionException, MalformedException {
+        return createTable(database, data, principal, null);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Table createTable(Database database, CreateTableDto data, Principal principal, UUID creationId)
+            throws DataServiceException, DataServiceConnectionException, TableNotFoundException,
+            DatabaseNotFoundException, TableExistsException, SearchServiceException,
+            SearchServiceConnectionException, MalformedException {
         final Table table = Table.builder()
                 .isVersioned(true)
                 .name(data.getName())
@@ -108,10 +140,12 @@ public class TableServiceImpl implements TableService {
                 .ownedBy(AuthUtil.getUsername(principal))
                 .numRows(0L)
                 .dataLength(0L)
-                .isPublic(data.getIsPublic())
-                .isSchemaPublic(data.getIsSchemaPublic())
+                .isPublic(database.isReplicaPrivate() ? Boolean.FALSE : data.getIsPublic())
+                .isSchemaPublic(database.isReplicaPrivate() ? Boolean.FALSE : data.getIsSchemaPublic())
                 .identifiers(new LinkedList<>())
                 .columns(new LinkedList<>())
+                .replicaUrls(replicaTableLocations(database, data, creationId))
+                .creationLocation(data.getCreationLocation() == null ? baseUrl : data.getCreationLocation())
                 .build();
         try {
             /* set the ordinal position for the columns */
@@ -158,6 +192,16 @@ public class TableServiceImpl implements TableService {
                 throw new MalformedException("Failed to create table: some unique constraint(s) reference non-existing table columns");
             }
         }
+        if (creationId != null) {
+            replicaTopology.requireTableCreateAllowed(database.getId(), creationId, table.getInternalName());
+            final UUID localId = replicationService.reserveCreation("TABLE", database.getId(), data.getCreationLocation(),
+                    creationId, table.getInternalName(), data);
+            final Table existing = replicationService.findCreated(Table.class, localId);
+            if (existing != null) {
+                return existing;
+            }
+            table.setId(localId);
+        }
         database.getTables()
                 .add(table);
         /* create in data service */
@@ -181,57 +225,49 @@ public class TableServiceImpl implements TableService {
     }
 
     @Override
-    @Transactional
+    public void requireReplicatedTableAvailable(UUID databaseId, UUID sourceTableId, String internalName) {
+        replicaTopology.requireTableCreateAllowed(databaseId, sourceTableId, internalName);
+    }
+
+    private List<ReplicaTableLocation> replicaTableLocations(Database database, CreateTableDto data, UUID creationId) {
+        if (database.getReplicaUrls() == null) {
+            return new LinkedList<>();
+        }
+        return database.getReplicaUrls()
+                .stream()
+                .map(location -> ReplicaTableLocation.builder()
+                        .url(location.getUrl())
+                        .replicaTableId(location.getUrl().equals(data.getCreationLocation()) ? creationId : null)
+                        .build())
+                .collect(Collectors.toCollection(LinkedList::new));
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
     public void deleteTable(Table table) throws DataServiceException, DataServiceConnectionException,
             DatabaseNotFoundException, SearchServiceConnectionException, SearchServiceException {
-        /* remove metadata constraints that would otherwise keep the table columns alive */
-        final int foreignKeyReferences = foreignKeyRepository.deleteReferencesByTableId(table.getId());
-        final int foreignKeys = foreignKeyRepository.deleteByTableId(table.getId());
-        log.debug("Deleted {} foreign key references and {} foreign keys for table {}", foreignKeyReferences,
-                foreignKeys, table.getId());
-        removeForeignKeysFromGraph(table);
-        final String tableId = table.getId().toString();
-        final int concepts = columnDependencyRepository.deleteConceptsByTableId(tableId);
-        final int units = columnDependencyRepository.deleteUnitsByTableId(tableId);
-        final int enums = columnDependencyRepository.deleteEnumsByTableId(tableId);
-        final int sets = columnDependencyRepository.deleteSetsByTableId(tableId);
-        log.debug("Deleted {} concept(s), {} unit(s), {} enum(s) and {} set(s) for table {}", concepts, units,
-                enums, sets, table.getId());
-        /* delete at data service */
-        try {
-            dataServiceGateway.deleteTable(table.getDatabase().getId(), table.getId());
-        } catch (TableNotFoundException e) {
-            /* ignore */
+        // Keep the physical table, history and dependency graph for persisted queries and citations.
+        if (table.getArchivedAt() == null) {
+            table.setArchivedAt(Instant.now().truncatedTo(ChronoUnit.MICROS));
         }
-        /* update in metadata database */
-        table.getDatabase()
-                .getTables()
-                .remove(table);
         final Database database = databaseRepository.save(table.getDatabase());
-        /* update cache */
-        databaseCacheRepository.deleteById(table.getDatabase().getId());
-        /* update in search service */
-        searchServiceGateway.update(database);
-        log.info("Deleted table with id {}", table.getId());
-    }
-
-    private void removeForeignKeysFromGraph(Table table) {
-        if (table.getDatabase() == null || table.getDatabase().getTables() == null) {
-            return;
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    invalidateTableCache(table);
+                }
+            });
+        } else {
+            invalidateTableCache(table);
         }
-        table.getDatabase()
-                .getTables()
-                .stream()
-                .filter(t -> t.getConstraints() != null)
-                .filter(t -> t.getConstraints().getForeignKeys() != null)
-                .forEach(t -> t.getConstraints()
-                        .getForeignKeys()
-                        .removeIf(foreignKey -> referencesTable(foreignKey, table)));
+        searchServiceGateway.update(database);
+        log.info("Archived table with id {} at {}", table.getId(), table.getArchivedAt());
     }
 
-    private boolean referencesTable(ForeignKey foreignKey, Table table) {
-        return foreignKey.getTable() != null && table.getId().equals(foreignKey.getTable().getId())
-                || foreignKey.getReferencedTable() != null && table.getId().equals(foreignKey.getReferencedTable().getId());
+    private void invalidateTableCache(Table table) {
+        databaseCacheRepository.deleteById(table.getDatabase().getId());
+        tableCacheRepository.deleteById(table.getId());
     }
 
     @Transactional
@@ -332,6 +368,56 @@ public class TableServiceImpl implements TableService {
         /* update in open search service */
         searchServiceGateway.update(database);
         log.info("Updated statistics for the table and {} column(s)", table.getColumns().size());
+    }
+
+    @Override
+    @Transactional
+    public Table updateReplicationUrl(UUID databaseId, UUID tableId, TableUpdateReplicationUrlDto data) throws TableNotFoundException,
+            SearchServiceException, SearchServiceConnectionException, DatabaseNotFoundException,
+            MalformedException {
+        final Database database = replicaTopology.lock(databaseId);
+        final Table table = findById(database, tableId);
+        final String site;
+        try {
+            site = new ReplicationPeers(allowedSites).requireAllowedSite(data.getReplicaUrl());
+        } catch (IllegalArgumentException e) {
+            throw new MalformedException("Untrusted replica URL", e);
+        }
+        final Optional<ReplicaTableLocation> replicaLocation = table.getReplicaUrls()
+                .stream()
+                .filter(location -> location.getUrl().equals(site))
+                .findFirst();
+        final ReplicaTableLocation location;
+        if (replicaLocation.isPresent()) {
+            location = replicaLocation.get();
+            if (location.getReplicaTableId() != null && !location.getReplicaTableId().equals(data.getReplicaTableId())) {
+                throw new MalformedException("Cannot replace an established replica table identity");
+            }
+        } else {
+            if (!ReplicationSites.isReplica(database.getCreationLocation(), baseUrl)) {
+                throw new MalformedException("Replica site must be registered on the primary before mapping its identity");
+            }
+            location = ReplicaTableLocation.builder().url(site).build();
+            table.getReplicaUrls().add(location);
+        }
+        location.setReplicaTableId(data.getReplicaTableId());
+        databaseRepository.save(database);
+        databaseCacheRepository.deleteById(database.getId());
+        tableCacheRepository.deleteById(tableId);
+        searchServiceGateway.update(database);
+        log.info("Updated replica table id for table {}", tableId);
+        return table;
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public LocalTableIdDto findLocalTableIdByReplicaTableId(UUID replicaTableId) throws TableNotFoundException {
+        final Optional<Table> table = tableRepository.findByReplicaTableId(replicaTableId);
+        if (table.isEmpty()) {
+            log.error("Failed to find table with replica table id {}", replicaTableId);
+            throw new TableNotFoundException("Failed to find table with replica table id " + replicaTableId);
+        }
+        return new LocalTableIdDto(table.get().getId(), replicaTableId);
     }
 
 }

@@ -7,6 +7,7 @@ import at.ac.tuwien.ifs.dbrepo.core.exception.RemoteUnavailableException;
 import at.ac.tuwien.ifs.dbrepo.core.exception.TableNotFoundException;
 import at.ac.tuwien.ifs.dbrepo.gateway.DataServiceGateway;
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
@@ -17,8 +18,8 @@ import org.springframework.amqp.core.MessageProperties;
 import org.springframework.amqp.rabbit.connection.CachingConnectionFactory;
 import org.springframework.amqp.rabbit.connection.ConnectionFactory;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
-import org.springframework.amqp.rabbit.listener.SimpleMessageListenerContainer;
 import org.springframework.amqp.rabbit.listener.ConditionalRejectingErrorHandler;
+import org.springframework.amqp.rabbit.listener.SimpleMessageListenerContainer;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
@@ -63,9 +64,6 @@ public class RabbitConfig {
 
     @Value("${dbrepo.maxConcurrent}")
     private Integer maxConcurrent;
-
-    @Value("${dbrepo.requeueRejected}")
-    private Boolean requeueRejected;
 
     @Value("${dbrepo.connectionTimeout}")
     private Integer connectionTimeout;
@@ -118,19 +116,19 @@ public class RabbitConfig {
             if (properties.getReceivedRoutingKey() == null || !properties.getReceivedRoutingKey().contains(".")) {
                 throw new AmqpRejectAndDontRequeueException("Missing ingestion routing key");
             }
-            final String[] parts = properties.getReceivedRoutingKey().split("\\.");
+            final String[] parts = properties.getReceivedRoutingKey().split("\\.", -1);
             if (parts.length != 3 || !"dbrepo".equals(parts[0])) {
                 throw new AmqpRejectAndDontRequeueException("Invalid ingestion routing key");
             }
             final TupleDto payload;
             final UUID databaseId, tableId;
             try {
-                payload = TupleDto.builder().data(objectMapper.readValue(message.getBody(), typeRef)).build();
+                payload = TupleDto.builder().data(objectMapper.readerFor(typeRef).with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).readValue(message.getBody())).build();
                 if (payload.getData() == null) {
                     throw new IllegalArgumentException("Tuple must be a JSON object");
                 }
-                databaseId = UUID.fromString(parts[1]);
-                tableId = UUID.fromString(parts[2]);
+                databaseId = parseId(parts[1]);
+                tableId = parseId(parts[2]);
             } catch (IOException | IllegalArgumentException e) {
                 throw new AmqpRejectAndDontRequeueException("Malformed ingestion tuple or target");
             }
@@ -156,9 +154,18 @@ public class RabbitConfig {
         });
         container.setConcurrentConsumers(minConcurrent);
         container.setMaxConcurrentConsumers(maxConcurrent);
-        container.setDefaultRequeueRejected(requeueRejected);
+        container.setDefaultRequeueRejected(false);
+        container.setPrefetchCount(1);
         container.setReceiveTimeout(connectionTimeout);
         return container;
+    }
+
+    private UUID parseId(String value) {
+        final UUID id = UUID.fromString(value);
+        if (!id.toString().equalsIgnoreCase(value)) {
+            throw new IllegalArgumentException("Routing key must contain canonical UUIDs");
+        }
+        return id;
     }
 
     @Bean

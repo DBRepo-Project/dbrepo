@@ -69,8 +69,8 @@ public final class BlobHeapProbe extends BaseTest {
                 .credentialsProvider(StaticCredentialsProvider.create(AwsBasicCredentials.create("seaweedfsadmin", "seaweedfsadmin"))).build()) {
             final StorageService storage = new StorageServiceS3Impl(s3Config, s3);
             final var reads = new DataServiceSparkImpl(null, null);
-            final var service = new TableServiceMariaDbImpl(Mappers.getMapper(DataMapper.class), mapper, null, storage, null);
-            final var endpoint = new TableEndpoint(reads, service, mapper, null, null,
+            final var service = new TableServiceMariaDbImpl(Mappers.getMapper(DataMapper.class), mapper, null, storage, null, org.mockito.Mockito.mock(ReplicationService.class));
+            final var endpoint = new TableEndpoint(reads, service, mapper, null, null, null, null, null,
                     new EndpointValidator(), gateway, storage, null);
             final String first = cfg.getProperty("first"), second = cfg.getProperty("second");
             var data = new LinkedHashMap<String,Object>();
@@ -128,8 +128,8 @@ public final class BlobHeapProbe extends BaseTest {
                     @Override public void close() { closed.set(true); }
                 };
             });
-            final var failingService=new TableServiceMariaDbImpl(Mappers.getMapper(DataMapper.class),mapper,null,broken,null);
-            final var failingEndpoint=new TableEndpoint(reads,failingService,mapper,null,null,new EndpointValidator(),gateway,storage,null);
+            final var failingService=new TableServiceMariaDbImpl(Mappers.getMapper(DataMapper.class),mapper,null,broken,null,org.mockito.Mockito.mock(ReplicationService.class));
+            final var failingEndpoint=new TableEndpoint(reads,failingService,mapper,null,null,null,null,null,new EndpointValidator(),gateway,storage,null);
             try { failingEndpoint.insertRawTuple(DATABASE_3_ID,TABLE_8_ID,TupleDto.builder().data(Map.of("id",3,"raw",first)).build(),caller); throw new AssertionError("Interrupted BLOB accepted"); }
             catch (StorageUnavailableException expected) { check(closed.get()); }
             verifyRow(reads,length,cfg.getProperty("secondHash"),null);

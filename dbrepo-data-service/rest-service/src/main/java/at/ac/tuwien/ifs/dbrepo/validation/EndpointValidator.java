@@ -12,8 +12,10 @@ import at.ac.tuwien.ifs.dbrepo.core.entity.cache.Table;
 import at.ac.tuwien.ifs.dbrepo.core.exception.NotAllowedException;
 import at.ac.tuwien.ifs.dbrepo.core.exception.PaginationException;
 import at.ac.tuwien.ifs.dbrepo.core.exception.QueryMalformedException;
+import at.ac.tuwien.ifs.dbrepo.core.replication.ReplicationSites;
 import at.ac.tuwien.ifs.dbrepo.utils.AuthUtil;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
@@ -23,6 +25,9 @@ import java.util.List;
 @Slf4j
 @Component
 public class EndpointValidator {
+
+    @Value("${dbrepo.baseUrl}")
+    private String baseUrl;
 
     public void validateDataParams(Long page, Long size) throws PaginationException {
         log.trace("validate data params, page={}, size={}", page, size);
@@ -145,6 +150,17 @@ public class EndpointValidator {
                         a.getUsername().equals(AuthUtil.getUsername(principal)))) {
             log.error("No write access found for user {} to database: {}", AuthUtil.getUsername(principal), database.getInternalName());
             throw new NotAllowedException("No write access found");
+        }
+    }
+
+    public void validatePrimaryWriteLocation(Database database, Table table, Principal principal)
+            throws NotAllowedException {
+        if (table.getArchivedAt() != null) {
+            throw new NotAllowedException("Archived tables are read-only");
+        }
+        if (ReplicationSites.isReplica(database.getCreationLocation(), baseUrl)
+                || ReplicationSites.isReplica(table.getCreationLocation(), baseUrl)) {
+            throw new NotAllowedException("Write not allowed on secondary site");
         }
     }
 

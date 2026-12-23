@@ -12,6 +12,8 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -53,9 +55,25 @@ public class MetadataServiceImpl implements MetadataService {
             return optional.get();
         }
         log.trace("Cache miss on database: {}", id);
+        return refreshDatabase(id);
+    }
+
+    @Override
+    public Database refreshDatabase(UUID id) throws DatabaseNotFoundException, RemoteUnavailableException,
+            MetadataServiceException {
         final Database database = metadataServiceGateway.getDatabaseById(id);
         database.setExp(cacheConfig.getTtl());
         return databaseRepository.save(database);
+    }
+
+    @Override
+    public List<Database> getDatabases() throws DatabaseNotFoundException, RemoteUnavailableException,
+            MetadataServiceException {
+        final List<Database> databases = new ArrayList<>();
+        for (var database : metadataServiceGateway.getDatabases()) {
+            databases.add(getDatabase(database.getId()));
+        }
+        return databases;
     }
 
     @Override
@@ -110,6 +128,12 @@ public class MetadataServiceImpl implements MetadataService {
             return optional.get();
         }
         log.trace("Cache miss on table: {}", id);
+        return refreshTable(databaseId, id);
+    }
+
+    @Override
+    public Table refreshTable(UUID databaseId, UUID id) throws TableNotFoundException, RemoteUnavailableException,
+            MetadataServiceException {
         final Table table = metadataServiceGateway.getTableById(databaseId, id);
         if (!databaseId.equals(table.getDatabaseId())) {
             throw new TableNotFoundException("Failed to find table in database");

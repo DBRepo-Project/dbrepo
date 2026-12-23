@@ -30,6 +30,7 @@
     "account": "Account",
     "profile": "Profile",
     "dashboard": "Dashboard",
+    "replication": "Replication",
     "import": "Import Data",
     "delete": "Delete",
     "recommend": "Recommend",
@@ -53,6 +54,11 @@
   },
   "pages": {
     "identifier": {
+      "unavailable": {
+        "title": "Cited data permanently unavailable",
+        "detail": "The repository purged data required for this citation on {date}. You can still cite the record and access its metadata.",
+        "metadata": "Download citation metadata (JSON)"
+      },
       "title": "Identifier",
       "export": {
         "text": "Metadata Export"
@@ -660,6 +666,8 @@
       }
     },
     "database": {
+      "list-empty": "There are no databases visible to you.",
+      "list-error": "The database list could not be loaded.",
       "title": "Database",
       "image": {
         "title": "Preview Image",
@@ -695,7 +703,8 @@
         "public": "Visible",
         "data": "Data-only",
         "schema": "Schema-only",
-        "draft": "Hidden"
+        "draft": "Hidden",
+        "archived": "Archived"
       },
       "resource": {
         "data": {
@@ -760,6 +769,11 @@
             "label": "Engine",
             "hint": "Required"
           },
+          "replication": {
+            "label": "Replica URLs",
+            "hint": "Optional target site API URLs",
+            "placeholder": "https://site-b.example"
+          },
           "submit": {
             "text": "Create"
           },
@@ -813,6 +827,12 @@
             "submit": {
               "text": "Transfer"
             }
+          },
+          "replica": {
+            "title": "Replica visibility",
+            "hint": "Restrict this copy, its tables, views and future additions to authorized users at this site. This also disables its dashboard.",
+            "restrict": "Make this replica private",
+            "private": "This replica is private"
           },
           "visibility": {
             "title": "Visibility",
@@ -1041,6 +1061,10 @@
       }
     },
     "subset": {
+      "origin": {
+        "title": "Originally created on",
+        "unavailable": "Not available"
+      },
       "title": "Subset",
       "id": {
         "title": "ID"
@@ -1164,6 +1188,7 @@
       }
     },
     "search": {
+      "load-error": "The search failed. Please try again.",
       "types": {
         "database": "Database",
         "table": "Table",
@@ -1647,12 +1672,109 @@
       }
     }
   },
+  "replication": {
+    "transport": {
+      "title": "Replication connections",
+      "label": "Transport",
+      "save": "Save transport",
+      "saved": "Replication transport saved",
+      "confirm": "Change the transport for {site}? Subsequent attempts use the new transport. Messages already in flight cannot be recalled."
+    },
+    "title": "Replication",
+    "updated": "Updated {time}",
+    "forbidden": "Administrator access is required",
+    "error": "Replication operation failed",
+    "retryQueued": "Replication retry completed",
+    "health": {
+      "title": "Service health",
+      "help": "Current reachability and response time of the services involved in replication.",
+      "unknown": "UNKNOWN",
+      "unavailable": "Unavailable",
+      "noResponse": "No response"
+    },
+    "backlog": {
+      "title": "Replication backlog",
+      "help": "Summary of durable operations waiting for delivery, retrying, failed, or completed."
+    },
+    "sources": {
+      "replication": "Replication service",
+      "metadata": "Metadata service",
+      "data": "Data service",
+      "broker": "Message broker"
+    },
+    "columns": {
+      "source": "Source",
+      "total": "Total",
+      "pending": "Pending",
+      "failed": "Failed",
+      "succeeded": "Succeeded",
+      "nextAttempt": "Next attempt",
+      "operation": "Operation",
+      "target": "Target",
+      "status": "Status",
+      "attempts": "Attempts",
+      "path": "Path",
+      "method": "Method",
+      "table": "Table",
+      "database": "Database",
+      "origin": "Origin owner",
+      "localUser": "Local user"
+    },
+    "access": {
+      "title": "Replica access",
+      "help": "Assign the local owner of each incoming replica. Changing an owner also changes the default mapping for future replicas from the same origin identity.",
+      "empty": "No incoming replicas are registered on this site.",
+      "pendingCount": "{count} replicas need a local owner",
+      "legacy": "Origin identity unavailable",
+      "localUser": "Select local user",
+      "mapped": "Replica owner saved as {username}."
+    },
+    "add": {
+      "title": "Add replica",
+      "database": "Primary database",
+      "target": "Target site URL",
+      "empty": "No primary databases are available on this site.",
+      "invalidUrl": "Enter an HTTP or HTTPS site URL without credentials, a query, or a fragment.",
+      "sameSite": "The target must be a different site.",
+      "exists": "This target is already configured for the selected database.",
+      "queued": "Replica creation queued for {database} at {url}. Synchronisation is not yet complete."
+    },
+    "synchronisation": {
+      "title": "Synchronisation",
+      "help": "Manually replay a primary database or table to its configured replicas after an outage. Normal replication does not require this action.",
+      "empty": "No primary replicated databases are available on this site.",
+      "database": "Database",
+      "table": "Table",
+      "pageSize": "Page size",
+      "databaseResult": "Queued {jobs} synchronisation jobs for {tables} tables.",
+      "tableResult": "Queued {jobs} synchronisation jobs."
+    },
+    "outboxes": {
+      "title": "Outbox entries",
+      "help": "Inspect durable replication operations and retry entries that did not complete automatically.",
+      "selectDatabase": "Select a replicated database to inspect its data outbox.",
+      "cancelConfirm": "Cancel job {id} ({operation}) targeting {target}? Future retries will stop. Requests already sent and existing data are not undone. Dependent jobs must be cancelled separately.",
+      "cancelReason": "Cancelled by administrator from the replication page.",
+      "cancelled": "Job cancelled. Future retries are stopped."
+    },
+    "actions": {
+      "refresh": "Refresh",
+      "retry": "Retry entry",
+      "retryAll": "Retry pending entries",
+      "cancel": "Cancel job",
+      "synchroniseDatabase": "Synchronise database",
+      "synchroniseTable": "Synchronise table",
+      "assignAccess": "Assign owner",
+      "changeAccess": "Change owner"
+    }
+  },
   "validation": {
     "numeric_pair": "Set both size and d, or leave both empty to use the defaults.",
     "numeric_scale": "d must not exceed size.",
     "integer": "Enter a whole number.",
     "required": "Required field",
     "integer": "Greater or equal to zero",
+    "url": "Must be a valid URL",
     "max-length": "Maximum length is: ",
     "day": "Invalid day",
     "min": "Value too small",
@@ -1693,5 +1815,18 @@
     "image": {
       "size": "Image size is too large"
     }
+  },
+  "dataState": {
+    "loading": "Loading data…",
+    "empty": "This query returned no matching records.",
+    "failed": "The data could not be loaded.",
+    "missing": "This table or view is unavailable. Its catalog entry may refer to data that no longer exists.",
+    "countFailed": "The total number of records could not be loaded.",
+    "retry": "Try again",
+    "metadataFailed": "This resource could not be loaded. It may be unavailable or require access.",
+    "private": "These data are private. Sign in with an account that has access, or contact the database owner.",
+    "hiddenSchema": "This database does not publish its full schema. Your access determines which tables and views are listed.",
+    "noTables": "No tables are visible to you. Check the public views or sign in with an account that has access to private tables.",
+    "noViews": "No views are visible to you. Views may not exist or may require access."
   }
 }

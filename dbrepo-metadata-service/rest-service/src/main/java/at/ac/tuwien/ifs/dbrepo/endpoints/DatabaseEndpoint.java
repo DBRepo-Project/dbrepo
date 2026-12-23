@@ -2,12 +2,17 @@ package at.ac.tuwien.ifs.dbrepo.endpoints;
 
 import at.ac.tuwien.ifs.dbrepo.core.api.database.*;
 import at.ac.tuwien.ifs.dbrepo.core.api.grafana.CreateDashboardResponseDto;
+import at.ac.tuwien.ifs.dbrepo.core.api.replication.DatabaseNotificationDto;
+import at.ac.tuwien.ifs.dbrepo.core.api.replication.ReplicationAccessDto;
+import at.ac.tuwien.ifs.dbrepo.core.api.replication.ReplicationAccessMappingDto;
+import at.ac.tuwien.ifs.dbrepo.core.api.user.UserAttributesDto;
 import at.ac.tuwien.ifs.dbrepo.core.api.user.UserDto;
 import at.ac.tuwien.ifs.dbrepo.core.api.identifier.IdentifierStatusTypeDto;
 import at.ac.tuwien.ifs.dbrepo.core.entity.container.Container;
 import at.ac.tuwien.ifs.dbrepo.core.entity.database.Database;
 import at.ac.tuwien.ifs.dbrepo.core.exception.*;
 import at.ac.tuwien.ifs.dbrepo.core.mapper.MetadataMapper;
+import at.ac.tuwien.ifs.dbrepo.core.replication.ReplicationPeers;
 import at.ac.tuwien.ifs.dbrepo.core.storage.UploadMetadata;
 import at.ac.tuwien.ifs.dbrepo.service.*;
 import at.ac.tuwien.ifs.dbrepo.utils.AuthUtil;
@@ -24,6 +29,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
@@ -34,6 +40,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.nio.charset.StandardCharsets;
 import java.security.Principal;
 import java.util.List;
 import java.util.ArrayList;
@@ -53,17 +60,33 @@ public class DatabaseEndpoint extends RestEndpoint {
     private final DatabaseService databaseService;
     private final ContainerService containerService;
     private final DashboardService dashboardService;
+    private final ReplicationService replicationService;
+    private final ReplicationAccessService replicationAccessService;
+    private final ReplicationPeers replicationPeers;
+
+    @Value("${dbrepo.baseUrl:http://localhost}")
+    private String baseUrl;
+
+    @Value("${dbrepo.replication.username}")
+    private String replicationUsername;
+
+    @Value("${dbrepo.replication.password}")
+    private String replicationPassword;
 
     @Autowired
     public DatabaseEndpoint(UserService userService, MetadataMapper metadataMapper, StorageService storageService,
                             DatabaseService databaseService, ContainerService containerService,
-                            DashboardService dashboardService) {
+                            DashboardService dashboardService, ReplicationService replicationService,
+                            ReplicationAccessService replicationAccessService, ReplicationPeers replicationPeers) {
         this.userService = userService;
         this.metadataMapper = metadataMapper;
         this.storageService = storageService;
         this.databaseService = databaseService;
         this.containerService = containerService;
         this.dashboardService = dashboardService;
+        this.replicationService = replicationService;
+        this.replicationAccessService = replicationAccessService;
+        this.replicationPeers = replicationPeers;
     }
 
     @RequestMapping(method = {RequestMethod.GET, RequestMethod.HEAD})
@@ -132,7 +155,7 @@ public class DatabaseEndpoint extends RestEndpoint {
         final List<DatabaseDto> result = new ArrayList<>();
         for (UUID id : new LinkedHashSet<>(ids)) {
             try {
-                result.add(findById(id, principal).getBody());
+                result.add(findById(id, principal, false).getBody());
             } catch (DatabaseNotFoundException | NotAllowedException ignored) {
                 // Use the same authorization as a single read without revealing excluded databases.
             }
@@ -192,6 +215,17 @@ public class DatabaseEndpoint extends RestEndpoint {
             ContainerNotFoundException, SearchServiceException, SearchServiceConnectionException,
             ContainerQuotaException, DashboardServiceException, DashboardServiceConnectionException, NotAllowedException {
         log.debug("endpoint create database, data.name={}", data.getName());
+        if (data.getCreationLocation() != null) {
+            throw new NotAllowedException("Only replication requests may specify a creation location");
+        }
+        if (data.getReplicaUrls() != null) {
+            try {
+                data.setReplicaUrls(data.getReplicaUrls().stream()
+                        .map(replicationPeers::requireAllowedSite).distinct().toList());
+            } catch (IllegalArgumentException e) {
+                throw new NotAllowedException(e.getMessage());
+            }
+        }
         final Container container = containerService.find(data.getCid());
         if (container.getQuota() != null && container.getDatabases().size() + 1 > container.getQuota()) {
             log.error("Failed to create database: quota of {} exceeded", container.getQuota());
@@ -203,8 +237,86 @@ public class DatabaseEndpoint extends RestEndpoint {
         /* find in dashboard service */
         final CreateDashboardResponseDto dashboard = dashboardService.create(database);
         database.setDashboardUid(dashboard.getUid());
+        if (replicationService != null && data.getCreationLocation() == null && hasReplicaUrls(data)) {
+            replicationService.replicateDatabase(data, database.getId(), owner);
+        }
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(filterBrief(metadataMapper.databaseToDatabaseBriefDto(database), principal));
+    }
+
+    @PostMapping("/replicate")
+    @Transactional(rollbackFor = Exception.class)
+    @PreAuthorize("hasAnyAuthority('system', 'replication')")
+    @Observed(name = "dbrepo_database_replicate")
+    @Operation(summary = "Replicate database creation",
+            description = "Creates a database from a replication notification.",
+            security = {@SecurityRequirement(name = "basicAuth")},
+            hidden = true)
+    @ApiResponses(value = {
+            @ApiResponse(responseCode = "200",
+                    description = "Replicated database already exists",
+                    content = {@Content(
+                            mediaType = "application/json",
+                            schema = @Schema(implementation = DatabaseBriefDto.class))}),
+            @ApiResponse(responseCode = "201",
+                    description = "Replicated database successfully",
+                    content = {@Content(
+                            mediaType = "application/json",
+                            schema = @Schema(implementation = DatabaseBriefDto.class))}),
+            @ApiResponse(responseCode = "400",
+                    description = "Replication database payload is malformed",
+                    content = {@Content}),
+            @ApiResponse(responseCode = "404",
+                    description = "Container or database could not be found",
+                    content = {@Content}),
+            @ApiResponse(responseCode = "423",
+                    description = "Container database quota exceeded",
+                    content = {@Content}),
+            @ApiResponse(responseCode = "502",
+                    description = "Connection to downstream service failed",
+                    content = {@Content}),
+            @ApiResponse(responseCode = "503",
+                    description = "Downstream service returned an error",
+                    content = {@Content})
+    })
+    public ResponseEntity<DatabaseBriefDto> replicate(@Valid @RequestBody DatabaseNotificationDto notification)
+            throws DataServiceException, DataServiceConnectionException, DatabaseNotFoundException,
+            ContainerNotFoundException, SearchServiceException, SearchServiceConnectionException,
+            ContainerQuotaException, DashboardServiceException, DashboardServiceConnectionException,
+            MalformedException {
+        if (notification == null || notification.getCreateDatabaseDto() == null) {
+            throw new MalformedException("Replication database payload is missing");
+        }
+        if (notification.getCreationId() == null) {
+            throw new MalformedException("Replication database creation id is missing");
+        }
+        final Database existing = findExistingReplicatedDatabase(notification.getCreationId());
+        if (existing != null) {
+            return ResponseEntity.status(HttpStatus.OK)
+                    .body(metadataMapper.databaseToDatabaseBriefDto(existing));
+        }
+        final CreateDatabaseDto data = notification.getCreateDatabaseDto();
+        replaceLocalReplicaUrlWithCreationLocation(data);
+        final Container container = containerService.find(data.getCid());
+        if (container.getQuota() != null && container.getDatabases().size() + 1 > container.getQuota()) {
+            log.error("Failed to replicate database: quota of {} exceeded", container.getQuota());
+            throw new ContainerQuotaException("Failed to replicate database: quota of " + container.getQuota() + " exceeded");
+        }
+        Database database = databaseService.create(container, data, replicationUser(), notification.getCreationId());
+        final CreateDashboardResponseDto dashboard = dashboardService.create(database);
+        database.setDashboardUid(dashboard.getUid());
+        database = replicationAccessService.initialize(database, notification.getOwner());
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(metadataMapper.databaseToDatabaseBriefDto(database));
+    }
+
+    private Database findExistingReplicatedDatabase(UUID creationId) {
+        try {
+            final LocalDatabaseIdDto localId = databaseService.findLocalDatabaseIdByReplicaDatabaseId(creationId);
+            return databaseService.findById(localId.getLocalDatabaseId());
+        } catch (DatabaseNotFoundException e) {
+            return null;
+        }
     }
 
     @PutMapping("/{databaseId}/metadata/table")
@@ -290,6 +402,32 @@ public class DatabaseEndpoint extends RestEndpoint {
                         databaseService.updateViewMetadata(database))), principal));
     }
 
+    @PutMapping("/{databaseId}/replica/privacy")
+    @Transactional(rollbackFor = Exception.class)
+    @PreAuthorize("hasAnyAuthority('modify-database-visibility', 'system')")
+    @Operation(summary = "Make a local replica and its present and future tables and views private")
+    @ApiResponses({
+            @ApiResponse(responseCode = "204", description = "Local replica is private", content = @Content),
+            @ApiResponse(responseCode = "403", description = "Caller cannot restrict this database", content = @Content),
+            @ApiResponse(responseCode = "404", description = "Database does not exist", content = @Content),
+            @ApiResponse(responseCode = "502", description = "Search or dashboard service is unreachable", content = @Content),
+            @ApiResponse(responseCode = "503", description = "Search or dashboard update failed", content = @Content)
+    })
+    public ResponseEntity<Void> restrictReplica(@PathVariable UUID databaseId, Principal principal)
+            throws DatabaseNotFoundException, NotAllowedException, SearchServiceException,
+            SearchServiceConnectionException, DashboardServiceException, DashboardServiceConnectionException {
+        final Database database = databaseService.findForUpdateById(databaseId);
+        if (!isReplica(database) || (!AuthUtil.isSystem(principal)
+                && !database.getOwnedBy().equals(AuthUtil.getUsername(principal)))) {
+            throw new NotAllowedException("Only a local owner or system administrator can restrict a replica");
+        }
+        databaseService.restrictReplica(database);
+        if (database.getDashboardUid() != null) {
+            dashboardService.update(database);
+        }
+        return ResponseEntity.noContent().build();
+    }
+
     @PutMapping("/{databaseId}/visibility")
     @Transactional(rollbackFor = {DashboardServiceException.class, DashboardServiceConnectionException.class})
     @PreAuthorize("hasAuthority('modify-database-visibility')")
@@ -326,6 +464,7 @@ public class DatabaseEndpoint extends RestEndpoint {
             DashboardServiceConnectionException {
         log.debug("endpoint modify database visibility, databaseId={}, data={}", databaseId, data);
         final Database database = databaseService.findForUpdateById(databaseId);
+        validatePrimaryWriteLocation(database);
         if (!database.getOwnedBy().equals(AuthUtil.getUsername(principal))) {
             log.error("Failed to modify database visibility: not owner");
             throw new NotAllowedException("Failed to modify database visibility: not owner");
@@ -376,6 +515,7 @@ public class DatabaseEndpoint extends RestEndpoint {
             SearchServiceConnectionException, DashboardServiceException, DashboardServiceConnectionException, UserNotFoundException, AccessNotFoundException {
         log.debug("endpoint transfer database, databaseId={}, transferDto.username={}", databaseId, data.getUsername());
         final Database database = databaseService.findForUpdateById(databaseId);
+        validatePrimaryWriteLocation(database);
         if (!database.getOwnedBy().equals(AuthUtil.getUsername(principal))) {
             log.error("Failed to transfer database: not owner");
             throw new NotAllowedException("Failed to transfer database: not owner");
@@ -427,6 +567,7 @@ public class DatabaseEndpoint extends RestEndpoint {
             StorageUnavailableException, StorageNotFoundException {
         log.debug("endpoint modify database image, databaseId={}, data.key={}", databaseId, data.getKey());
         final Database database = databaseService.findForUpdateById(databaseId);
+        validatePrimaryWriteLocation(database);
         if (!database.getOwnedBy().equals(AuthUtil.getUsername(principal))) {
             log.error("Failed to update database image: not owner");
             throw new NotAllowedException("Failed to update database image: not owner");
@@ -498,11 +639,13 @@ public class DatabaseEndpoint extends RestEndpoint {
                     content = {@Content})
     })
     public ResponseEntity<DatabaseDto> findById(@NotNull @PathVariable("databaseId") UUID databaseId,
-                                                Principal principal) throws DatabaseNotFoundException,
+                                                Principal principal,
+                                                @RequestParam(name = "include_archived", defaultValue = "false") boolean includeArchived) throws DatabaseNotFoundException,
             NotAllowedException {
         log.debug("endpoint find database, databaseId={}", databaseId);
         final Database database = filterDatabase(databaseService.findById(databaseId), principal);
-        final DatabaseDto dto = metadataMapper.databaseToDatabaseDto(database);
+        final DatabaseDto dto = includeArchived ? metadataMapper.databaseToDatabaseDto(database)
+                : metadataMapper.databaseToActiveDatabaseDto(database);
         if (!AuthUtil.isSystem(principal)) {
             final var columns = visibleColumns(database.getTables());
             dto.getTables().forEach(table -> filterTableMetadata(table, columns, principal));
@@ -523,6 +666,152 @@ public class DatabaseEndpoint extends RestEndpoint {
         return ResponseEntity.status(HttpStatus.OK)
                 .headers(headers)
                 .body(dto);
+    }
+
+    @PutMapping("/{databaseId}/replication-url")
+    @Transactional
+    @PreAuthorize("hasAnyAuthority('system', 'replication')")
+    @Observed(name = "dbrepo_database_replication_url_update")
+    @Operation(summary = "Update database replication URL",
+            description = "Updates a database replica URL with the remote database id.",
+            security = {@SecurityRequirement(name = "basicAuth")},
+            hidden = true)
+    @ApiResponses(value = {
+            @ApiResponse(responseCode = "202",
+                    description = "Updated database replication URL successfully",
+                    content = {@Content(
+                            mediaType = "application/json",
+                            schema = @Schema(implementation = DatabaseBriefDto.class))}),
+            @ApiResponse(responseCode = "400",
+                    description = "Replication URL update payload is malformed",
+                    content = {@Content}),
+            @ApiResponse(responseCode = "404",
+                    description = "Database could not be found",
+                    content = {@Content}),
+            @ApiResponse(responseCode = "502",
+                    description = "Connection to search service failed",
+                    content = {@Content}),
+            @ApiResponse(responseCode = "503",
+                    description = "Search service returned an error",
+                    content = {@Content})
+    })
+    public ResponseEntity<DatabaseBriefDto> updateReplicationUrl(@NotNull @PathVariable("databaseId") UUID databaseId,
+                                                                 @Valid @RequestBody DatabaseUpdateReplicationUrlDto data)
+            throws DatabaseNotFoundException, SearchServiceException, SearchServiceConnectionException,
+            MalformedException {
+        log.debug("endpoint update database replication URL, databaseId={}, replicaUrl={}", databaseId,
+                data.getReplicaUrl());
+        final Database database = databaseService.updateReplicationUrl(databaseId, data);
+        return ResponseEntity.accepted()
+                .body(metadataMapper.databaseToDatabaseBriefDto(database));
+    }
+
+    @GetMapping("/replica/{replicaDatabaseId}/local-id")
+    @Transactional(readOnly = true)
+    @PreAuthorize("hasAnyAuthority('system', 'replication')")
+    @Observed(name = "dbrepo_database_replica_to_local_id")
+    @Operation(summary = "Find local database id by replica database id",
+            security = {@SecurityRequirement(name = "basicAuth")},
+            hidden = true)
+    @ApiResponses(value = {
+            @ApiResponse(responseCode = "200",
+                    description = "Local database id found",
+                    content = {@Content(
+                            mediaType = "application/json",
+                            schema = @Schema(implementation = LocalDatabaseIdDto.class))}),
+            @ApiResponse(responseCode = "404",
+                    description = "Database with replica database id could not be found",
+                    content = {@Content})
+    })
+    public ResponseEntity<LocalDatabaseIdDto> findLocalDatabaseIdByReplicaDatabaseId(
+            @NotNull @PathVariable("replicaDatabaseId") UUID replicaDatabaseId) throws DatabaseNotFoundException {
+        log.debug("endpoint find local database id by replica database id, replicaDatabaseId={}", replicaDatabaseId);
+        return ResponseEntity.ok(databaseService.findLocalDatabaseIdByReplicaDatabaseId(replicaDatabaseId));
+    }
+
+    @GetMapping("/replication-access")
+    @Transactional(readOnly = true)
+    @PreAuthorize("hasAuthority('system')")
+    @Operation(summary = "List target replica user access",
+            security = {@SecurityRequirement(name = "bearerAuth")})
+    public ResponseEntity<List<ReplicationAccessDto>> findReplicationAccess() {
+        return ResponseEntity.ok(replicationAccessService.findAll());
+    }
+
+    @GetMapping("/replication-access/pending")
+    @Transactional(readOnly = true)
+    @PreAuthorize("hasAuthority('system')")
+    @Operation(summary = "List target replicas with pending user access",
+            security = {@SecurityRequirement(name = "bearerAuth")})
+    public ResponseEntity<List<ReplicationAccessDto>> findPendingReplicationAccess() {
+        return ResponseEntity.ok(replicationAccessService.findPending());
+    }
+
+    @PostMapping("/{databaseId}/replication-access/reconcile")
+    @PreAuthorize("hasAuthority('system')")
+    @Operation(summary = "Reconcile replica read-only access",
+            description = "Revoke legacy local write privileges without changing owner mappings.")
+    @ApiResponses(value = {
+            @ApiResponse(responseCode = "204", description = "Reconciled replica access"),
+            @ApiResponse(responseCode = "403", description = "Replica access reconciliation is not allowed", content = {@Content}),
+            @ApiResponse(responseCode = "404", description = "Database not found", content = {@Content}),
+            @ApiResponse(responseCode = "502", description = "Connection to data or search service failed", content = {@Content}),
+            @ApiResponse(responseCode = "503", description = "Data or search service returned an error", content = {@Content})
+    })
+    public ResponseEntity<Void> reconcileReplicationAccess(@PathVariable UUID databaseId) throws NotAllowedException,
+            DataServiceException, DataServiceConnectionException, DatabaseNotFoundException, SearchServiceException,
+            SearchServiceConnectionException {
+        replicationAccessService.reconcile(databaseId);
+        return ResponseEntity.noContent().build();
+    }
+
+    @PutMapping("/{databaseId}/replication-access")
+    @Transactional(rollbackFor = Exception.class)
+    @PreAuthorize("hasAuthority('system')")
+    @Operation(summary = "Map a target replica owner to a local user",
+            security = {@SecurityRequirement(name = "bearerAuth")})
+    @ApiResponses(value = {
+            @ApiResponse(responseCode = "202", description = "Mapped replica owner"),
+            @ApiResponse(responseCode = "403", description = "Replica owner mapping is not allowed", content = {@Content}),
+            @ApiResponse(responseCode = "404", description = "Database or local user not found", content = {@Content}),
+            @ApiResponse(responseCode = "502", description = "Connection to data or search service failed", content = {@Content}),
+            @ApiResponse(responseCode = "503", description = "Data or search service returned an error", content = {@Content})
+    })
+    public ResponseEntity<ReplicationAccessDto> mapReplicationAccess(
+            @NotNull @PathVariable("databaseId") UUID databaseId,
+            @Valid @RequestBody ReplicationAccessMappingDto data) throws DatabaseNotFoundException,
+            UserNotFoundException, NotAllowedException, DataServiceException, DataServiceConnectionException,
+            SearchServiceException, SearchServiceConnectionException {
+        return ResponseEntity.accepted()
+                .body(replicationAccessService.map(databaseService.findById(databaseId), data.getLocalUsername()));
+    }
+
+    private boolean hasReplicaUrls(CreateDatabaseDto data) {
+        return data.getReplicaUrls() != null && !data.getReplicaUrls().isEmpty();
+    }
+
+    private void replaceLocalReplicaUrlWithCreationLocation(CreateDatabaseDto data) {
+        if (data.getReplicaUrls() == null || data.getCreationLocation() == null) {
+            return;
+        }
+        data.setReplicaUrls(data.getReplicaUrls()
+                .stream()
+                .map(replicaUrl -> replicaUrl.equals(baseUrl) ? data.getCreationLocation() : replicaUrl)
+                .toList());
+    }
+
+    private UserDto replicationUser() {
+        return UserDto.builder()
+                .id(UUID.nameUUIDFromBytes(("dbrepo-replication:" + replicationUsername)
+                        .getBytes(StandardCharsets.UTF_8)))
+                .username(replicationUsername)
+                .password(replicationPassword)
+                .attributes(UserAttributesDto.builder()
+                        .mariadbPassword(replicationPassword)
+                        .theme("light")
+                        .language("en")
+                        .build())
+                .build();
     }
 
 }

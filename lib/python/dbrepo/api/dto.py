@@ -3,9 +3,10 @@ from __future__ import annotations
 import datetime
 from dataclasses import field
 from enum import Enum
-from typing import List, Optional, Annotated
+from typing import Dict, List, Optional, Annotated, Literal
 
-from pydantic import BaseModel, PlainSerializer, model_validator, field_validator
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, PlainSerializer, model_validator, field_validator
+from pydantic.alias_generators import to_camel
 
 Timestamp = Annotated[
     datetime.datetime, PlainSerializer(lambda v: v.strftime('%Y-%m-%dT%H:%M:%S.%f')[:-3] + 'Z', return_type=str)
@@ -40,11 +41,264 @@ class CreateDatabase(BaseModel):
     container_id: str
     is_public: bool
     is_schema_public: bool
+    replica_urls: Optional[List[str]] = None
+
+
+class UpdateDatabaseReplicationUrl(BaseModel):
+    replica_url: str
+    replica_database_id: str
+
+
+class UpdateTableReplicationUrl(BaseModel):
+    replica_url: str
+    replica_table_id: str
+
+
+class LocalDatabaseId(BaseModel):
+    local_database_id: str
+    replica_database_id: str
+
+    @model_validator(mode="before")
+    @classmethod
+    def normalize_fields(cls, data):
+        if isinstance(data, dict):
+            if "localDatabaseId" in data and "local_database_id" not in data:
+                data["local_database_id"] = data["localDatabaseId"]
+            if "replicaDatabaseId" in data and "replica_database_id" not in data:
+                data["replica_database_id"] = data["replicaDatabaseId"]
+        return data
+
+
+class LocalTableId(BaseModel):
+    local_table_id: str
+    replica_table_id: str
+
+    @model_validator(mode="before")
+    @classmethod
+    def normalize_fields(cls, data):
+        if isinstance(data, dict):
+            if "localTableId" in data and "local_table_id" not in data:
+                data["local_table_id"] = data["localTableId"]
+            if "replicaTableId" in data and "replica_table_id" not in data:
+                data["replica_table_id"] = data["replicaTableId"]
+        return data
 
 
 class UpdateView(BaseModel):
     is_public: bool
     is_schema_public: bool
+
+
+class AddDatabaseReplica(BaseModel):
+    replica_url: str
+
+
+class ReplicationQueued(BaseModel):
+    status: Literal["queued"]
+
+
+class QueuedDataSynchronisation(ReplicationQueued):
+    jobs: List[str]
+
+
+class QueuedDatabaseSynchronisation(QueuedDataSynchronisation):
+    tables: int
+
+
+class DataSynchronisationResult(BaseModel):
+    """Result returned by older sites that complete synchronisation inline."""
+    status: str
+    pages: int
+    tuples: int
+    replica_writes: int = Field(validation_alias=AliasChoices("replica_writes", "replicaWrites"))
+
+
+class DatabaseSynchronisationResult(DataSynchronisationResult):
+    tables: int
+
+
+class _ReplicationResponse(BaseModel):
+    """Replication services use camelCase on the wire."""
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+
+class ReplicationOutboxEntry(_ReplicationResponse):
+    id: str
+    operation_type: str
+    status: str
+    target_site_url: str
+    http_method: str
+    local_database_id: Optional[str] = None
+    local_table_id: Optional[str] = None
+    remote_database_id: Optional[str] = None
+    remote_table_id: Optional[str] = None
+    payload_json: str
+    dependencies: Optional[List[str]] = None
+    attempts: int
+    last_error: Optional[str] = None
+    created_at: Optional[datetime.datetime] = None
+    updated_at: Optional[datetime.datetime] = None
+    next_attempt_at: Optional[datetime.datetime] = None
+    cancelled_at: Optional[datetime.datetime] = None
+    cancelled_by: Optional[str] = None
+    cancellation_reason: Optional[str] = None
+
+
+class ReplicationCancellation(BaseModel):
+    reason: str = Field(min_length=1, max_length=2000)
+
+
+class ReplicationTransportSelection(BaseModel):
+    site: str
+    transport: Literal["REST", "RABBITMQ"]
+
+
+class ReplicationTransportRoute(_ReplicationResponse):
+    database_id: str
+    site: str
+    transport: str
+    remote_database_id: Optional[str] = None
+
+
+class ReplicationTransports(_ReplicationResponse):
+    sites: List[str]
+    rabbitmq_sites: List[str]
+    routes: List[ReplicationTransportRoute]
+
+
+class ReplicationOwner(BaseModel):
+    site_url: str
+    issuer: str
+    subject: str
+    username: str
+
+
+class ReplicationAccess(BaseModel):
+    database_id: str
+    database_name: str
+    creation_location: Optional[str] = None
+    origin_owner: Optional[ReplicationOwner] = None
+    status: str
+    local_username: Optional[str] = None
+
+
+class ReplicationAccessMapping(BaseModel):
+    local_username: str
+
+
+class ReplicationJournalEvent(BaseModel):
+    method: str
+    payload: dict
+
+
+class ReplicationJournal(_ReplicationResponse):
+    through: int
+    legacy_through: int
+    next_after: int
+    events: List[ReplicationJournalEvent]
+
+
+class ReplicationServiceHealth(BaseModel):
+    name: Optional[str] = None
+    status: str
+    http_status: Optional[int] = None
+    duration_ms: Optional[int] = None
+    error: Optional[str] = None
+
+
+class ReplicationHealth(BaseModel):
+    status: str
+    metadata_service: ReplicationServiceHealth
+    data_service: ReplicationServiceHealth
+    replication_service: ReplicationServiceHealth
+    broker: Optional[ReplicationServiceHealth] = None
+
+
+class ReplicationOutboxSummary(BaseModel):
+    total: int
+    pending: int
+    failed: int
+    succeeded: int
+    oldest_pending_at: Optional[datetime.datetime] = None
+    next_attempt_at: Optional[datetime.datetime] = None
+    available: Optional[bool] = None
+    error: Optional[str] = None
+
+
+class ReplicationOutboxStatus(BaseModel):
+    replication_service: ReplicationOutboxSummary
+    metadata_service: ReplicationOutboxSummary
+    data_service: ReplicationOutboxSummary
+
+
+class ReplicationStatus(BaseModel):
+    health: ReplicationHealth
+    outbox: ReplicationOutboxSummary
+    outboxes: Optional[ReplicationOutboxStatus] = None
+
+
+class MetadataReplicationOutboxEntry(BaseModel):
+    id: str
+    notification_type: str
+    status: str
+    http_method: str
+    path: str
+    aggregate_id: Optional[str] = None
+    payload: str
+    attempts: int
+    last_error: Optional[str] = None
+    created: Optional[datetime.datetime] = None
+    last_modified: Optional[datetime.datetime] = None
+    next_attempt_at: Optional[datetime.datetime] = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def normalize_fields(cls, data):
+        if isinstance(data, dict):
+            field_map = {
+                "notificationType": "notification_type",
+                "httpMethod": "http_method",
+                "aggregateId": "aggregate_id",
+                "lastError": "last_error",
+                "lastModified": "last_modified",
+                "nextAttemptAt": "next_attempt_at",
+            }
+            for source, target in field_map.items():
+                if source in data and target not in data:
+                    data[target] = data[source]
+        return data
+
+
+class DataReplicationOutboxEntry(BaseModel):
+    id: str
+    database_id: str
+    table_id: str
+    http_method: str
+    payload_json: str
+    status: str
+    attempts: int
+    last_error: Optional[str] = None
+    created: Optional[datetime.datetime] = None
+    last_modified: Optional[datetime.datetime] = None
+    next_attempt_at: Optional[datetime.datetime] = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def normalize_fields(cls, data):
+        if isinstance(data, dict):
+            field_map = {
+                "databaseId": "database_id",
+                "tableId": "table_id",
+                "httpMethod": "http_method",
+                "payloadJson": "payload_json",
+                "lastError": "last_error",
+                "lastModified": "last_modified",
+                "nextAttemptAt": "next_attempt_at",
+            }
+            for source, target in field_map.items():
+                if source in data and target not in data:
+                    data[target] = data[source]
+        return data
 
 
 class CreateContainer(BaseModel):
@@ -116,6 +370,7 @@ class ColumnBrief(BaseModel):
 
 class TableBrief(BaseModel):
     id: str
+    archived_at: Optional[str] = None
     database_id: str
     name: str
     description: Optional[str] = None
@@ -703,6 +958,7 @@ class IdentifierBrief(BaseModel):
 
 
 class View(BaseModel):
+    archived_at: Optional[str] = None
     id: str
     name: str
     query: str
@@ -715,6 +971,7 @@ class View(BaseModel):
     initial_view: bool
     columns: List[ViewColumn]
     identifiers: List[Identifier] = field(default_factory=list)
+    creation_location: Optional[str] = None
 
 
 class CreateView(BaseModel):
@@ -731,6 +988,7 @@ class History(BaseModel):
 
 
 class ViewBrief(BaseModel):
+    archived_at: Optional[str] = None
     id: str
     database_id: str
     name: str
@@ -1083,6 +1341,8 @@ class Query(BaseModel):
     query_normalized: str
     result_number: Optional[int] = None
     identifiers: List[IdentifierBrief] = field(default_factory=list)
+    creation_location: Optional[str] = None
+    replication_revision: Optional[int] = None
 
     @field_validator("identifiers", mode="before")
     @classmethod
@@ -1215,6 +1475,7 @@ class ViewColumn(BaseModel):
 
 class Table(BaseModel):
     id: str
+    archived_at: Optional[str] = None
     database_id: str
     name: str
     owner: UserBrief
@@ -1233,6 +1494,8 @@ class Table(BaseModel):
     data_length: Optional[int] = None
     max_data_length: Optional[int] = None
     avg_row_length: Optional[int] = None
+    replica_urls: Optional[Dict[str, Optional[str]]] = None
+    creation_location: Optional[str] = None
 
 
 class DatabaseBrief(BaseModel):
@@ -1246,6 +1509,8 @@ class DatabaseBrief(BaseModel):
     identifiers: Optional[List[IdentifierBrief]] = field(default_factory=list)
     preview_image: Optional[str] = None
     description: Optional[str] = None
+    replica_urls: Optional[Dict[str, Optional[str]]] = None
+    creation_location: Optional[str] = None
 
 
 class Database(BaseModel):
@@ -1268,6 +1533,9 @@ class Database(BaseModel):
     description: Optional[str] = None
     dashboard_uid: Optional[str] = None
     exchange_name: Optional[str] = None
+    replica_urls: Optional[Dict[str, Optional[str]]] = None
+    creation_location: Optional[str] = None
+    replica_private: Optional[bool] = None
 
 
 class Unique(BaseModel):

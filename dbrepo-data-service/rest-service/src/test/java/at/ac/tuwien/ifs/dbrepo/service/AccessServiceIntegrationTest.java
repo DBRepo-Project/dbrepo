@@ -5,6 +5,7 @@ import at.ac.tuwien.ifs.dbrepo.config.RedisContainerConfig;
 import at.ac.tuwien.ifs.dbrepo.core.api.database.AccessTypeDto;
 import at.ac.tuwien.ifs.dbrepo.core.exception.DatabaseMalformedException;
 import at.ac.tuwien.ifs.dbrepo.core.test.BaseTest;
+import at.ac.tuwien.ifs.dbrepo.gateway.MetadataServiceGateway;
 import at.ac.tuwien.ifs.dbrepo.utils.MariaDbUtil;
 import at.ac.tuwien.ifs.dbrepo.core.entity.cache.Database;
 import at.ac.tuwien.ifs.dbrepo.service.impl.AccessServiceMariaDbImpl;
@@ -32,6 +33,7 @@ import java.util.Set;
 
 import static org.hamcrest.Matchers.containsInAnyOrder;
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.when;
 
 @Slf4j
 @SpringBootTest
@@ -44,6 +46,9 @@ public class AccessServiceIntegrationTest extends BaseTest {
 
     @MockitoBean
     private DataService dataService;
+
+    @MockitoBean
+    private MetadataServiceGateway metadataServiceGateway;
 
     @Autowired
     private at.ac.tuwien.ifs.dbrepo.mapper.MariaDbMapper mariaDbMapper;
@@ -58,9 +63,28 @@ public class AccessServiceIntegrationTest extends BaseTest {
     private static RedisContainerConfig.CustomRedisContainer redisContainer = RedisContainerConfig.getContainer();
 
     @BeforeEach
-    public void beforeEach() throws SQLException {
+    public void beforeEach() throws Exception {
         MariaDbUtil.dropDatabase(CONTAINER_1_CACHE, DATABASE_1_INTERNAL_NAME);
         MariaDbUtil.createInitDatabase(DATABASE_1_CACHE);
+        when(metadataServiceGateway.getDatabaseById(DATABASE_1_ID)).thenReturn(DATABASE_1_CACHE);
+    }
+
+    @Test
+    void repeatedSynchronizationCreatesTheAccountAndAppliesCurrentPrivileges() throws Exception {
+        try (Connection admin = adminConnection(); Statement statement = admin.createStatement()) {
+            statement.execute("DROP USER IF EXISTS '" + USER_5_USERNAME + "'@'%'");
+        }
+        for (AccessTypeDto type : new AccessTypeDto[]{AccessTypeDto.WRITE_ALL, AccessTypeDto.WRITE_ALL, AccessTypeDto.READ}) {
+            accessService.create(DATABASE_1_CACHE, USER_5_CACHE, type);
+            accessService.update(DATABASE_1_CACHE, USER_5_CACHE, type);
+            final Set<String> privileges = MariaDbUtil.getPrivileges(DATABASE_1_CACHE, USER_5_USERNAME);
+            assertTrue(privileges.contains("SELECT"));
+            assertEquals(type != AccessTypeDto.READ, privileges.contains("INSERT"));
+        }
+        accessService.delete(DATABASE_1_CACHE, USER_5_CACHE);
+        try (Connection admin = adminConnection(); Statement statement = admin.createStatement()) {
+            statement.execute("DROP USER IF EXISTS '" + USER_5_USERNAME + "'@'%'");
+        }
     }
 
     @Test
@@ -136,12 +160,13 @@ public class AccessServiceIntegrationTest extends BaseTest {
     }
 
     @Test
-    public void delete_notFound_fails() {
-
-        /* test */
-        assertThrows(DatabaseMalformedException.class, () -> {
-            accessService.delete(DATABASE_1_CACHE, USER_5_CACHE);
-        });
+    public void delete_missingSqlGrant_succeeds() throws Exception {
+        // A committed transfer may be revoked before its deferred SQL grant is applied.
+        try (Connection admin = adminConnection(); Statement statement = admin.createStatement()) {
+            statement.execute("DROP USER IF EXISTS '" + USER_5_USERNAME + "'@'%'");
+        }
+        accessService.delete(DATABASE_1_CACHE, USER_5_CACHE);
+        accessService.delete(DATABASE_1_CACHE, USER_5_CACHE);
     }
 
     @Test
@@ -254,6 +279,8 @@ public class AccessServiceIntegrationTest extends BaseTest {
         try (Connection admin = adminConnection(); Statement statement = admin.createStatement()) {
             statement.execute("GRANT EXECUTE ON `" + DATABASE_1_INTERNAL_NAME + "`.* TO '" + USER_1_USERNAME + "'@'%'");
             for (String name : new String[]{"store_query", "_store_query", "hash_query", "hash_table"}) {
+                // Reproduce the legacy definer routines before testing revocation of warm sessions.
+                statement.execute("ALTER PROCEDURE `" + DATABASE_1_INTERNAL_NAME + "`." + name + " SQL SECURITY DEFINER");
                 statement.execute("GRANT EXECUTE ON PROCEDURE `" + DATABASE_1_INTERNAL_NAME + "`." + name + " TO '" + USER_1_USERNAME + "'@'%'");
             }
         }

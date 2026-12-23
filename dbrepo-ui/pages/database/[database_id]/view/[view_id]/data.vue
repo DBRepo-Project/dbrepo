@@ -1,6 +1,13 @@
 <template>
+  <IdentifierSummary
+    v-if="unavailableCitation"
+    :identifier="unavailableCitation" />
+  <v-alert v-else-if="!canReadData" :type="resourceError ? 'error' : 'info'" variant="tonal" role="status">
+    {{ $t(resourceError ? 'dataState.metadataFailed' : !view ? 'dataState.loading' : 'dataState.private') }}
+    <v-btn v-if="resourceError" variant="text" @click="retryMetadata">{{ $t('dataState.retry') }}</v-btn>
+  </v-alert>
   <div
-    v-if="canReadData">
+    v-else-if="canReadData">
     <ViewToolbar
       v-if="view" />
     <v-toolbar
@@ -28,6 +35,7 @@
       <QueryResults
         id="query-results"
         ref="queryResults"
+        :key="resourceKey"
         type="view"
         class="mt-0 mb-0" />
     </v-card>
@@ -72,11 +80,21 @@ export default {
     }
   },
   computed: {
+    unavailableCitation () {
+      return this.view?.identifiers?.find(identifier => identifier.data_unavailable_at)
+    },
+    resourceError () {
+      return this.cacheStore.resourceErrors.view
+    },
+    resourceKey () {
+      return this.canReadData ? `${this.$route.params.database_id}/${this.$route.params.view_id}` : null
+    },
     database () {
       return this.cacheStore.getDatabase
     },
     view () {
-      return this.cacheStore.getView
+      const resource = this.cacheStore.getView
+      return resource?.id === this.$route.params.view_id && resource.database_id === this.$route.params.database_id ? resource : null
     },
     access () {
       return this.cacheStore.getAccess
@@ -85,7 +103,7 @@ export default {
       return this.cacheStore.getUser
     },
     canReadData () {
-      if (!this.view) {
+      if (this.unavailableCitation || !this.view) {
         return false
       }
       if (this.cacheStore.isSystemUser || this.view.is_public) {
@@ -99,23 +117,20 @@ export default {
     },
   },
   watch: {
-    canReadData: {
+    resourceKey: {
+      immediate: true,
       flush: 'post',
-      handler (canRead) {
-        if (canRead) {
-          this.reload()
-        }
+      handler (key) {
+        if (key) this.$nextTick(() => { if (this.resourceKey === key) this.reload() })
       }
-    }
-  },
-  mounted () {
-    if (!this.canReadData) {
-      return
-    }
-    this.reload()
+    },
   },
   methods: {
+    retryMetadata () {
+      return this.cacheStore.setRouteView(this.$route.params.database_id, this.$route.params.view_id)
+    },
     reload () {
+      if (!this.canReadData || !this.$refs.queryResults) return
       this.$refs.queryResults.reExecute(this.$route.params.view_id)
       this.$refs.queryResults.reExecuteCount(this.$route.params.view_id)
     },

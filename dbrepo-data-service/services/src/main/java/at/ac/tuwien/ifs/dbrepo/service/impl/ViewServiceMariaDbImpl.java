@@ -50,11 +50,22 @@ public class ViewServiceMariaDbImpl extends DataConnector implements ViewService
     @Override
     public ViewDto create(Database database, String viewName, String query) throws SQLException,
             ViewMalformedException {
+        return createView(database, viewName, mariaDbMapper.nameToInternalName(viewName), query);
+    }
+
+    @Override
+    public ViewDto createReplicated(Database database, String internalName, String query) throws SQLException,
+            ViewMalformedException {
+        return createView(database, internalName, internalName, query);
+    }
+
+    private ViewDto createView(Database database, String viewName, String internalName, String query) throws SQLException,
+            ViewMalformedException {
         final ComboPooledDataSource dataSource = getDataSource(database);
         final Connection connection = dataSource.getConnection();
         ViewDto view = ViewDto.builder()
                 .name(viewName)
-                .internalName(mariaDbMapper.nameToInternalName(viewName))
+                .internalName(internalName)
                 .query(query)
                 .queryHash(Hashing.sha256()
                         .hashString(query, StandardCharsets.UTF_8)
@@ -68,7 +79,7 @@ public class ViewServiceMariaDbImpl extends DataConnector implements ViewService
                 .databaseId(database.getId())
                 .columns(new LinkedList<>())
                 .build();
-        try {
+        try (var guard = useInventory(database, null, internalName)) {
             /* create view if not exists */
             long start = System.currentTimeMillis();
             connection.prepareStatement(mariaDbMapper.viewCreateRawQuery(view.getInternalName(), query))
@@ -147,28 +158,7 @@ public class ViewServiceMariaDbImpl extends DataConnector implements ViewService
 
     @Override
     public void delete(Database database, View view) throws SQLException, ViewMalformedException {
-        final ComboPooledDataSource dataSource = getDataSource(database);
-        final Connection connection = dataSource.getConnection();
-        try {
-            /* drop view if exists */
-            final long start = System.currentTimeMillis();
-            connection.prepareStatement(mariaDbMapper.dropViewRawQuery(database.getInternalName(),
-                            view.getInternalName()))
-                    .execute();
-            log.atDebug()
-                    .setMessage("delete view: " + view.getInternalName() + "." + database.getInternalName())
-                    .addKeyValue(Constants.DURATION, System.currentTimeMillis() - start)
-                    .addKeyValue(Constants.ACTION, "view_delete")
-                    .log();
-            connection.commit();
-        } catch (SQLException e) {
-            connection.rollback();
-            log.error("Failed to delete view: {}", e.getMessage());
-            throw new ViewMalformedException("Failed to delete view: " + e.getMessage(), e);
-        } finally {
-            dataSource.close();
-        }
-        log.info("Deleted view {}.{}", database.getInternalName(), view.getInternalName());
+        throw new ViewMalformedException("Physical deletion would destroy historical queries; archive the view through the metadata service");
     }
 
     @Override

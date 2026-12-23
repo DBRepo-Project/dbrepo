@@ -1,6 +1,6 @@
 // Render the production components with real Vuetify controls and HTTP clients.
 // Only the service responses and the surrounding Nuxt shell are supplied by the tests.
-import {createApp, h, ref} from 'vue'
+import {createApp, h, ref, Suspense} from 'vue'
 import {createPinia} from 'pinia'
 import persistedState from 'pinia-plugin-persistedstate'
 import {createVuetify} from 'vuetify'
@@ -10,6 +10,11 @@ import 'vuetify/styles'
 import axios from 'axios'
 import {useToastInstance} from '../../composables/toast-instance'
 import 'vue-toast-notification/dist/theme-default.css'
+import SubsetBuilder from '../../components/subset/Builder.vue'
+import SubsetInfo from '../../pages/database/[database_id]/subset/[subset_id]/info.vue'
+import {useDatabaseService} from '../../composables/database-service'
+import {useUserService} from '../../composables/user-service'
+import {useQueryService} from '../../composables/query-service'
 import EditTuple from '../../components/dialogs/EditTuple.vue'
 import {useTupleService} from '../../composables/tuple-service'
 import {useTupleDraft} from '../../composables/tuple-draft'
@@ -23,17 +28,20 @@ import {useAccessService} from '../../composables/access-service'
 import messages from '../../locales/en-US.json'
 
 const http = axios.create()
-const config = {public: {variant: {input: {normal: 'underlined'}, button: {normal: 'flat'}},
+const config = {public: {api: {client: 'http://127.0.0.1:4173'}, variant: {input: {normal: 'underlined'}, button: {normal: 'flat'}},
   dashboard: {url: '/dashboard'}, database: {image: {width: 200, height: 200}}}}
 Object.assign(globalThis, {
+  useQueryService,
+  useRoute: () => ({params: {database_id: 'db', subset_id: 'subset'}, query: {}}),
+  useFetch: async () => ({data: ref([])}),
   useCacheStore, useAccessService, useTupleService, useTupleDraft, useTableService, notFile,
   useImageService: () => ({findById: () => http.get('/api/v1/image/image').then(r => r.data)}),
   useUploadService: () => ({create: file => http.post('/api/v1/upload', file).then(r => r.data.key)}),
   useOidcAuth: () => ({user: {value: {provider: 'test', userInfo: {sub: 'owner'}}}}),
   useContainerService: () => ({findOne: () => Promise.resolve({image: {data_types: []}})}), useAxiosInstance: () => http, useRuntimeConfig: () => config,
   useToastInstance,
-  useUserService: () => ({findAll: () => http.get('/api/v1/user').then(r => r.data)}),
-  useDatabaseService: () => ({findOne: () => http.get('/api/v1/database/db').then(r => r.data)}),
+  useUserService,
+  useDatabaseService,
   useGrantService: () => ({findOne: () => Promise.resolve({type: 'read', grants: ['SELECT']})})
 })
 const mode = new URLSearchParams(location.search).get('mode')
@@ -42,11 +50,15 @@ const columns = ref([{name: 'wert', type: 'decimal', size: 10, d: 0, primary_key
 const app = createApp({render: () => h(components.VApp, null, {default: () => mode === 'tuple'
   ? (row.value && table.value && !closed.value ? h(EditTuple, {tuple: row.value, table: table.value,
       edit: !new URLSearchParams(location.search).has('add'), onClose: () => { closed.value = true }}) : null)
+  : mode === 'subset' ? (store.getDatabase ? h(SubsetBuilder) : null)
+  : mode === 'origin' ? (store.getSubset ? h(Suspense, null, {default: () => h(SubsetInfo)}) : null)
   : mode === 'schema' ? (store.getDatabase ? h(TableSchema, {columns: columns.value, submitText: 'Create table',
       onClose: payload => useTableService().create('db', {name: 'messwerte', ...payload})}) : null)
   : mode === 'import' ? h(components.VStepper, null, {default: () => h(TableImport, {tableId: 'table'})})
   : h(Settings)})})
 app.use(createPinia().use(persistedState)).use(createVuetify({components, directives}))
+app.config.globalProperties.$router = {push: async () => {}, beforeEach: () => () => {}, afterEach: () => () => {}}
+app.config.globalProperties.$config = config
 app.config.globalProperties.notFile = notFile
 app.config.globalProperties.$route = {params: {database_id: 'db', table_id: 'table'}, path: '/database/db/settings', query: {}}
 app.config.globalProperties.$t = (key, args = {}) => {
@@ -65,3 +77,5 @@ if (mode === 'tuple') {
   http.get('/api/v1/database/db/table/table').then(r => { table.value = r.data; store.setTable(r.data) })
   http.get('/api/v1/database/db/table/table/data').then(r => { row.value = r.data })
 }
+
+if (mode === 'origin') http.get('/api/v1/database/db/subset/subset').then(r => store.setSubset(r.data))

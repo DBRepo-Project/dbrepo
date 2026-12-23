@@ -19,7 +19,6 @@ class BrokerPublisherIdentityTest {
         ReflectionTestUtils.setField(config,"queueName","synthetic");
         ReflectionTestUtils.setField(config,"minConcurrent",1);
         ReflectionTestUtils.setField(config,"maxConcurrent",1);
-        ReflectionTestUtils.setField(config,"requeueRejected",false);
         ReflectionTestUtils.setField(config,"connectionTimeout",100);
         var container=config.container(mock(ConnectionFactory.class));
         MessageListener listener=(MessageListener)container.getMessageListener();

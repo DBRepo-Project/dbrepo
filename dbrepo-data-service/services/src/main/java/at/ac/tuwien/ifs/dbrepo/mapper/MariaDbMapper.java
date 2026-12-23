@@ -23,6 +23,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.InputStream;
+import java.math.BigDecimal;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -164,9 +165,47 @@ public interface MariaDbMapper {
     }
 
     default String queryStoreCreateTableRawQuery() {
-        final String statement = "CREATE TABLE `qs_queries` ( `id` VARCHAR(36) NOT NULL PRIMARY KEY DEFAULT UUID(), `created` datetime NOT NULL DEFAULT NOW(), `executed` datetime NOT NULL default now(), `created_by` VARCHAR(36), `query` text NOT NULL, `query_normalized` text NOT NULL, `is_persisted` boolean NOT NULL, `query_hash` VARCHAR(255) NOT NULL, `result_hash` VARCHAR(255), `result_number` bigint) WITH SYSTEM VERSIONING;";
-        log.trace("mapped create query store table statement: {}", statement);
-        return statement;
+        return """
+                CREATE TABLE qs_queries (
+                    id VARCHAR(36) NOT NULL PRIMARY KEY DEFAULT UUID(),
+                    created DATETIME(6) NOT NULL DEFAULT NOW(6),
+                    executed DATETIME(6) NOT NULL DEFAULT NOW(6),
+                    created_by VARCHAR(255), query TEXT NOT NULL, query_normalized TEXT NOT NULL,
+                    is_persisted BOOLEAN NOT NULL, query_hash VARCHAR(255) NOT NULL,
+                    result_hash VARCHAR(255), result_number BIGINT,
+                    creation_location VARCHAR(512), replication_revision BIGINT NOT NULL DEFAULT 0,
+                    execution_context LONGTEXT,
+                    INDEX query_fixity (query_hash, result_hash)
+                ) ENGINE=InnoDB WITH SYSTEM VERSIONING
+                """;
+    }
+
+    default String queryStoreCreateSubsetOutboxRawQuery() {
+        return """
+                CREATE TABLE IF NOT EXISTS qs_subset_outbox (
+                    query_id VARCHAR(36) NOT NULL,
+                    target_site VARCHAR(512) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                    revision BIGINT NOT NULL,
+                    attempts BIGINT NOT NULL DEFAULT 0,
+                    next_attempt DATETIME(6) NOT NULL DEFAULT UTC_TIMESTAMP(6),
+                    last_error TEXT,
+                    PRIMARY KEY (query_id, target_site),
+                    INDEX subset_due (next_attempt)
+                ) ENGINE=InnoDB
+                """;
+    }
+
+    default String queryStoreEnqueueSubsetRawQuery() {
+        return """
+                INSERT INTO qs_subset_outbox (query_id, target_site, revision)
+                SELECT q.id, targets.site, q.replication_revision FROM qs_queries q
+                JOIN JSON_TABLE(COALESCE(@dbrepo_subset_targets, '[]'), '$[*]'
+                    COLUMNS (site VARCHAR(512) PATH '$')) targets
+                WHERE q.id = ? AND q.creation_location IS NOT NULL AND q.replication_revision > 0
+                ON DUPLICATE KEY UPDATE
+                    next_attempt = IF(VALUES(revision) > revision, UTC_TIMESTAMP(6), next_attempt),
+                    revision = GREATEST(revision, VALUES(revision))
+                """;
     }
 
     private String queryStoreResource(String name) {
@@ -183,21 +222,92 @@ public interface MariaDbMapper {
     }
 
     default String queryStoreCreateHashTableProcedureRawQuery() {
-        final String statement = "CREATE PROCEDURE hash_table(IN name VARCHAR(255), OUT hash VARCHAR(255), OUT count BIGINT) BEGIN DECLARE _sql TEXT; SELECT CONCAT('SELECT SHA2(GROUP_CONCAT(CONCAT_WS(\\'\\',', GROUP_CONCAT(CONCAT('`', column_name, '`') ORDER BY column_name), ') SEPARATOR \\',\\'), 256) AS hash, COUNT(*) AS count FROM `', name, '` INTO @hash, @count;') FROM `information_schema`.`columns` WHERE `table_schema` = DATABASE() AND `table_name` = name INTO _sql; PREPARE stmt FROM _sql; EXECUTE stmt; DEALLOCATE PREPARE stmt; SET hash = @hash; SET count = @count; END;";
-        log.trace("mapped create query store hash_table procedure statement: {}", statement);
-        return statement;
+        return queryStoreResource("hash_table");
     }
 
     default String queryStoreCreateStoreQueryProcedureRawQuery() {
-        return queryStoreResource("store_query");
+        return """
+                CREATE PROCEDURE store_query(IN query TEXT, IN normalized_query TEXT,
+                    IN executed DATETIME(6), OUT queryId VARCHAR(36))
+                SQL SECURITY INVOKER
+                BEGIN
+                    CALL _store_query(SUBSTRING_INDEX(USER(), '@', 1), query, normalized_query, executed, queryId);
+                END
+                """;
     }
 
     default String queryStoreCreateInternalStoreQueryProcedureRawQuery() {
-        return queryStoreResource("_store_query");
+        return """
+                CREATE PROCEDURE _store_query(IN username VARCHAR(255), IN original_query TEXT,
+                    IN normalized_query TEXT, IN selected_at DATETIME(6), OUT queryId VARCHAR(36))
+                SQL SECURITY INVOKER
+                BEGIN
+                    DECLARE work_table VARCHAR(64) DEFAULT CONCAT('_dbrepo_query_', REPLACE(UUID(),'-',''));
+                    DECLARE query_digest CHAR(64) DEFAULT SHA2(original_query,256);
+                    DECLARE result_digest VARCHAR(255);
+                    DECLARE result_count BIGINT;
+                    DECLARE metadata_guard TINYINT;
+                    DECLARE previous_lock_timeout INT DEFAULT @@SESSION.innodb_lock_wait_timeout;
+                    DECLARE EXIT HANDLER FOR SQLEXCEPTION
+                    BEGIN
+                        ROLLBACK;
+                        EXECUTE IMMEDIATE CONCAT('DROP TABLE IF EXISTS `', work_table, '`');
+                        SET SESSION innodb_lock_wait_timeout = previous_lock_timeout;
+                        RESIGNAL;
+                    END;
+                    IF selected_at IS NULL OR normalized_query IS NULL OR normalized_query = '' THEN
+                        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Query and selection timestamp are required';
+                    END IF;
+                    EXECUTE IMMEDIATE CONCAT('CREATE TABLE `', work_table, '` AS (',
+                        COALESCE(@dbrepo_subset_execution_sql, normalized_query), ')');
+                    CALL hash_table(work_table, result_digest, result_count);
+                    EXECUTE IMMEDIATE CONCAT('DROP TABLE `', work_table, '`');
+                    SET SESSION innodb_lock_wait_timeout = 10;
+                    START TRANSACTION;
+                    SELECT id INTO metadata_guard FROM qs_metadata_lock WHERE id = 1 FOR UPDATE;
+                    IF metadata_guard IS NULL THEN
+                        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Query Store metadata lock row is missing';
+                    END IF;
+                    SET queryId = (SELECT id FROM qs_queries
+                        WHERE query_hash = query_digest AND result_hash = result_digest
+                            AND creation_location <=> @dbrepo_subset_origin
+                            AND execution_context <=> @dbrepo_subset_context
+                        ORDER BY created, id LIMIT 1);
+                    IF queryId IS NULL THEN
+                        SET queryId = UUID();
+                        INSERT INTO qs_queries(id, created_by, query, query_normalized, is_persisted,
+                            query_hash, result_hash, result_number, executed, creation_location, replication_revision, execution_context)
+                        VALUES(queryId, username, original_query, normalized_query, FALSE,
+                            query_digest, result_digest, result_count, selected_at, @dbrepo_subset_origin,
+                            IF(@dbrepo_subset_origin IS NULL, 0, 1),
+                            @dbrepo_subset_context);
+                    END IF;
+                    IF @dbrepo_subset_origin IS NOT NULL THEN
+                """ + queryStoreEnqueueSubsetRawQuery().replace("?", "queryId") + ";\n" + """
+                    END IF;
+                    COMMIT;
+                    SET SESSION innodb_lock_wait_timeout = previous_lock_timeout;
+                END
+                """;
     }
 
     default String queryStoreCreateInternalHashQueryProcedureRawQuery() {
-        return queryStoreResource("hash_query");
+        return """
+                CREATE PROCEDURE hash_query(IN normalized_query TEXT, OUT result_digest VARCHAR(255))
+                SQL SECURITY INVOKER
+                BEGIN
+                    DECLARE work_table VARCHAR(64) DEFAULT CONCAT('_dbrepo_query_', REPLACE(UUID(),'-',''));
+                    DECLARE result_count BIGINT;
+                    DECLARE EXIT HANDLER FOR SQLEXCEPTION
+                    BEGIN
+                        EXECUTE IMMEDIATE CONCAT('DROP TABLE IF EXISTS `', work_table, '`');
+                        RESIGNAL;
+                    END;
+                    EXECUTE IMMEDIATE CONCAT('CREATE TABLE `', work_table, '` AS (', normalized_query, ')');
+                    CALL hash_table(work_table, result_digest, result_count);
+                    EXECUTE IMMEDIATE CONCAT('DROP TABLE `', work_table, '`');
+                END
+                """;
     }
 
     default String queryStoreStoreQueryRawQuery() {
@@ -219,7 +329,7 @@ public interface MariaDbMapper {
     }
 
     default String queryStoreFindQueryRawQuery() {
-        final String statement = "SELECT `id`, `created_by`, `query`, `query_normalized`, `query_hash`, `result_hash`, `result_number`, `is_persisted`, `executed` FROM `qs_queries` q WHERE q.`id` = ?";
+        final String statement = "SELECT `id`, `created_by`, `query`, `query_normalized`, `query_hash`, `result_hash`, `result_number`, `is_persisted`, `executed`, `creation_location`, `replication_revision`, `execution_context` FROM `qs_queries` q WHERE q.`id` = ?";
         log.trace("mapped find query statement: {}", statement);
         return statement;
     }
@@ -266,6 +376,19 @@ public interface MariaDbMapper {
         return statement;
     }
 
+    default String databaseTablePrimaryKeySelectRawQuery() {
+        return """
+                SELECT k.COLUMN_NAME
+                FROM information_schema.TABLES t
+                LEFT JOIN information_schema.KEY_COLUMN_USAGE k
+                  ON k.TABLE_SCHEMA = t.TABLE_SCHEMA AND k.TABLE_NAME = t.TABLE_NAME
+                  AND k.CONSTRAINT_NAME = 'PRIMARY' AND LOWER(k.COLUMN_NAME) != 'row_end'
+                WHERE t.TABLE_SCHEMA = ? AND t.TABLE_NAME = ?
+                  AND t.TABLE_TYPE IN ('SYSTEM VERSIONED', 'VIEW') AND t.TABLE_NAME != 'qs_queries'
+                ORDER BY k.ORDINAL_POSITION ASC
+                """;
+    }
+
     default String databaseTableConstraintsSelectRawQuery() {
         final String statement = "SELECT k.`ORDINAL_POSITION`, c.`CONSTRAINT_TYPE`, k.`CONSTRAINT_NAME`, k.`COLUMN_NAME`, k.`REFERENCED_TABLE_NAME`, k.`REFERENCED_COLUMN_NAME`, r.`DELETE_RULE`, r.`UPDATE_RULE` FROM information_schema.TABLE_CONSTRAINTS c JOIN information_schema.KEY_COLUMN_USAGE k ON c.`TABLE_NAME` = k.`TABLE_NAME` AND c.`CONSTRAINT_NAME` = k.`CONSTRAINT_NAME` AND c.`CONSTRAINT_SCHEMA` = k.`CONSTRAINT_SCHEMA` LEFT JOIN information_schema.REFERENTIAL_CONSTRAINTS r ON r.`CONSTRAINT_NAME` = k.`CONSTRAINT_NAME` AND r.`CONSTRAINT_SCHEMA` = c.`TABLE_SCHEMA` AND r.`TABLE_NAME` = c.`TABLE_NAME` WHERE LOWER(k.`COLUMN_NAME`) != 'row_end' AND c.`TABLE_SCHEMA` = ? AND c.`TABLE_NAME` = ? ORDER BY k.`ORDINAL_POSITION` ASC;";
         log.trace("mapped select table constraints statement: {}", statement);
@@ -292,7 +415,7 @@ public interface MariaDbMapper {
     }
 
     default String filterToGetQueriesRawQuery(Boolean filterPersisted) {
-        final StringBuilder statement = new StringBuilder("SELECT `id`, `created_by`, `query`, `query_normalized`, `query_hash`, `result_hash`, `result_number`, `is_persisted`, `executed` FROM `qs_queries`");
+        final StringBuilder statement = new StringBuilder("SELECT `id`, `created_by`, `query`, `query_normalized`, `query_hash`, `result_hash`, `result_number`, `is_persisted`, `executed`, `creation_location`, `replication_revision` FROM `qs_queries`");
         if (filterPersisted != null) {
             statement.append(" WHERE `is_persisted` = ?");
         }
@@ -769,7 +892,7 @@ public interface MariaDbMapper {
                     statement.setNull(idx, Types.DECIMAL);
                     break;
                 }
-                statement.setDouble(idx, Double.parseDouble(String.valueOf(value)));
+                statement.setBigDecimal(idx, new BigDecimal(String.valueOf(value)));
                 break;
             case FLOAT:
                 if (value == null) {
@@ -829,34 +952,19 @@ public interface MariaDbMapper {
     }
 
     default String rawSelectQuery(String query, Instant timestamp, Long page, Long size) {
-        final StringBuilder statement = new StringBuilder("SELECT * FROM ").append(viewQuerySource(query, timestamp));
-        /* pagination */
-        if (size != null && page != null) {
-            log.trace("pagination size/limit of {}", size);
-            statement.append(" LIMIT ")
-                    .append(size);
-            log.trace("pagination page/offset of {}", page);
-            statement.append(" OFFSET ")
-                    .append(page * size);
+        // MariaDB can discard ORDER BY inside a derived table. Page the saved SELECT itself.
+        final String select = paginateSubset(query, page, size);
+        if (timestamp == null) {
+            return select;
         }
-        log.trace("mapped select query: {}", statement);
-        return statement.toString();
+        // Limit the snapshot to this statement without wrapping the ordered query in SELECT *.
+        return "SET STATEMENT system_versioning_asof='" + mariaDbFormatter.format(timestamp) + "' FOR " + select;
     }
 
     default String paginateSubset(String normalizedQuery, Long page, Long size) {
-        /* query check (this is enforced by the db also) */
-        final StringBuilder statement = new StringBuilder(normalizedQuery);
-        /* pagination */
-        if (size != null && page != null) {
-            log.trace("pagination size/limit of {}", size);
-            statement.append(" LIMIT ")
-                    .append(size);
-            log.trace("pagination page/offset of {}", page);
-            statement.append(" OFFSET ")
-                    .append(page * size);
-        }
+        final String statement = SubsetPagination.paginate(normalizedQuery, page, size);
         log.trace("mapped select query: {}", statement);
-        return statement.toString();
+        return statement;
     }
 
     default String defaultRawSelectQuery(String databaseName, String tableOrViewName, Instant timestamp, Long page,
@@ -1097,32 +1205,33 @@ public interface MariaDbMapper {
                 .filter(entry -> data.getDatasourceIds().contains(entry.getKey()))
                 .toList();
         log.debug("subset selects from table(s): {}", tables.stream().map(Map.Entry::getValue).toList());
-        final int[] idx = new int[]{1};
+        final String temporal = timestamp == null ? "" : " FOR SYSTEM_TIME AS OF TIMESTAMP '"
+                + mariaDbFormatter.format(timestamp) + "'";
         SelectJoinStep<Record> query = context.select(filteredColumns)
                 .from(tables.stream()
-                        .map(entry -> table("`" + entry.getValue() + "`" + (idx[0]++ == tables.size() ? "/*dbrepo:temporal_tables*/" : "")))
+                        .map(entry -> table("{0}" + temporal, name(entry.getValue())))
                         .toList());
         final Map<UUID, String> datasources = databaseToDatasourceKV(database);
         if (data.getJoins() != null) {
             log.debug("subset joins: {}", data.getJoins().stream().map(j -> datasources.get(j.getDatasourceId())).toList());
             for (JoinDto join : data.getJoins()) {
+                Condition condition = null;
                 for (ConditionalDto conditional : join.getConditionals()) {
-                    query = query.join(table("`" + datasources.get(join.getDatasourceId()) + "`"), joinTypeDtoToJoinType(join.getType()))
-                            .on(field(name(database.getInternalName(), columns.get(conditional.getColumnId()).getDatasourceName(), columns.get(conditional.getColumnId()).getInternalName())).eq(
-                                    field(name(database.getInternalName(), columns.get(conditional.getForeignColumnId()).getDatasourceName(), columns.get(conditional.getForeignColumnId()).getInternalName()))));
+                    final Condition equality = field(name(database.getInternalName(), columns.get(conditional.getColumnId()).getDatasourceName(), columns.get(conditional.getColumnId()).getInternalName())).eq(
+                            field(name(database.getInternalName(), columns.get(conditional.getForeignColumnId()).getDatasourceName(), columns.get(conditional.getForeignColumnId()).getInternalName())));
+                    condition = condition == null ? equality : condition.and(equality);
                 }
+                query = query.join(table("{0}" + temporal, name(datasources.get(join.getDatasourceId()))),
+                        joinTypeDtoToJoinType(join.getType())).on(condition == null ? trueCondition() : condition);
             }
         }
         final SelectConditionStep<Record> where = subsetDtoToSelectConditions(query, database, data);
-        final String value = timestamp != null ? " FOR SYSTEM_TIME AS OF TIMESTAMP '" + mariaDbFormatter.format(timestamp) + "'" : "";
         final String sql;
         if (data.getOrders() == null) {
-            sql = where.getSQL(ParamType.INLINED)
-                    .replace("/*dbrepo:temporal_tables*/", value);
+            sql = where.getSQL(ParamType.INLINED);
         } else {
             sql = subsetToSelectOrder(where, database, data)
-                    .getSQL(ParamType.INLINED)
-                    .replace("/*dbrepo:temporal_tables*/", value);
+                    .getSQL(ParamType.INLINED);
         }
         log.trace("mapped prepared query: {}", sql);
         return sql;

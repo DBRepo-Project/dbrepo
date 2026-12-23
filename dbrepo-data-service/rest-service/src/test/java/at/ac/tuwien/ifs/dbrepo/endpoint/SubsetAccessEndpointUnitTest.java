@@ -57,6 +57,7 @@ class SubsetAccessEndpointUnitTest extends BaseTest {
     @BeforeEach
     void prepare() throws Exception {
         when(gateway.getDatabaseById(databaseId)).thenReturn(database);
+        when(subsets.executionQuery(any(), any())).thenAnswer(call -> ((Subset) call.getArgument(1)).getQueryNormalized());
         when(data.query(any(), anyString())).thenReturn(mock(QueryResultStream.class));
         when(subsets.getMetadata(any(), anyString())).thenReturn(SubsetMetadata.builder().resultCount(1L).build());
     }

@@ -13,6 +13,8 @@ import java.util.UUID;
 
 public interface TableService {
 
+    void requireDataAvailable(Database database, Table table) throws SQLException;
+
     /**
      * Generate table statistic for a given table. Only numerical columns are calculated.
      *
@@ -130,6 +132,38 @@ public interface TableService {
             TableMalformedException, StorageUnavailableException, StorageNotFoundException;
 
     /**
+     * Creates a tuple and returns the stored tuple with MariaDB system-versioning timestamps.
+     *
+     * @param table The table.
+     * @param data  The tuple.
+     * @return The stored tuple with replication timestamps.
+     * @throws SQLException                Failed to parse SQL query, contains invalid syntax.
+     * @throws QueryMalformedException     The create or read-back query is malformed.
+     * @throws TableMalformedException     The tuple is malformed and does not fit the table schema.
+     * @throws StorageUnavailableException Failed to establish a connection with the Storage Service.
+     * @throws StorageNotFoundException    The storage service was not able to find the dataset for import.
+     */
+    TupleWithTimestampsDto createTupleWithTimestamps(Database database, Table table, TupleDto data)
+            throws SQLException, QueryMalformedException, TableMalformedException, StorageUnavailableException,
+            StorageNotFoundException;
+
+    /**
+     * Creates or updates a tuple by replication key and returns the stored tuple with timestamps.
+     *
+     * @param table The table.
+     * @param data  The tuple.
+     * @return The stored tuple with replication timestamps.
+     * @throws SQLException                Failed to connect to the database.
+     * @throws QueryMalformedException     The create, update, or read-back query is malformed.
+     * @throws TableMalformedException     The tuple is malformed and does not fit the table schema.
+     * @throws StorageUnavailableException Failed to establish a connection with the Storage Service.
+     * @throws StorageNotFoundException    The storage service was not able to find the dataset for import.
+     */
+    TupleWithTimestampsDto upsertTupleWithTimestamps(Database database, Table table, TupleDto data)
+            throws SQLException, QueryMalformedException, TableMalformedException, StorageUnavailableException,
+            StorageNotFoundException;
+
+    /**
      * Updates a tuple in a table.
      *
      * @param table The table.
@@ -142,6 +176,55 @@ public interface TableService {
      */
     void updateTuple(Database database, Table table, TupleUpdateDto data) throws SQLException, QueryMalformedException,
             TableMalformedException, StorageUnavailableException, StorageNotFoundException;
+
+    /**
+     * Updates a tuple and returns the stored tuple with MariaDB system-versioning timestamps.
+     *
+     * @param table The table.
+     * @param data  The tuple update.
+     * @return The stored tuple with replication timestamps.
+     * @throws SQLException                Failed to parse SQL query, contains invalid syntax.
+     * @throws QueryMalformedException     The update or read-back query is malformed.
+     * @throws TableMalformedException     The tuple is malformed and does not fit the table schema.
+     * @throws StorageUnavailableException Failed to establish a connection with the Storage Service.
+     * @throws StorageNotFoundException    The storage service was not able to find the dataset for import.
+     */
+    TupleWithTimestampsDto updateTupleWithTimestamps(Database database, Table table, TupleUpdateDto data)
+            throws SQLException, QueryMalformedException, TableMalformedException, StorageUnavailableException,
+            StorageNotFoundException;
+
+    /**
+     * Deletes a tuple and returns the deleted version with MariaDB system-versioning timestamps.
+     *
+     * @param table The table.
+     * @param data  The tuple delete keys.
+     * @return The deleted tuple with replication timestamps.
+     * @throws SQLException                Failed to parse SQL query, contains invalid syntax.
+     * @throws QueryMalformedException     The delete or read-back query is malformed.
+     * @throws TableMalformedException     The tuple is malformed and does not fit the table schema.
+     * @throws StorageUnavailableException Failed to establish a connection with the Storage Service.
+     * @throws StorageNotFoundException    The storage service was not able to find the dataset for import.
+     */
+    TupleWithTimestampsDto deleteTupleWithTimestamps(Database database, Table table, TupleDeleteDto data)
+            throws SQLException, QueryMalformedException, TableMalformedException, StorageUnavailableException,
+            StorageNotFoundException;
+
+    /**
+     * Pages current table tuples for replication bootstrap, including source-side versioning timestamps.
+     *
+     * @param database The data database object.
+     * @param table    The table object.
+     * @param page     The zero-based page number.
+     * @param size     The page size.
+     * @param siteUrl  The source site URL.
+     * @return The replication bootstrap data page.
+     * @throws SQLException            Failed to connect to the database.
+     * @throws QueryMalformedException The select query is malformed, likely due to a bug in the application.
+     * @throws TableMalformedException The table is missing the replication key column.
+     */
+    ReplicationSynchronisationDataDto getReplicationData(Database database, Table table, long page, long size,
+                                                         String siteUrl)
+            throws SQLException, QueryMalformedException, TableMalformedException;
 
     /**
      * Get table schemas from the information_schema in the data database.
@@ -166,4 +249,6 @@ public interface TableService {
      * @throws TableNotFoundException The table was not found in the given database.
      */
     TableDto inspect(Database database, String tableName) throws SQLException, TableNotFoundException;
+
+    List<String> getPrimaryKeyColumns(Database database, String tableName) throws SQLException, TableNotFoundException;
 }

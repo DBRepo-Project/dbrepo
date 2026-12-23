@@ -51,6 +51,12 @@ public class Subset {
     @NotNull
     private Instant execution;
 
+    private String creationLocation;
+
+    private Long replicationRevision;
+
+    private String executionContext;
+
     @TimeToLive
     private Long exp;
 }

@@ -46,6 +46,13 @@ public class ViewServiceIntegrationTest extends BaseTest {
     }
 
     @Test
+    public void delete_preservesHistoricalDependencies() {
+
+        /* test */
+        assertThrows(ViewMalformedException.class, () -> viewService.delete(DATABASE_1_CACHE, VIEW_1_CACHE));
+    }
+
+    @Test
     public void countUsesTheCatalogQueryIncludingItsLimit() throws Exception {
         final View view = View.builder()
                 .internalName("catalog_only")
@@ -60,13 +67,6 @@ public class ViewServiceIntegrationTest extends BaseTest {
     public void countLegacyViewWithoutCatalogSql() throws Exception {
         final View view = View.builder().internalName("not_in_metadata_db2").build();
         assertNotNull(viewService.count(DATABASE_1_CACHE, view, null));
-    }
-
-    @Test
-    public void delete_succeeds() throws SQLException, ViewMalformedException {
-
-        /* test */
-        viewService.delete(DATABASE_1_CACHE, VIEW_1_CACHE);
     }
 
     @Test

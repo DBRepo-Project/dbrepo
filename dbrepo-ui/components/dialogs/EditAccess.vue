@@ -67,6 +67,7 @@
 
 <script>
 import { useCacheStore } from '@/stores/cache.js'
+import { isSecondaryReplica } from '@/utils'
 
 export default {
   props: {
@@ -109,9 +110,13 @@ export default {
     },
     accessTypes () {
       const roles = this.cacheStore.getRoles || []
-      return this.types.filter(t => t.value === 'revoke'
-        ? this.isModification && roles.includes('delete-database-access')
-        : roles.includes(this.isModification ? 'update-database-access' : 'create-database-access'))
+      return this.types.filter(t =>
+        (!this.secondaryReplica || t.value === 'read' || t.value === 'revoke') &&
+        (t.value === 'revoke' ? this.isModification && roles.includes('delete-database-access')
+          : roles.includes(this.isModification ? 'update-database-access' : 'create-database-access')))
+    },
+    secondaryReplica () {
+      return isSecondaryReplica(this.database, this.$config.public.api.client)
     },
     canSubmit () {
       return this.localUsername && this.modify.type !== this.accessType &&
@@ -247,7 +252,7 @@ export default {
       if (!this.accessType) {
         this.modify.type = null
       } else {
-        this.modify.type = this.accessType
+        this.modify.type = this.secondaryReplica ? 'read' : this.accessType
       }
     }
   }

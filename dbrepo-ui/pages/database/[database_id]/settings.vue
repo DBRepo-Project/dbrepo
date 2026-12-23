@@ -1,9 +1,23 @@
 <template>
   <div
-    v-if="canViewSettings">
+    v-if="canViewSettings || canRestrictReplica">
     <DatabaseToolbar
       ref="toolbar" />
+    <v-card
+      v-if="canRestrictReplica"
+      variant="flat"
+      :title="$t('pages.database.subpages.settings.replica.title')"
+      :subtitle="$t('pages.database.subpages.settings.replica.hint')">
+      <v-card-actions>
+        <v-btn
+          :loading="loading"
+          :disabled="database.replica_private"
+          :text="$t(database.replica_private ? 'pages.database.subpages.settings.replica.private' : 'pages.database.subpages.settings.replica.restrict')"
+          @click="restrictReplica" />
+      </v-card-actions>
+    </v-card>
     <v-window
+      v-if="canViewSettings"
       v-model="tab">
       <v-window-item>
         <v-card
@@ -306,6 +320,7 @@
 import DatabaseToolbar from '@/components/database/DatabaseToolbar.vue'
 import EditAccess from '@/components/dialogs/EditAccess.vue'
 import { useCacheStore } from '@/stores/cache.js'
+import { isSecondaryReplica } from '@/utils'
 
 export default {
   components: {
@@ -432,19 +447,19 @@ export default {
       return this.modifyVisibility.is_public === this.database.is_public && this.modifyVisibility.is_schema_public === this.database.is_schema_public && this.modifyVisibility.is_dashboard_enabled === this.database.is_dashboard_enabled
     },
     canModifyVisibility () {
-      if (!this.roles) {
+      if (this.secondaryReplica || !this.roles) {
         return false
       }
       return this.roles.includes('modify-database-visibility')
     },
     canModifyOwnership () {
-      if (!this.roles) {
+      if (this.secondaryReplica || !this.roles) {
         return false
       }
       return this.roles.includes('modify-database-owner')
     },
     canUpdateScheme () {
-      if (!this.roles) {
+      if (this.secondaryReplica || !this.roles) {
         return false
       }
       return this.roles.includes('find-database')
@@ -462,10 +477,17 @@ export default {
       return this.roles.includes('create-database-access')
     },
     canModifyImage () {
-      if (!this.roles) {
+      if (this.secondaryReplica || !this.roles) {
         return false
       }
       return this.roles.includes('modify-database-image')
+    },
+    secondaryReplica () {
+      return isSecondaryReplica(this.database, this.$config.public.api.client)
+    },
+    canRestrictReplica () {
+      return this.database && this.cacheUser && this.secondaryReplica &&
+        (this.cacheStore.isSystemUser || (this.canViewSettings && this.roles?.includes('modify-database-visibility')))
     },
     canViewSettings () {
       if (!this.database || !this.cacheUser) {
@@ -510,19 +532,22 @@ export default {
     }
   },
   watch: {
+    canViewSettings: {
+      immediate: true,
+      handler (allowed) {
+        if (allowed && this.users.length === 0) this.loadUsers()
+      }
+    },
     database (val) {
       if (!val) {
         return
       }
       this.modifyVisibility.is_public = this.database.is_public
       this.modifyOwner.username = this.database.owner.username
-      this.findGrants()
+      if (this.canViewSettings) this.findGrants()
     }
   },
   mounted () {
-    if (this.users.length === 0) {
-      this.loadUsers()
-    }
     if (!this.database) {
       return
     }
@@ -583,9 +608,14 @@ export default {
       this.cacheStore.dashboardSyncFailures[this.dashboardSyncKey] = this.pendingDashboardSyncs.filter(p => p.username !== username)
     },
     updateDatabaseVisibility () {
+      this.saveVisibility(useDatabaseService().updateVisibility(this.$route.params.database_id, this.modifyVisibility))
+    },
+    restrictReplica () {
+      this.saveVisibility(useDatabaseService().restrictReplica(this.$route.params.database_id))
+    },
+    saveVisibility (request) {
       this.loading = true
-      const databaseService = useDatabaseService()
-      databaseService.updateVisibility(this.$route.params.database_id, this.modifyVisibility)
+      request
         .then(() => {
           const toast = useToastInstance()
           toast.success(this.$t('success.database.visibility'))

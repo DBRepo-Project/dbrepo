@@ -10,7 +10,7 @@
         variant="elevated">
         <v-card-text>
           <v-row
-            v-for="(column, idx) in table.columns"
+            v-for="(column, idx) in editableColumns"
             :key="`c-${idx}`"
             dense>
             <v-col>
@@ -329,6 +329,13 @@ export default {
     database () {
       return this.cacheStore.getDatabase
     },
+    replicationKeyManaged () {
+      return [this.database?.replica_urls, this.table?.replica_urls]
+        .some(urls => urls && Object.keys(urls).length > 0)
+    },
+    editableColumns () {
+      return this.table.columns.filter(column => !this.replicationKeyManaged || column.internal_name !== 'replication_key')
+    },
     columnTypes () {
       if (!this.container) {
         return []
@@ -368,7 +375,8 @@ export default {
     },
     normalizedTuple () {
       const data = {...this.tuple}
-      this.table.columns.filter(c => this.isFloatingPoint(c)).forEach(c => {
+      if (this.replicationKeyManaged) delete data.replication_key
+      this.editableColumns.filter(c => this.isFloatingPoint(c)).forEach(c => {
         const value = data[c.internal_name]
         if (value == null || String(value).trim() === '') data[c.internal_name] = null
       })
@@ -479,13 +487,7 @@ export default {
     },
     async addTuple () {
       if (this.loading || !(await this.validate()).valid) return
-      const constraints = {}
-      this.table.columns
-        .filter(c => c.is_primary_key)
-        .forEach((c) => {
-          constraints[c.internal_name] = this.tuple[c.internal_name]
-        })
-      this.table.columns.forEach((column) => {
+      this.editableColumns.forEach((column) => {
         if (!(column.internal_name in this.tuple)) {
           this.tuple[column.internal_name] = null
         }

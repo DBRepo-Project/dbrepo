@@ -1,5 +1,6 @@
 package at.ac.tuwien.ifs.dbrepo.gateway;
 
+import at.ac.tuwien.ifs.dbrepo.config.GatewayConfig;
 import at.ac.tuwien.ifs.dbrepo.core.api.container.ContainerDto;
 import at.ac.tuwien.ifs.dbrepo.core.api.database.DatabaseDto;
 import at.ac.tuwien.ifs.dbrepo.core.api.database.ViewDto;
@@ -8,15 +9,15 @@ import at.ac.tuwien.ifs.dbrepo.core.api.identifier.IdentifierBriefDto;
 import at.ac.tuwien.ifs.dbrepo.core.api.user.UserDto;
 import at.ac.tuwien.ifs.dbrepo.core.entity.cache.*;
 import at.ac.tuwien.ifs.dbrepo.core.exception.*;
+import at.ac.tuwien.ifs.dbrepo.core.mapper.MetadataMapper;
 import at.ac.tuwien.ifs.dbrepo.core.test.BaseTest;
+import at.ac.tuwien.ifs.dbrepo.gateway.impl.MetadataServiceGatewayImpl;
 import lombok.extern.slf4j.Slf4j;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.*;
-import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.junit.jupiter.SpringExtension;
 import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.HttpServerErrorException;
@@ -28,6 +29,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 @Slf4j
@@ -35,12 +37,13 @@ import static org.mockito.Mockito.when;
 @ExtendWith(SpringExtension.class)
 public class MetadataServiceGatewayUnitTest extends BaseTest {
 
-    @MockitoBean
-    @Qualifier("metadataServiceRestTemplate")
-    private RestTemplate metadataServiceRestTemplate;
+    private final RestTemplate metadataServiceRestTemplate = mock(RestTemplate.class);
+    private final MetadataServiceGateway metadataServiceGateway;
 
     @Autowired
-    private MetadataServiceGateway metadataServiceGateway;
+    public MetadataServiceGatewayUnitTest(MetadataMapper mapper, GatewayConfig config) {
+        metadataServiceGateway = new MetadataServiceGatewayImpl(mapper, config, metadataServiceRestTemplate);
+    }
 
     @Test
     public void getTableById_succeeds() throws TableNotFoundException, RemoteUnavailableException,

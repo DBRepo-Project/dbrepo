@@ -13,11 +13,40 @@ volumes:
   dashboard-ui-data:
   dashboard-db-data:
   metric-db-data:
+  replication-service-outbox:
+  edge-service-data:
+  edge-service-config:
+
   storage-service-data:
 
 services:
+  dbrepo-edge-service:
+    profiles:
+      - tls
+    restart: unless-stopped
+    container_name: dbrepo-edge-service
+    hostname: edge-service
+    image: docker.io/library/caddy:2.10.2-alpine
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      TLS_HOSTNAME: "${TLS_HOSTNAME:-localhost}"
+    volumes:
+      - ./dbrepo-gateway-service/Caddyfile:/etc/caddy/Caddyfile:ro
+      - edge-service-data:/data
+      - edge-service-config:/config
+    depends_on:
+      dbrepo-gateway-service:
+        condition: service_healthy
+    healthcheck:
+      test: wget -q --spider http://127.0.0.1:2019/config/
+      <<: *healthcheck-params
+    logging:
+      driver: json-file
+
   dbrepo-metadata-db:
-    restart: "no"
+    restart: "${RESTART_POLICY:-no}"
     container_name: dbrepo-metadata-db
     hostname: metadata-db
     image: docker.io/bitnamilegacy/mariadb-galera:11.3.2
@@ -41,7 +70,7 @@ services:
       driver: json-file
 
   dbrepo-data-db:
-    restart: "no"
+    restart: "${RESTART_POLICY:-no}"
     container_name: dbrepo-data-db
     hostname: data-db
     image: docker.io/bitnamilegacy/mariadb-galera:11.3.2
@@ -63,7 +92,7 @@ services:
       driver: json-file
 
   dbrepo-auth-db:
-    restart: "no"
+    restart: "${RESTART_POLICY:-no}"
     container_name: dbrepo-auth-db
     hostname: auth-db
     image: docker.io/bitnamilegacy/postgresql:17.0.0
@@ -81,7 +110,7 @@ services:
       driver: json-file
 
   dbrepo-dashboard-db:
-    restart: "no"
+    restart: "${RESTART_POLICY:-no}"
     container_name: dbrepo-dashboard-db
     hostname: dashboard-db
     image: docker.io/bitnamilegacy/postgresql:17.0.0
@@ -91,6 +120,7 @@ services:
       POSTGRESQL_DATABASE: "${DASHBOARD_DB_NAME:-grafana}"
       POSTGRESQL_USERNAME: "${DASHBOARD_DB_USERNAME:-grafana}"
       POSTGRESQL_PASSWORD: "${DASHBOARD_DB_PASSWORD:-dbrepo}"
+      PGPASSWORD: "${DASHBOARD_DB_PASSWORD:-dbrepo}"
     healthcheck:
       test: "pg_isready -U ${DASHBOARD_DB_USERNAME:-grafana} -h 127.0.0.1 -p 5432 -d ${DASHBOARD_DB_NAME:-grafana}"
       <<: *healthcheck-params
@@ -98,7 +128,7 @@ services:
       driver: json-file
 
   dbrepo-auth-service:
-    restart: "no"
+    restart: "${RESTART_POLICY:-no}"
     container_name: dbrepo-auth-service
     hostname: auth-service
     image: registry.datalab.tuwien.ac.at/bitnami/keycloak:26.4.4
@@ -138,7 +168,7 @@ services:
       driver: json-file
 
   dbrepo-metadata-service:
-    restart: "no"
+    restart: "${RESTART_POLICY:-no}"
     container_name: dbrepo-metadata-service
     hostname: metadata-service
     image: dbrepo-metadata-service:latest
@@ -156,14 +186,18 @@ services:
       OAUTH_ISSUER_URI: "${BASE_URL:-http://localhost}/realms/dbrepo"
       BASE_URL: "${BASE_URL:-http://localhost}"
       BROKER_EXCHANGE_NAME: ${BROKER_EXCHANGE_NAME:-dbrepo}
+      BROKER_HOST: "${BROKER_ENDPOINT:-broker-service}"
+      BROKER_PASSWORD: ${BROKER_SERVICE_PASSWORD-admin}
+      BROKER_PORT: ${BROKER_PORT:-5672}
       BROKER_QUEUE_NAME: ${BROKER_QUEUE_NAME:-dbrepo}
       BROKER_SERVICE_ENDPOINT: ${BROKER_SERVICE_ENDPOINT:-http://broker-service:15672}
+      BROKER_USERNAME: ${BROKER_SERVICE_USERNAME-admin}
       BROKER_VIRTUALHOST: "${BROKER_VIRTUALHOST:-dbrepo}"
       CACHE_DB_PROVIDER: "${CACHE_DB_PROVIDER:-valkey}"
       CACHE_DB_HOST: "${CACHE_DB_HOST:-cache-db}"
       CACHE_DB_USERNAME: "${CACHE_DB_USERNAME:-default}"
       CACHE_DB_PASSWORD: "${CACHE_DB_PASSWORD:-valkey}"
-      CROSSREF_ENDPOINT: "${CROSSREF_ENDPOINT:-http://data.crossref.org}"
+      CROSSREF_ENDPOINT: "${CROSSREF_ENDPOINT:-https://data.crossref.org}"
       DASHBOARD_SERVICE_ENDPOINT: "${DASHBOARD_SERVICE_ENDPOINT:-http://dashboard-service:8080}"
       DATA_SERVICE_ENDPOINT: ${DATA_SERVICE_ENDPOINT:-http://data-service:8080}
       DELETED_RECORD: "${DELETED_RECORD:-persistent}"
@@ -177,6 +211,17 @@ services:
       METADATA_PORT: "${METADATA_PORT:-3306}"
       METADATA_USERNAME: root
       REPOSITORY_NAME: "${REPOSITORY_NAME:-Database Repository}"
+      REPLICATION_ALLOWED_SITES: "${REPLICATION_ALLOWED_SITES:-}"
+      REPLICATION_PRIVATE_REPLICAS: "${REPLICATION_PRIVATE_REPLICAS:-false}"
+      REPLICATION_NOTIFICATION_OUTBOX_BATCH_SIZE: "${REPLICATION_NOTIFICATION_OUTBOX_BATCH_SIZE:-25}"
+      REPLICATION_NOTIFICATION_OUTBOX_ENABLED: "${REPLICATION_NOTIFICATION_OUTBOX_ENABLED:-true}"
+      REPLICATION_NOTIFICATION_OUTBOX_MAX_ATTEMPTS: "${REPLICATION_NOTIFICATION_OUTBOX_MAX_ATTEMPTS:-20}"
+      REPLICATION_NOTIFICATION_OUTBOX_MAX_RETRY_DELAY_SECONDS: "${REPLICATION_NOTIFICATION_OUTBOX_MAX_RETRY_DELAY_SECONDS:-900}"
+      REPLICATION_NOTIFICATION_OUTBOX_RETRY_DELAY_MS: "${REPLICATION_NOTIFICATION_OUTBOX_RETRY_DELAY_MS:-30000}"
+      REPLICATION_NOTIFICATION_OUTBOX_RETRY_DELAY_SECONDS: "${REPLICATION_NOTIFICATION_OUTBOX_RETRY_DELAY_SECONDS:-30}"
+      REPLICATION_USERNAME: "${REPLICATION_USERNAME:-replication}"
+      REPLICATION_PASSWORD: "${REPLICATION_PASSWORD:-replication}"
+      REPLICATION_SERVICE_ENDPOINT: "${REPLICATION_SERVICE_ENDPOINT:-http://replication-service:8080}"
       ROR_ENDPOINT: "${ROR_ENDPOINT:-https://api.ror.org}"
       SEARCH_SERVICE_ENDPOINT: "${SEARCH_SERVICE_ENDPOINT:-http://search-service:8080}"
       S3_ACCESS_KEY_ID: "${S3_ACCESS_KEY_ID:-seaweedfsuser}"
@@ -207,8 +252,48 @@ services:
     logging:
       driver: json-file
 
+  dbrepo-replication-service:
+    restart: "${RESTART_POLICY:-no}"
+    container_name: dbrepo-replication-service
+    hostname: replication-service
+    image: dbrepo-replication-service:latest
+    ports:
+      - 9098:8080
+    build:
+      context: ./dbrepo-replication-service
+      network: host
+    environment:
+      BASE_URL: "${BASE_URL:-http://localhost}"
+      DATA_SERVICE_ENDPOINT: "${DATA_SERVICE_ENDPOINT:-http://data-service:8080}"
+      LOG_APPLICATION_LEVEL: ${LOG_APPLICATION_LEVEL:-info}
+      LOG_ROOT_LEVEL: ${LOG_ROOT_LEVEL:-warn}
+      METADATA_SERVICE_ENDPOINT: "${METADATA_SERVICE_ENDPOINT:-http://metadata-service:8080}"
+      OAUTH_ISSUER_URI: "${BASE_URL:-http://localhost}/realms/dbrepo"
+      OAUTH_JWK_SET_URI: "${OAUTH_JWK_SET_URI:-http://auth-service:8080/realms/dbrepo/protocol/openid-connect/certs}"
+      REPLICATION_OUTBOX_PATH: "${REPLICATION_OUTBOX_PATH:-/var/lib/dbrepo/replication/outbox.json}"
+      REPLICATION_AMQP_CONFIG: "${REPLICATION_AMQP_CONFIG:-}"
+      REPLICATION_PEER_CREDENTIALS: "${REPLICATION_PEER_CREDENTIALS:-}"
+      REPLICATION_AMQP_TIMEOUT_MS: "${REPLICATION_AMQP_TIMEOUT_MS:-120000}"
+      REPLICATION_ALLOWED_SITES: "${REPLICATION_ALLOWED_SITES:-}"
+      REPLICATION_USERNAME: "${REPLICATION_USERNAME:-replication}"
+      REPLICATION_PASSWORD: "${REPLICATION_PASSWORD:-replication}"
+      SYSTEM_USERNAME: "${SYSTEM_USERNAME:-admin}"
+      SYSTEM_PASSWORD: "${SYSTEM_PASSWORD:-admin}"
+    volumes:
+      - replication-service-outbox:/var/lib/dbrepo/replication
+    healthcheck:
+      test: curl -sSL localhost:8080/actuator/health/liveness | grep 'UP' || exit 1
+      <<: *healthcheck-params
+    depends_on:
+      dbrepo-data-service:
+        condition: service_healthy
+      dbrepo-metadata-service:
+        condition: service_healthy
+    logging:
+      driver: json-file
+
   dbrepo-consumer-service:
-    restart: "no"
+    restart: "${RESTART_POLICY:-no}"
     container_name: dbrepo-consumer-service
     hostname: consumer-service
     image: dbrepo-consumer-service:latest
@@ -248,7 +333,7 @@ services:
       driver: json-file
 
   dbrepo-cache-db:
-    restart: "no"
+    restart: "${RESTART_POLICY:-no}"
     container_name: dbrepo-cache-db
     hostname: cache-db
     image: docker.io/valkey/valkey:8
@@ -268,7 +353,7 @@ services:
       driver: json-file
 
   dbrepo-broker-service:
-    restart: "no"
+    restart: "${RESTART_POLICY:-no}"
     container_name: dbrepo-broker-service
     hostname: broker-service
     image: docker.io/bitnamilegacy/rabbitmq:3.13.7
@@ -301,7 +386,7 @@ services:
       driver: json-file
 
   dbrepo-search-db:
-    restart: "no"
+    restart: "${RESTART_POLICY:-no}"
     container_name: dbrepo-search-db
     hostname: search-db
     image: docker.io/bitnamilegacy/opensearch:2.18.0
@@ -316,7 +401,7 @@ services:
       driver: json-file
 
   dbrepo-search-service:
-    restart: "no"
+    restart: "${RESTART_POLICY:-no}"
     container_name: dbrepo-search-service
     hostname: search-service
     image: dbrepo-search-service:latest
@@ -340,7 +425,7 @@ services:
       driver: json-file
 
   dbrepo-ui:
-    restart: "no"
+    restart: "${RESTART_POLICY:-no}"
     container_name: dbrepo-ui
     hostname: ui
     image: dbrepo-ui:latest
@@ -384,18 +469,20 @@ services:
       driver: json-file
 
   dbrepo-gateway-service:
-    restart: "no"
+    restart: "${RESTART_POLICY:-no}"
     container_name: dbrepo-gateway-service
     hostname: gateway-service
     image: docker.io/nginx:1.28
     ports:
-      - "80:8080"
+      - "${GATEWAY_HTTP_BIND:-80}:8080"
     volumes:
       - ./dbrepo-gateway-service/dbrepo.conf:/etc/nginx/conf.d/dbrepo.conf:ro
     depends_on:
       dbrepo-broker-service:
         condition: service_healthy
       dbrepo-metadata-service:
+        condition: service_healthy
+      dbrepo-replication-service:
         condition: service_healthy
       dbrepo-search-db:
         condition: service_healthy
@@ -412,7 +499,7 @@ services:
       driver: json-file
 
   dbrepo-identity-service:
-    restart: "no"
+    restart: "${RESTART_POLICY:-no}"
     container_name: dbrepo-identity-service
     hostname: identity-service
     image: docker.io/bitnamilegacy/openldap:2.6.8
@@ -497,7 +584,7 @@ services:
       driver: json-file
 
   dbrepo-storage-service:
-    restart: "no"
+    restart: "${RESTART_POLICY:-no}"
     container_name: dbrepo-storage-service
     hostname: storage-service
     image: docker.io/chrislusf/seaweedfs:4.13
@@ -534,7 +621,7 @@ services:
       driver: json-file
 
   dbrepo-data-service:
-    restart: "no"
+    restart: "${RESTART_POLICY:-no}"
     container_name: dbrepo-data-service
     hostname: data-service
     image: dbrepo-data-service:latest
@@ -570,14 +657,26 @@ services:
       LOG_ROOT_LEVEL: ${LOG_ROOT_LEVEL:-warn}
       QUEUE_NAME: ${QUEUE_NAME:-dbrepo}
       REQUEUE_REJECTED: ${REQUEUE_REJECTED:-false}
+      REPLICATION_ALLOWED_SITES: "${REPLICATION_ALLOWED_SITES:-}"
+      REPLICATION_USERNAME: "${REPLICATION_USERNAME:-replication}"
+      REPLICATION_PASSWORD: "${REPLICATION_PASSWORD:-replication}"
+      REPLICATION_SERVICE_ENDPOINT: "${REPLICATION_SERVICE_ENDPOINT:-http://replication-service:8080}"
       ROUTING_KEY: "${ROUTING_KEY:-dbrepo.#}"
       S3_ACCESS_KEY: "${S3_ACCESS_KEY_ID:-seaweedfsuser}"
       S3_BUCKET: "${S3_BUCKET:-dbrepo}"
       S3_ENDPOINT: "${S3_ENDPOINT:-http://storage-service:9000}"
       S3_SECRET_KEY: "${S3_SECRET_ACCESS_KEY:-seaweedfsuser}"
       SPARK_USER: "${COMPUTE_SERVICE_USERNAME:-spark}"
+      SUBSET_REPLICATION_ENABLED: "${SUBSET_REPLICATION_ENABLED:-true}"
       SYSTEM_USERNAME: "${SYSTEM_USERNAME:-admin}"
       SYSTEM_PASSWORD: "${SYSTEM_PASSWORD:-admin}"
+      TUPLE_REPLICATION_OUTBOX_BATCH_SIZE: "${TUPLE_REPLICATION_OUTBOX_BATCH_SIZE:-25}"
+      TUPLE_REPLICATION_OUTBOX_ENABLED: "${TUPLE_REPLICATION_OUTBOX_ENABLED:-true}"
+      TUPLE_REPLICATION_OUTBOX_MAX_ATTEMPTS: "${TUPLE_REPLICATION_OUTBOX_MAX_ATTEMPTS:-20}"
+      TUPLE_REPLICATION_OUTBOX_MAX_RETRY_DELAY_SECONDS: "${TUPLE_REPLICATION_OUTBOX_MAX_RETRY_DELAY_SECONDS:-900}"
+      TUPLE_REPLICATION_OUTBOX_PROCESSING_TIMEOUT_SECONDS: "${TUPLE_REPLICATION_OUTBOX_PROCESSING_TIMEOUT_SECONDS:-300}"
+      TUPLE_REPLICATION_OUTBOX_RETRY_DELAY_MS: "${TUPLE_REPLICATION_OUTBOX_RETRY_DELAY_MS:-30000}"
+      TUPLE_REPLICATION_OUTBOX_RETRY_DELAY_SECONDS: "${TUPLE_REPLICATION_OUTBOX_RETRY_DELAY_SECONDS:-30}"
     healthcheck:
       test: curl -sSL localhost:8080/actuator/health/liveness | grep 'UP' || exit 1
       <<: *healthcheck-params
@@ -588,7 +687,7 @@ services:
       driver: json-file
 
   dbrepo-dashboard-ui:
-    restart: "no"
+    restart: "${RESTART_POLICY:-no}"
     container_name: dbrepo-dashboard-ui
     hostname: dashboard-ui
     image: docker.io/grafana/grafana:11.6.16
@@ -635,7 +734,7 @@ services:
       driver: json-file
 
   dbrepo-dashboard-service:
-    restart: "no"
+    restart: "${RESTART_POLICY:-no}"
     container_name: dbrepo-dashboard-service
     hostname: dashboard-service
     image: dbrepo-dashboard-service:latest

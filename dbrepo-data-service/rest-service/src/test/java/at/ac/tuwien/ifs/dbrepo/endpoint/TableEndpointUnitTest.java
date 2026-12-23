@@ -3,6 +3,9 @@ package at.ac.tuwien.ifs.dbrepo.endpoint;
 import at.ac.tuwien.ifs.dbrepo.core.api.database.AccessTypeDto;
 import at.ac.tuwien.ifs.dbrepo.core.api.database.query.ImportDto;
 import at.ac.tuwien.ifs.dbrepo.core.api.database.table.*;
+import at.ac.tuwien.ifs.dbrepo.core.api.replication.DataReplicationDto;
+import at.ac.tuwien.ifs.dbrepo.core.entity.cache.Column;
+import at.ac.tuwien.ifs.dbrepo.core.entity.cache.ColumnType;
 import at.ac.tuwien.ifs.dbrepo.core.entity.cache.Database;
 import at.ac.tuwien.ifs.dbrepo.core.entity.cache.Table;
 import at.ac.tuwien.ifs.dbrepo.core.exception.*;
@@ -10,6 +13,7 @@ import at.ac.tuwien.ifs.dbrepo.core.test.BaseTest;
 import at.ac.tuwien.ifs.dbrepo.endpoints.TableEndpoint;
 import at.ac.tuwien.ifs.dbrepo.gateway.MetadataServiceGateway;
 import at.ac.tuwien.ifs.dbrepo.service.*;
+import at.ac.tuwien.ifs.dbrepo.service.impl.ReplicationInboxService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.ws.rs.core.MediaType;
 import lombok.extern.slf4j.Slf4j;
@@ -33,8 +37,10 @@ import org.springframework.test.context.junit.jupiter.SpringExtension;
 
 import java.sql.SQLException;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.stream.Stream;
 
@@ -58,6 +64,9 @@ public class TableEndpointUnitTest extends BaseTest {
 
     @MockitoBean
     private TableService tableService;
+
+    @MockitoBean
+    private ReplicationInboxService replicationInboxService;
 
     @MockitoBean
     private SubsetService subsetService;
@@ -89,6 +98,40 @@ public class TableEndpointUnitTest extends BaseTest {
                 Arguments.arguments("write_own", AccessTypeDto.WRITE_OWN),
                 Arguments.arguments("write_all", AccessTypeDto.WRITE_ALL)
         );
+    }
+
+    private Database secondaryReplicaDatabase() {
+        return Database.builder()
+                .id(DATABASE_3_CACHE.getId())
+                .internalName(DATABASE_3_CACHE.getInternalName())
+                .isPublic(DATABASE_3_CACHE.getIsPublic())
+                .isSchemaPublic(DATABASE_3_CACHE.getIsSchemaPublic())
+                .isDashboardEnabled(DATABASE_3_CACHE.getIsDashboardEnabled())
+                .container(DATABASE_3_CACHE.getContainer())
+                .ownedBy(DATABASE_3_CACHE.getOwnedBy())
+                .accesses(DATABASE_3_CACHE.getAccesses())
+                .tables(DATABASE_3_CACHE.getTables())
+                .views(DATABASE_3_CACHE.getViews())
+                .subsets(DATABASE_3_CACHE.getSubsets())
+                .replicaUrls(Map.of("http://localhost", DATABASE_3_ID))
+                .creationLocation("http://primary.example")
+                .build();
+    }
+
+    private Table replicatedTable() {
+        final List<Column> columns = new ArrayList<>(TABLE_8_CACHE.getColumns());
+        columns.add(Column.builder()
+                .internalName("replication_key")
+                .columnType(ColumnType.VARCHAR)
+                .build());
+        return Table.builder()
+                .id(TABLE_8_CACHE.getId())
+                .internalName(TABLE_8_CACHE.getInternalName())
+                .isPublic(TABLE_8_CACHE.getIsPublic())
+                .isSchemaPublic(TABLE_8_CACHE.getIsSchemaPublic())
+                .ownedBy(TABLE_8_CACHE.getOwnedBy())
+                .columns(columns)
+                .build();
     }
 
     @Test
@@ -316,8 +359,8 @@ public class TableEndpointUnitTest extends BaseTest {
         DATABASE_2_CACHE.setTables(List.of(TABLE_6_CACHE));
         when(metadataServiceGateway.getDatabaseById(DATABASE_2_ID))
                 .thenReturn(DATABASE_2_CACHE);
-        when(tableService.inspect(DATABASE_2_CACHE, TABLE_6_CACHE.getInternalName()))
-                .thenReturn(TABLE_6_DTO);
+        when(tableService.getPrimaryKeyColumns(DATABASE_2_CACHE, TABLE_6_CACHE.getInternalName()))
+                .thenReturn(List.of("id"));
         when(httpServletRequest.getMethod())
                 .thenReturn("GET");
         when(dataService.query(any(Database.class), anyString()))
@@ -440,8 +483,8 @@ public class TableEndpointUnitTest extends BaseTest {
         DATABASE_1_CACHE.setTables(List.of(TABLE_1_CACHE));
         when(metadataServiceGateway.getDatabaseById(DATABASE_1_ID))
                 .thenReturn(DATABASE_1_CACHE);
-        when(tableService.inspect(DATABASE_1_CACHE, TABLE_1_CACHE.getInternalName()))
-                .thenReturn(TABLE_1_DTO);
+        when(tableService.getPrimaryKeyColumns(DATABASE_1_CACHE, TABLE_1_CACHE.getInternalName()))
+                .thenReturn(List.of("id"));
         when(httpServletRequest.getMethod())
                 .thenReturn("GET");
         when(dataService.query(any(Database.class), anyString()))
@@ -464,8 +507,8 @@ public class TableEndpointUnitTest extends BaseTest {
         DATABASE_1_CACHE.setTables(List.of(TABLE_1_CACHE));
         when(metadataServiceGateway.getDatabaseById(DATABASE_1_ID))
                 .thenReturn(DATABASE_1_CACHE);
-        when(tableService.inspect(DATABASE_1_CACHE, TABLE_1_CACHE.getInternalName()))
-                .thenReturn(TABLE_1_DTO);
+        when(tableService.getPrimaryKeyColumns(DATABASE_1_CACHE, TABLE_1_CACHE.getInternalName()))
+                .thenReturn(List.of("date", "id"));
         when(httpServletRequest.getMethod())
                 .thenReturn("GET");
         when(dataService.query(any(Database.class), anyString()))
@@ -474,9 +517,9 @@ public class TableEndpointUnitTest extends BaseTest {
         /* test */
         final ResponseEntity<?> response = tableEndpoint.getData(DATABASE_1_ID, TABLE_1_ID, null, null, null, null, null, MediaType.APPLICATION_JSON, httpServletRequest, USER_2_PRINCIPAL);
         assertEquals(HttpStatus.OK, response.getStatusCode());
-        verify(tableService).inspect(DATABASE_1_CACHE, TABLE_1_CACHE.getInternalName());
+        verify(tableService, never()).inspect(any(Database.class), anyString());
         verify(dataService).query(eq(DATABASE_1_CACHE),
-                contains("ORDER BY `tbl2`.`id` ASC"));
+                contains("ORDER BY `tbl2`.`date` ASC, `tbl2`.`id` ASC"));
     }
 
     @Test
@@ -500,6 +543,7 @@ public class TableEndpointUnitTest extends BaseTest {
         final ResponseEntity<?> response = tableEndpoint.getData(DATABASE_1_ID, TABLE_1_ID, null, null, null, "date", "desc", MediaType.APPLICATION_JSON, httpServletRequest, USER_2_PRINCIPAL);
         assertEquals(HttpStatus.OK, response.getStatusCode());
         verify(tableService, never()).inspect(any(Database.class), anyString());
+        verify(tableService, never()).getPrimaryKeyColumns(any(Database.class), anyString());
         verify(dataService).query(eq(DATABASE_1_CACHE),
                 contains("ORDER BY `tbl2`.`date` DESC"));
     }
@@ -538,6 +582,82 @@ public class TableEndpointUnitTest extends BaseTest {
         assertThrows(TableNotFoundException.class, () -> {
             tableEndpoint.getData(DATABASE_3_ID, TABLE_8_ID, null, null, null, null, null, MediaType.APPLICATION_JSON, httpServletRequest, null);
         });
+    }
+
+    @Test
+    @WithMockUser(username = USER_LOCAL_ADMIN_USERNAME, authorities = {"system"})
+    public void getReplicationData_succeeds() throws TableNotFoundException, RemoteUnavailableException,
+            MetadataServiceException, DatabaseNotFoundException, SQLException, QueryMalformedException,
+            TableMalformedException, DatabaseUnavailableException, PaginationException {
+        final ReplicationSynchronisationDataDto dto = ReplicationSynchronisationDataDto.builder()
+                .tuples(List.of(TupleWithTimestampsDto.builder()
+                        .data(Map.of("replication_key", "key-1"))
+                        .replicationKey("key-1")
+                        .insertedAt(Instant.now())
+                        .build()))
+                .build();
+
+        /* mock */
+        when(metadataService.getTable(DATABASE_3_ID, TABLE_8_ID))
+                .thenReturn(TABLE_8_CACHE);
+        when(metadataService.getDatabase(DATABASE_3_ID))
+                .thenReturn(DATABASE_3_CACHE);
+        when(tableService.getReplicationData(eq(DATABASE_3_CACHE), eq(TABLE_8_CACHE), eq(0L), eq(100L),
+                anyString()))
+                .thenReturn(dto);
+
+        /* test */
+        final ResponseEntity<ReplicationSynchronisationDataDto> response = tableEndpoint.getReplicationData(
+                DATABASE_3_ID, TABLE_8_ID, null, null);
+        assertEquals(HttpStatus.OK, response.getStatusCode());
+        assertSame(dto, response.getBody());
+    }
+
+    @Test
+    @WithMockUser(username = USER_LOCAL_ADMIN_USERNAME)
+    public void getReplicationData_noRole_fails() {
+
+        /* test */
+        assertThrows(AccessDeniedException.class, () -> {
+            tableEndpoint.getReplicationData(DATABASE_3_ID, TABLE_8_ID, null, null);
+        });
+    }
+
+    @Test
+    @WithMockUser(username = USER_LOCAL_ADMIN_USERNAME, authorities = {"system"})
+    public void insertTupleForReplication_usesDurableInbox() throws TableNotFoundException, RemoteUnavailableException,
+            MetadataServiceException, DatabaseNotFoundException, SQLException, QueryMalformedException,
+            TableMalformedException, StorageUnavailableException, StorageNotFoundException,
+            DatabaseUnavailableException {
+        final Table table = replicatedTable();
+        final DataReplicationDto request = DataReplicationDto.builder()
+                .tuple(TupleWithTimestampsDto.builder()
+                        .data(Map.of("replication_key", "key-1", COLUMN_8_1_INTERNAL_NAME, 1L))
+                        .replicationKey("key-1")
+                        .build())
+                .build();
+        final TupleWithTimestampsDto stored = TupleWithTimestampsDto.builder()
+                .data(Map.of("replication_key", "key-1", COLUMN_8_1_INTERNAL_NAME, 1L))
+                .replicationKey("key-1")
+                .insertedAt(Instant.now())
+                .build();
+
+        /* mock */
+        when(metadataService.getTable(DATABASE_3_ID, TABLE_8_ID))
+                .thenReturn(table);
+        when(metadataService.getDatabase(DATABASE_3_ID))
+                .thenReturn(DATABASE_3_CACHE);
+        when(replicationInboxService.apply(DATABASE_3_CACHE, table, request, org.springframework.http.HttpMethod.POST))
+                .thenReturn(stored);
+
+        /* test */
+        final ResponseEntity<TupleWithTimestampsDto> response = tableEndpoint.insertTupleForReplication(DATABASE_3_ID,
+                TABLE_8_ID, request);
+        assertEquals(HttpStatus.CREATED, response.getStatusCode());
+        assertSame(stored, response.getBody());
+        verify(replicationInboxService).apply(DATABASE_3_CACHE, table, request, org.springframework.http.HttpMethod.POST);
+        verify(tableService, never()).createTupleWithTimestamps(any(Database.class), any(Table.class),
+                any(TupleDto.class));
     }
 
     @Test
@@ -723,6 +843,34 @@ public class TableEndpointUnitTest extends BaseTest {
 
         /* test */
         tableEndpoint.insertRawTuple(DATABASE_3_ID, TABLE_8_ID, request, USER_1_PRINCIPAL);
+    }
+
+    @Test
+    @WithMockUser(username = USER_1_USERNAME, authorities = {"insert-table-data"})
+    public void insertRawTuple_secondarySite_fails() throws TableNotFoundException, RemoteUnavailableException,
+            MetadataServiceException, DatabaseNotFoundException, SQLException, QueryMalformedException,
+            TableMalformedException, StorageUnavailableException, StorageNotFoundException {
+        final TupleDto request = TupleDto.builder()
+                .data(new HashMap<>() {{
+                    put(COLUMN_8_1_INTERNAL_NAME, 7L);
+                    put(COLUMN_8_2_INTERNAL_NAME, 23.0);
+                }})
+                .build();
+        final Database secondaryDatabase = secondaryReplicaDatabase();
+        secondaryDatabase.setTables(List.of(TABLE_8_CACHE));
+
+        /* mock */
+        when(metadataService.getTable(DATABASE_3_ID, TABLE_8_ID))
+                .thenReturn(TABLE_8_CACHE);
+        when(metadataServiceGateway.getDatabaseById(DATABASE_3_ID))
+                .thenReturn(secondaryDatabase);
+
+        /* test */
+        assertThrows(NotAllowedException.class, () -> {
+            tableEndpoint.insertRawTuple(DATABASE_3_ID, TABLE_8_ID, request, USER_1_PRINCIPAL);
+        });
+        verify(tableService, never()).createTuple(any(Database.class), any(Table.class), any(TupleDto.class));
+        verify(tableService, never()).createTupleWithTimestamps(any(Database.class), any(Table.class), any(TupleDto.class));
     }
 
     @Test
@@ -1024,6 +1172,37 @@ public class TableEndpointUnitTest extends BaseTest {
     }
 
     @Test
+    @WithMockUser(username = USER_1_USERNAME, authorities = {"insert-table-data"})
+    public void updateTuple_secondarySite_fails() throws TableNotFoundException, RemoteUnavailableException,
+            MetadataServiceException, DatabaseNotFoundException, SQLException, QueryMalformedException,
+            TableMalformedException, StorageUnavailableException, StorageNotFoundException {
+        final TupleUpdateDto request = TupleUpdateDto.builder()
+                .keys(new HashMap<>() {{
+                    put(COLUMN_8_1_INTERNAL_NAME, 6L);
+                }})
+                .data(new HashMap<>() {{
+                    put(COLUMN_8_1_INTERNAL_NAME, 6L);
+                    put(COLUMN_8_2_INTERNAL_NAME, 23.0);
+                }})
+                .build();
+        final Database secondaryDatabase = secondaryReplicaDatabase();
+        secondaryDatabase.setTables(List.of(TABLE_8_CACHE));
+
+        /* mock */
+        when(metadataService.getTable(DATABASE_3_ID, TABLE_8_ID))
+                .thenReturn(TABLE_8_CACHE);
+        when(metadataServiceGateway.getDatabaseById(DATABASE_3_ID))
+                .thenReturn(secondaryDatabase);
+
+        /* test */
+        assertThrows(NotAllowedException.class, () -> {
+            tableEndpoint.updateRawTuple(DATABASE_3_ID, TABLE_8_ID, request, USER_1_PRINCIPAL);
+        });
+        verify(tableService, never()).updateTuple(any(Database.class), any(Table.class), any(TupleUpdateDto.class));
+        verify(tableService, never()).updateTupleWithTimestamps(any(Database.class), any(Table.class), any(TupleUpdateDto.class));
+    }
+
+    @Test
     @WithMockUser(username = USER_1_USERNAME, authorities = {"delete-table-data"})
     public void deleteTuple_succeeds() throws DatabaseUnavailableException, TableNotFoundException,
             TableMalformedException, NotAllowedException, QueryMalformedException, RemoteUnavailableException,
@@ -1216,6 +1395,33 @@ public class TableEndpointUnitTest extends BaseTest {
     }
 
     @Test
+    @WithMockUser(username = USER_1_USERNAME, authorities = {"delete-table-data"})
+    public void deleteTuple_secondarySite_fails() throws TableNotFoundException, RemoteUnavailableException,
+            MetadataServiceException, DatabaseNotFoundException, SQLException, QueryMalformedException,
+            TableMalformedException, StorageUnavailableException, StorageNotFoundException {
+        final TupleDeleteDto request = TupleDeleteDto.builder()
+                .keys(new HashMap<>() {{
+                    put(COLUMN_8_1_INTERNAL_NAME, 6L);
+                }})
+                .build();
+        final Database secondaryDatabase = secondaryReplicaDatabase();
+        secondaryDatabase.setTables(List.of(TABLE_8_CACHE));
+
+        /* mock */
+        when(metadataService.getTable(DATABASE_3_ID, TABLE_8_ID))
+                .thenReturn(TABLE_8_CACHE);
+        when(metadataServiceGateway.getDatabaseById(DATABASE_3_ID))
+                .thenReturn(secondaryDatabase);
+
+        /* test */
+        assertThrows(NotAllowedException.class, () -> {
+            tableEndpoint.deleteRawTuple(DATABASE_3_ID, TABLE_8_ID, request, USER_1_PRINCIPAL);
+        });
+        verify(tableService, never()).deleteTuple(any(Database.class), any(Table.class), any(TupleDeleteDto.class));
+        verify(tableService, never()).deleteTupleWithTimestamps(any(Database.class), any(Table.class), any(TupleDeleteDto.class));
+    }
+
+    @Test
     @WithAnonymousUser
     public void getHistory_succeeds() throws DatabaseUnavailableException, TableNotFoundException,
             RemoteUnavailableException, SQLException, NotAllowedException, MetadataServiceException,
@@ -1341,8 +1547,8 @@ public class TableEndpointUnitTest extends BaseTest {
         DATABASE_2_CACHE.setTables(List.of(TABLE_6_CACHE));
         when(metadataServiceGateway.getDatabaseById(DATABASE_2_ID))
                 .thenReturn(DATABASE_2_CACHE);
-        when(tableService.inspect(DATABASE_2_CACHE, TABLE_6_CACHE.getInternalName()))
-                .thenReturn(TABLE_6_DTO);
+        when(tableService.getPrimaryKeyColumns(DATABASE_2_CACHE, TABLE_6_CACHE.getInternalName()))
+                .thenReturn(List.of("id"));
         when(httpServletRequest.getMethod())
                 .thenReturn("GET");
         when(dataService.query(any(Database.class), anyString()))
@@ -1366,8 +1572,8 @@ public class TableEndpointUnitTest extends BaseTest {
         DATABASE_1_CACHE.setTables(List.of(TABLE_1_CACHE));
         when(metadataServiceGateway.getDatabaseById(DATABASE_1_ID))
                 .thenReturn(DATABASE_1_CACHE);
-        when(tableService.inspect(DATABASE_1_CACHE, TABLE_1_CACHE.getInternalName()))
-                .thenReturn(TABLE_1_DTO);
+        when(tableService.getPrimaryKeyColumns(DATABASE_1_CACHE, TABLE_1_CACHE.getInternalName()))
+                .thenReturn(List.of("id"));
         when(httpServletRequest.getMethod())
                 .thenReturn("GET");
         when(dataService.query(any(Database.class), anyString()))
@@ -1645,6 +1851,33 @@ public class TableEndpointUnitTest extends BaseTest {
 
         /* test */
         tableEndpoint.importDataset(DATABASE_3_ID, TABLE_8_ID, request, jwtPrincipal(USER_1_PRINCIPAL, USER_1_ID), TOKEN_ACCESS_TOKEN);
+    }
+
+    @Test
+    @WithMockUser(username = USER_1_USERNAME, authorities = {"insert-table-data"})
+    public void importDataset_secondarySite_fails() throws TableNotFoundException, RemoteUnavailableException,
+            MetadataServiceException, DatabaseNotFoundException, StorageNotFoundException, MalformedException,
+            StorageUnavailableException, SQLException, QueryMalformedException, TableMalformedException {
+        final ImportDto request = ImportDto.builder()
+                .header(true)
+                .lineTermination("\\n")
+                .location("deadbeef")
+                .build();
+        final Database secondaryDatabase = secondaryReplicaDatabase();
+        secondaryDatabase.setTables(List.of(TABLE_8_CACHE));
+
+        /* mock */
+        when(metadataService.getTable(DATABASE_3_ID, TABLE_8_ID))
+                .thenReturn(TABLE_8_CACHE);
+        when(metadataServiceGateway.getDatabaseById(DATABASE_3_ID))
+                .thenReturn(secondaryDatabase);
+
+        /* test */
+        assertThrows(NotAllowedException.class, () -> {
+            tableEndpoint.importDataset(DATABASE_3_ID, TABLE_8_ID, request, USER_1_PRINCIPAL, TOKEN_ACCESS_TOKEN);
+        });
+        verify(tableService, never()).importDataset(any(Database.class), any(Table.class), any(ImportDto.class));
+        verify(metadataServiceGateway, never()).updateTableStatistics(any(UUID.class), any(UUID.class), anyString());
     }
 
     @Test

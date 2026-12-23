@@ -14,7 +14,7 @@ class OwnerTransferValidationUnitTest extends BaseTest {
     private final UserService users = mock(UserService.class);
     private final DashboardService dashboard = mock(DashboardService.class);
     private final DatabaseEndpoint endpoint = new DatabaseEndpoint(users, mock(MetadataMapper.class),
-            mock(StorageService.class), databases, mock(ContainerService.class), dashboard);
+            mock(StorageService.class), databases, mock(ContainerService.class), dashboard, null, null, null);
 
     @Test
     void unknownTargetDoesNotChangeOwnershipOrDashboard() throws Exception {

@@ -61,7 +61,7 @@ class MetadataVisibilityUnitTest extends BaseTest {
     @ParameterizedTest
     @ValueSource(strings = {"anonymous", "nonmember", "member", "owner", "system"})
     void databaseResponseUsesCurrentMembershipForReferences(String role) throws Exception {
-        final var response = databaseEndpoint.findById(DATABASE_1_ID, principal(role)).getBody();
+        final var response = databaseEndpoint.findById(DATABASE_1_ID, principal(role), false).getBody();
         assertNotNull(response);
         final TableDto table = response.getTables().stream().filter(t -> t.getId().equals(TABLE_2_ID)).findFirst().orElseThrow();
         assertEquals(privileged(role) ? 1 : 0, table.getConstraints().getForeignKeys().size());
@@ -145,7 +145,7 @@ class MetadataVisibilityUnitTest extends BaseTest {
             case "system" -> List.of(IDENTIFIER_1_ID, IDENTIFIER_2_ID, IDENTIFIER_3_ID, IDENTIFIER_5_ID);
             default -> List.of(IDENTIFIER_1_ID);
         };
-        final var database = databaseEndpoint.findById(DATABASE_1_ID, principal(role)).getBody();
+        final var database = databaseEndpoint.findById(DATABASE_1_ID, principal(role), false).getBody();
         assertNotNull(database);
         assertEquals(expected, database.getIdentifiers().stream().map(i -> i.getId()).toList());
         assertEquals(expected, database.getSubsets().stream().map(i -> i.getId()).toList());

@@ -15,6 +15,7 @@ import lombok.extern.jackson.Jacksonized;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 @Getter
@@ -108,6 +109,18 @@ public class TableDto {
 
     @NotNull
     private ConstraintsDto constraints;
+
+    @JsonProperty("replica_urls")
+    @Schema(description = "Map of replica URL to replica table ID", example = "{\"https://replica1.example.com\": \"41ed10e0-687b-4e18-8521-810f5cffbce1\"}", nullable = true)
+    private Map<String, UUID> replicaUrls;
+
+    @JsonProperty("creation_location")
+    @Schema(description = "The site where the table was initially created", example = "http://localhost:8080", nullable = true)
+    private String creationLocation;
+
+    @JsonProperty("archived_at")
+    @Schema(description = "When the table was removed from active use; historical data remains available")
+    private Instant archivedAt;
 
     @NotNull
     @Schema(description = "The created timestamp", example = "2022-01-01 08:00:00.000")

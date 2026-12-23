@@ -1,6 +1,9 @@
 <template>
+  <Summary
+    v-if="identifier?.data_unavailable_at"
+    :identifier="identifier" />
   <div
-    v-if="canViewInfo">
+    v-else-if="canViewInfo">
     <DatabaseToolbar />
     <v-window
       v-model="tab">
@@ -197,12 +200,12 @@ const { pid } = useRoute().query
 const { database_id } = useRoute().params
 const { data } = await useFetch(`${config.public.api.client}/api/v1/identifier?dbid=${database_id}&type=database&status=published`)
 
-if (data.value && data.value.length > 0) {
+const identifier = ref(data.value?.find(record => record.id === pid) ?? data.value?.[0] ?? null)
+if (identifier.value) {
   const identifierService = useIdentifierService()
-  useServerHead(identifierService.identifiersToServerHead(data.value))
-  useServerSeoMeta(identifierService.identifiersToServerSeoMeta(data.value))
+  useServerHead(identifierService.identifiersToServerHead(data.value, identifier.value))
+  useServerSeoMeta(identifierService.identifiersToServerSeoMeta([identifier.value]))
 }
-const identifier = ref(data.value && data.value.length > 0 ? (pid && data.value.filter(i => i.id === pid).length > 0 ? data.value.filter(i => i.id === pid)[0] : data.value[0]) : null)
 
 const cacheStore = useCacheStore()
 cacheStore.setIdentifier(identifier)
@@ -212,7 +215,7 @@ import DatabaseToolbar from '@/components/database/DatabaseToolbar.vue'
 import Summary from '@/components/identifier/Summary.vue'
 import Select from '@/components/identifier/Select.vue'
 import UserBadge from '@/components/user/UserBadge.vue'
-import { formatTimestampUTCLabel, sizeToHumanLabel } from '@/utils'
+import { formatTimestampUTCLabel, isSecondaryReplica, sizeToHumanLabel } from '@/utils'
 import { useCacheStore } from '@/stores/cache.js'
 
 export default {
@@ -323,6 +326,9 @@ export default {
       if (!this.access) {
         return
       }
+      if (isSecondaryReplica(this.database, this.$config.public.api.client)) {
+        return { text: this.$t('pages.database.subpages.access.read') }
+      }
       switch (this.access.type) {
         case 'read':
           return { text: this.$t('pages.database.subpages.access.read') }
@@ -393,4 +399,3 @@ export default {
   }
 }
 </script>
-

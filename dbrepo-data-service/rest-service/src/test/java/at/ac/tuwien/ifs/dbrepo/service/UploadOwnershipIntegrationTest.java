@@ -81,6 +81,8 @@ class UploadOwnershipIntegrationTest extends BaseTest {
                 at.ac.tuwien.ifs.dbrepo.core.entity.cache.DatabaseAccess.builder().username(USER_1_USERNAME)
                         .type(at.ac.tuwien.ifs.dbrepo.core.entity.cache.AccessType.WRITE_ALL).build(),
                 DATABASE_1_USER_3_WRITE_ALL_ACCESS_CACHE));
+        when(metadata.refreshDatabase(DATABASE_1_ID)).thenReturn(DATABASE_1_CACHE);
+        when(metadata.refreshDatabase(DATABASE_3_ID)).thenReturn(DATABASE_3_CACHE);
         when(gateway.getDatabaseById(DATABASE_1_ID)).thenReturn(DATABASE_1_CACHE);
         DATABASE_1_CACHE.setTables(List.of(TABLE_1_CACHE));
         when(gateway.getDatabaseById(DATABASE_3_ID)).thenReturn(DATABASE_3_CACHE);

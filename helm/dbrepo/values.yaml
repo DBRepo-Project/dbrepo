@@ -32,6 +32,44 @@ password: admin
 ## @section Metadata Database
 
 metadatadb:
+  ## @param metadatadb.startupProbe Allow an initial recovery or state transfer to finish.
+  startupProbe: &galeraStartup
+    enabled: true
+    initialDelaySeconds: 10
+    periodSeconds: 10
+    timeoutSeconds: 5
+    failureThreshold: 180
+  ## @param metadatadb.customLivenessProbe Keep a responsive SQL listener alive while Galera recovers quorum.
+  customLivenessProbe: &galeraLiveness
+    tcpSocket:
+      port: mysql
+    periodSeconds: 10
+    timeoutSeconds: 5
+    failureThreshold: 6
+  ## @param metadatadb.customReadinessProbe Route application traffic only to a synced member of the primary component.
+  customReadinessProbe: &galeraReadiness
+    exec:
+      command:
+        - bash
+        - -ec
+        - |
+          set -o pipefail
+          if [[ '{{ if or (.Files.Glob "files/docker-entrypoint-initdb.d/*.{sh,sql,sql.gz}") .Values.initdbScriptsConfigMap .Values.initdbScripts }}true{{ else }}false{{ end }}' == true ]]; then
+            test -f {{ printf "%s/.user_scripts_initialized" .Values.persistence.mountPath | quote }}
+          fi
+          export MYSQL_PWD="${MARIADB_ROOT_PASSWORD:-}"
+          if [[ -f "${MARIADB_ROOT_PASSWORD_FILE:-}" ]]; then
+            MYSQL_PWD=$(cat "$MARIADB_ROOT_PASSWORD_FILE")
+          fi
+          mariadb --protocol=socket -u "$MARIADB_ROOT_USER" --batch --skip-column-names \
+            -e "SHOW GLOBAL STATUS WHERE Variable_name IN ('wsrep_cluster_status','wsrep_local_state_comment','wsrep_ready')" |
+            awk '$1 == "wsrep_cluster_status" && $2 == "Primary" { primary=1 }
+                 $1 == "wsrep_local_state_comment" && $2 == "Synced" { synced=1 }
+                 $1 == "wsrep_ready" && $2 == "ON" { ready=1 }
+                 END { exit !(primary && synced && ready) }'
+    periodSeconds: 10
+    timeoutSeconds: 5
+    failureThreshold: 1
   ## @param metadatadb.enabled Enable the Metadata Database.
   enabled: true
   ## @skip metadatadb.fullnameOverride
@@ -244,6 +282,12 @@ cachedb:
 ## @section Data Database
 
 datadb:
+  ## @param datadb.startupProbe Allow an initial recovery or state transfer to finish.
+  startupProbe: *galeraStartup
+  ## @param datadb.customLivenessProbe Keep a responsive SQL listener alive while Galera recovers quorum.
+  customLivenessProbe: *galeraLiveness
+  ## @param datadb.customReadinessProbe Route application traffic only to a synced member of the primary component.
+  customReadinessProbe: *galeraReadiness
   ## @param datadb.enabled Enable the Auth Service.
   enabled: true
   ## @skip datadb.fullnameOverride
@@ -451,7 +495,7 @@ consumerservice:
   enabled: true
   image:
     ## @skip consumerservice.image.name
-    name: ghcr.io/dbrepo-project/dbrepo/consumer-service:1.14.1
+    name: ghcr.io/dbrepo-project/dbrepo/consumer-service:1.15.0
   ## @param consumerservice.podAnnotations the pod annotations. Evaluated as a template
   ## ref: https://kubernetes.io/docs/concepts/overview/working-with-objects/annotations/
   podAnnotations: { }
@@ -508,7 +552,7 @@ metadataservice:
   enabled: true
   image:
     ## @skip metadataservice.image.name
-    name: ghcr.io/dbrepo-project/dbrepo/metadata-service:1.14.1
+    name: ghcr.io/dbrepo-project/dbrepo/metadata-service:1.15.0
   ## @param metadataservice.podAnnotations the pod annotations. Evaluated as a template
   ## ref: https://kubernetes.io/docs/concepts/overview/working-with-objects/annotations/
   podAnnotations: { }
@@ -559,7 +603,7 @@ metadataservice:
   endpoint: http://metadata-service
   crossref:
     ## @param metadataservice.crossref.endpoint The CrossRef endpoint.
-    endpoint: http://data.crossref.org
+    endpoint: https://data.crossref.org
   ror:
     ## @param metadataservice.ror.endpoint The ROR endpoint.
     endpoint: https://api.ror.org
@@ -596,6 +640,19 @@ metadataservice:
       accessKeyId: seaweedfsuser
       ## @param metadataservice.s3.auth.secretAccessKey The S3-capable endpoint secret access key.
       secretAccessKey: seaweedfsuser
+  notificationOutbox:
+    ## @param metadataservice.notificationOutbox.enabled Enable metadata replication notification retries.
+    enabled: true
+    ## @param metadataservice.notificationOutbox.retryDelayMs Scheduler delay in milliseconds for due replication notification retries.
+    retryDelayMs: 30000
+    ## @param metadataservice.notificationOutbox.retryDelaySeconds Base retry backoff in seconds.
+    retryDelaySeconds: 30
+    ## @param metadataservice.notificationOutbox.maxRetryDelaySeconds Maximum retry backoff in seconds.
+    maxRetryDelaySeconds: 900
+    ## @param metadataservice.notificationOutbox.maxAttempts Maximum attempts before a notification outbox entry is marked failed.
+    maxAttempts: 20
+    ## @param metadataservice.notificationOutbox.batchSize Maximum due entries dispatched per scheduler run.
+    batchSize: 25
   ## @param metadataservice.replicaCount The number of replicas.
   replicaCount: 2
 
@@ -608,7 +665,7 @@ dataservice:
   endpoint: http://data-service
   image:
     ## @skip dataservice.image.name
-    name: ghcr.io/dbrepo-project/dbrepo/data-service:1.14.1
+    name: ghcr.io/dbrepo-project/dbrepo/data-service:1.15.0
   ## @param dataservice.podAnnotations the pod annotations. Evaluated as a template
   ## ref: https://kubernetes.io/docs/concepts/overview/working-with-objects/annotations/
   podAnnotations: { }
@@ -683,8 +740,123 @@ dataservice:
       accessKeyId: seaweedfsuser
       ## @param dataservice.s3.auth.secretAccessKey The S3-capable endpoint secret access key.
       secretAccessKey: seaweedfsuser
+  tupleOutbox:
+    ## @param dataservice.tupleOutbox.enabled Enable tuple replication notification retries.
+    enabled: true
+    ## @param dataservice.tupleOutbox.retryDelayMs Scheduler delay in milliseconds for due tuple replication retries.
+    retryDelayMs: 30000
+    ## @param dataservice.tupleOutbox.retryDelaySeconds Base retry backoff in seconds.
+    retryDelaySeconds: 30
+    ## @param dataservice.tupleOutbox.maxRetryDelaySeconds Maximum retry backoff in seconds.
+    maxRetryDelaySeconds: 900
+    ## @param dataservice.tupleOutbox.maxAttempts Maximum attempts before a tuple outbox entry is marked failed.
+    maxAttempts: 20
+    ## @param dataservice.tupleOutbox.batchSize Maximum due entries claimed per database and scheduler run.
+    batchSize: 25
+    ## @param dataservice.tupleOutbox.processingTimeoutSeconds Seconds before an in-progress tuple outbox entry can be claimed again.
+    processingTimeoutSeconds: 300
   ## @param dataservice.replicaCount The number of replicas.
   replicaCount: 2
+
+## @section Replication Service
+
+replicationservice:
+  amqp:
+    ## @param replicationservice.amqp.existingSecret Secret containing config.json with broker connections. Empty disables AMQP.
+    existingSecret: ""
+    ## @param replicationservice.amqp.timeoutMs Maximum wait for an application receipt, not just a broker confirm.
+    timeoutMs: 120000
+  ## @param replicationservice.privateReplicas Make new incoming database replicas private at this site.
+  privateReplicas: false
+  ## @param replicationservice.allowedSites Trusted HTTPS site origins allowed to receive shared replication credentials.
+  allowedSites: [ ]
+  ## @param replicationservice.enabled Enable the Replication Service.
+  enabled: true
+  ## @param replicationservice.endpoint Absolute URL to the replication service in the form of http://host:port
+  endpoint: http://replication-service
+  auth:
+    ## @param replicationservice.auth.username Shared username used exclusively for cross-site replication.
+    username: replication
+    ## @param replicationservice.auth.password Shared password used exclusively for cross-site replication. Override in production.
+    password: replication
+    ## @param replicationservice.auth.peers Outbound HTTP credentials keyed by allowed site origin.
+    peers: {}
+  image:
+    ## @skip replicationservice.image.name
+    name: ghcr.io/dbrepo-project/dbrepo/replication-service:1.15.0
+  ## @param replicationservice.podAnnotations the pod annotations. Evaluated as a template
+  ## ref: https://kubernetes.io/docs/concepts/overview/working-with-objects/annotations/
+  podAnnotations: { }
+  ## ref: https://kubernetes.io/docs/tasks/configure-pod-container/security-context/#set-the-security-context-for-a-pod
+  podSecurityContext:
+    ## @param replicationservice.podSecurityContext.enabled Enable pods' Security Context
+    enabled: true
+    ## @param replicationservice.podSecurityContext.fsGroupChangePolicy Set filesystem group change policy
+    fsGroupChangePolicy: Always
+    ## @param replicationservice.podSecurityContext.sysctls Set kernel settings using the sysctl interface
+    sysctls: [ ]
+    ## @param replicationservice.podSecurityContext.supplementalGroups Set filesystem extra groups
+    supplementalGroups: [ ]
+    ## @param replicationservice.podSecurityContext.fsGroup Set pod's Security Context fsGroup
+    fsGroup: 1001
+  containerSecurityContext:
+    ## @param replicationservice.containerSecurityContext.enabled Enable containers' Security Context
+    enabled: true
+    ## @param replicationservice.containerSecurityContext.seLinuxOptions Set SELinux options in container
+    seLinuxOptions: { }
+    ## @param replicationservice.containerSecurityContext.runAsUser Set containers' Security Context runAsUser
+    runAsUser: 1001
+    ## @param replicationservice.containerSecurityContext.runAsGroup Set containers' Security Context runAsGroup
+    runAsGroup: 1001
+    ## @param replicationservice.containerSecurityContext.runAsNonRoot Set container's Security Context runAsNonRoot
+    runAsNonRoot: true
+    ## @param replicationservice.containerSecurityContext.allowPrivilegeEscalation Set container's privilege escalation
+    allowPrivilegeEscalation: false
+    ## @param replicationservice.containerSecurityContext.readOnlyRootFilesystem Set container's Security Context readOnlyRootFilesystem
+    readOnlyRootFilesystem: false
+    capabilities:
+      ## @param replicationservice.containerSecurityContext.capabilities.drop Set container's Security Context runAsNonRoot
+      drop: [ "ALL" ]
+    seccompProfile:
+      ## @param replicationservice.containerSecurityContext.seccompProfile.type Set container's Security Context seccomp profile
+      type: "RuntimeDefault"
+  ## @param replicationservice.resourcesPreset The container resource preset
+  resourcesPreset: "small"
+  ## @param replicationservice.resources Set container requests and limits for different resources like CPU or memory (essential for production workloads)
+  resources: { }
+  ##   requests:
+  ##     cpu: 250m
+  ##     memory: 64Mi
+  ##   limits:
+  ##     cpu: 500m
+  ##     memory: 1024Mi
+  outbox:
+    ## @param replicationservice.outbox.path File path for the durable replication retry outbox.
+    path: /var/lib/dbrepo/replication/outbox.json
+    ## @param replicationservice.outbox.retryDelayMs Scheduler delay in milliseconds for due outbox retries.
+    retryDelayMs: 30000
+    ## @param replicationservice.outbox.retryDelaySeconds Base retry backoff in seconds.
+    retryDelaySeconds: 30
+    ## @param replicationservice.outbox.maxRetryDelaySeconds Maximum retry backoff in seconds.
+    maxRetryDelaySeconds: 900
+    ## @param replicationservice.outbox.maxAttempts Maximum attempts before an outbox entry is marked failed.
+    maxAttempts: 20
+    ## @param replicationservice.outbox.batchSize Maximum due entries retried per scheduler run.
+    batchSize: 25
+  persistence:
+    ## @param replicationservice.persistence.enabled Enable persistent storage for the replication outbox.
+    enabled: true
+    ## @param replicationservice.persistence.existingClaim Existing PersistentVolumeClaim for the replication outbox.
+    existingClaim: ""
+    ## @param replicationservice.persistence.storageClass Storage class for the replication outbox PersistentVolumeClaim.
+    storageClass: ""
+    ## @param replicationservice.persistence.accessModes Access modes for the replication outbox PersistentVolumeClaim.
+    accessModes:
+      - ReadWriteOnce
+    ## @param replicationservice.persistence.size Size of the replication outbox PersistentVolumeClaim.
+    size: 1Gi
+  ## @param replicationservice.replicaCount The number of replicas.
+  replicaCount: 1
 
 ## @section Search Service
 
@@ -695,7 +867,7 @@ searchservice:
   endpoint: http://search-service
   image:
     ## @skip searchservice.image.name
-    name: ghcr.io/dbrepo-project/dbrepo/search-service:1.14.1
+    name: ghcr.io/dbrepo-project/dbrepo/search-service:1.15.0
   ## @param searchservice.podAnnotations the pod annotations. Evaluated as a template
   ## ref: https://kubernetes.io/docs/concepts/overview/working-with-objects/annotations/
   podAnnotations: { }
@@ -749,7 +921,7 @@ searchservice:
     schedule: "@midnight"
     image:
       ## @skip searchservice.setupJob.image.name
-      name: ghcr.io/dbrepo-project/dbrepo/search-service-init:1.14.1
+      name: ghcr.io/dbrepo-project/dbrepo/search-service-init:1.15.0
     ## @param searchservice.setupJob.resourcesPreset The container resource preset
     resourcesPreset: "nano"
     ## @param searchservice.setupJob.resources Set container requests and limits for different resources like CPU or memory (essential for production workloads)
@@ -815,7 +987,7 @@ storageservice:
     enabled: true
     image:
       ## @skip storageservice.setupJob.image.name
-      name: ghcr.io/dbrepo-project/dbrepo/storage-service-init:1.14.1
+      name: ghcr.io/dbrepo-project/dbrepo/storage-service-init:1.15.0
     s3:
       ## @param storageservice.setupJob.s3.endpoint The S3-capable endpoint the microservice connects to.
       endpoint: http://storage-service-s3:8333
@@ -946,7 +1118,7 @@ ui:
   enabled: true
   image:
     ## @skip ui.image.name
-    name: ghcr.io/dbrepo-project/dbrepo/ui:1.14.1
+    name: ghcr.io/dbrepo-project/dbrepo/ui:1.15.0
   ## Supply private installation values. These keys are required when UI is enabled; see docs/admin-guide/rotate-ui-secrets.md.
   oidc:
     ## @param ui.oidc.authSessionSecret This should be a at least 48 characters random string. It is used to encrypt the user session.
@@ -1003,6 +1175,10 @@ ui:
   ##     memory: 1024Mi
   ## @skip ui.resources
   public:
+    ## @param ui.public.version Override the version label embedded in the UI image.
+    version: ""
+    ## @param ui.public.commit Override the commit label embedded in the UI image.
+    commit: ""
     about:
       ## @param ui.public.about.content The content of the /about page. If not empty, the page will be displayed and markdown content will be rendered.
       content: ""
@@ -1076,7 +1252,7 @@ dashboardservice:
   enabled: true
   image:
     ## @skip dashboardservice.image.name
-    name: ghcr.io/dbrepo-project/dbrepo/dashboard-service:1.14.1
+    name: ghcr.io/dbrepo-project/dbrepo/dashboard-service:1.15.0
   ## @param dashboardservice.endpoint The endpoint for the microservices.
   endpoint: http://dashboard-service
   ## @param dashboardservice.podAnnotations the pod annotations. Evaluated as a template
@@ -1125,13 +1301,18 @@ dashboardservice:
   ##   limits:
   ##     cpu: 500m
   ##     memory: 1024Mi
-  ## @param dashboardservice.replicaCount The number of replicas.
   setupJob:
     ## @param dashboardservice.setupJob.enabled Enable the setup job that creates dashboards for existing databases in the Dashboard UI.
     enabled: true
+    ## @param dashboardservice.setupJob.backoffLimit The number of retries before the setup job is marked failed.
+    backoffLimit: 10
+    ## @param dashboardservice.setupJob.ttlSecondsAfterFinished The time before cleaning up the finished setup job.
+    ttlSecondsAfterFinished: 100
     image:
       ## @skip dashboardservice.setupJob.image.name
-      name: ghcr.io/dbrepo-project/dbrepo/dashboard-service-init:1.14.1
+      name: ghcr.io/dbrepo-project/dbrepo/dashboard-service-init:1.15.0
+      ## @param dashboardservice.setupJob.image.pullPolicy The image pull policy.
+      pullPolicy: IfNotPresent
     ## @param dashboardservice.setupJob.resourcesPreset The container resource preset
     resourcesPreset: "nano"
     ## @param dashboardservice.setupJob.resources Set container requests and limits for different resources like CPU or memory (essential for production workloads)

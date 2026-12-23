@@ -19,6 +19,9 @@ interface DatabaseDto {
   tables: TableDto[];
   views: ViewDto[];
   exchange_type: string | null;
+  replica_urls?: Record<string, string> | null;
+  creation_location?: string | null;
+  replica_private?: boolean;
 }
 
 interface UploadResponseDto {
@@ -29,6 +32,24 @@ interface DatabaseCreateDto {
   name: string;
   container_id: string;
   is_public: boolean;
+  is_schema_public: boolean;
+  replica_urls?: string[];
+}
+
+interface ReplicationOwnerDto {
+  site_url: string;
+  issuer: string;
+  subject: string;
+  username: string;
+}
+
+interface ReplicationAccessDto {
+  database_id: string;
+  database_name: string;
+  creation_location: string;
+  origin_owner: ReplicationOwnerDto | null;
+  status: 'PENDING' | 'MAPPED';
+  local_username: string | null;
 }
 
 interface hasReadAccessDatabaseAccessDto {
@@ -96,6 +117,7 @@ interface OperatorDto {
 
 interface TableBriefDto {
   id: string;
+  archived_at?: string | null;
   name: string;
   description: string;
   internal_name: string;
@@ -123,6 +145,7 @@ interface ColumnBriefDto {
 
 interface TableDto {
   id: string;
+  archived_at?: string | null;
   database_id: string;
   name: string;
   identifiers: IdentifierDto[];
@@ -143,6 +166,8 @@ interface TableDto {
   data_length: number;
   max_data_length: number;
   avg_row_length: number;
+  replica_urls?: Record<string, string> | null;
+  creation_location?: string | null;
 }
 
 interface ForeignKeyDto {
@@ -251,6 +276,7 @@ interface DatabaseGrantsDto {
 
 interface IdentifierDto {
   id: string;
+  data_unavailable_at?: string | null;
   database_id: string;
   query_id: string | null;
   table_id: string | null;
@@ -277,12 +303,7 @@ interface IdentifierDto {
   publication_year: number;
 }
 
-enum IdentifierTypeDto {
-  database,
-  subset,
-  table,
-  view
-}
+type IdentifierTypeDto = 'database' | 'subset' | 'table' | 'view'
 
 enum IdentifierStatusTypeDto {
   draft,
@@ -291,6 +312,7 @@ enum IdentifierStatusTypeDto {
 
 interface IdentifierBriefDto {
   id: string;
+  data_unavailable_at?: string | null;
   database_id: string | null;
   query_id: string | null;
   table_id: string | null;
@@ -298,7 +320,7 @@ interface IdentifierBriefDto {
   type: IdentifierTypeDto;
   creators: CreatorBriefDto[] | [];
   titles: IdentifierTitleDto[] | [];
-  description: IdentifierDescriptionDto[] | [];
+  descriptions: IdentifierDescriptionDto[] | [];
   doi: string | null;
   publisher: string;
   publication_year: number;
@@ -537,6 +559,7 @@ interface KeycloakErrorDto {
 }
 
 interface ViewBriefDto {
+  archived_at?: string | null;
   id: string;
   database_id: string;
   name: string;
@@ -552,6 +575,7 @@ interface ViewBriefDto {
 }
 
 interface ViewDto {
+  archived_at?: string | null;
   id: string;
   database_id: string;
   name: string;
@@ -810,4 +834,100 @@ interface QueryBuildResultDto {
   column: string | null;
   raw: string | null;
   formatted: string | null;
+}
+
+interface ReplicationServiceHealthDto {
+  name: string;
+  status: string;
+  http_status: number | null;
+  duration_ms: number | null;
+  error: string | null;
+}
+
+interface ReplicationHealthDto {
+  status: string;
+  metadata_service: ReplicationServiceHealthDto;
+  data_service: ReplicationServiceHealthDto;
+  replication_service: ReplicationServiceHealthDto;
+  broker: ReplicationServiceHealthDto;
+}
+
+interface ReplicationOutboxSummaryDto {
+  total: number;
+  pending: number;
+  failed: number;
+  succeeded: number;
+  oldest_pending_at: string | null;
+  next_attempt_at: string | null;
+  available: boolean;
+  error: string | null;
+}
+
+interface ReplicationOutboxStatusDto {
+  replication_service: ReplicationOutboxSummaryDto;
+  metadata_service: ReplicationOutboxSummaryDto;
+  data_service: ReplicationOutboxSummaryDto;
+}
+
+interface ReplicationStatusDto {
+  health: ReplicationHealthDto;
+  outbox: ReplicationOutboxSummaryDto;
+  outboxes: ReplicationOutboxStatusDto;
+}
+
+interface ReplicationOutboxEntryDto {
+  id: string;
+  operationType: string;
+  status: string;
+  targetSiteUrl: string;
+  httpMethod: string;
+  localDatabaseId: string | null;
+  localTableId: string | null;
+  attempts: number;
+  lastError: string | null;
+  createdAt: string;
+  updatedAt: string;
+  nextAttemptAt: string | null;
+}
+
+interface MetadataReplicationOutboxEntryDto {
+  id: string;
+  notificationType: string;
+  status: string;
+  httpMethod: string;
+  path: string;
+  aggregateId: string | null;
+  attempts: number;
+  lastError: string | null;
+  created: string;
+  lastModified: string | null;
+  nextAttemptAt: string | null;
+}
+
+interface DataReplicationOutboxEntryDto {
+  id: string;
+  databaseId: string;
+  tableId: string;
+  httpMethod: string;
+  status: string;
+  attempts: number;
+  lastError: string | null;
+  created: string;
+  lastModified: string | null;
+  nextAttemptAt: string | null;
+}
+
+interface ReplicationRetryResultDto {
+  retried: number | boolean;
+}
+
+interface DatabaseSynchronisationResultDto {
+  status: string;
+  tables: number;
+  jobs: string[];
+}
+
+interface TableSynchronisationResultDto {
+  status: string;
+  jobs: string[];
 }

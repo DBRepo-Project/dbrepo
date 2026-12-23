@@ -20,6 +20,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.HttpServerErrorException;
+import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestTemplate;
 
 import java.util.Arrays;
@@ -37,6 +38,16 @@ public class DataServiceGatewayImpl implements DataServiceGateway {
                                   GatewayConfig gatewayConfig) {
         this.restTemplate = restTemplate;
         this.gatewayConfig = gatewayConfig;
+    }
+
+    @Override
+    public void synchronizeAccess(UUID databaseId, String username) {
+        final ResponseEntity<Void> response = restTemplate.exchange(
+                "/api/v1/database/{databaseId}/access/{username}/synchronize", HttpMethod.PUT,
+                HttpEntity.EMPTY, Void.class, databaseId, username);
+        if (response.getStatusCode() != HttpStatus.ACCEPTED) {
+            throw new IllegalStateException("Failed to synchronize SQL access: " + response.getStatusCode());
+        }
     }
 
     @Override
@@ -121,7 +132,9 @@ public class DataServiceGatewayImpl implements DataServiceGateway {
         log.trace("create database at endpoint {} with path {}", gatewayConfig.getDataEndpoint(), path);
         try {
             response = restTemplate.exchange(path, HttpMethod.POST, new HttpEntity<>(data), DatabaseDto.class);
-        } catch (HttpServerErrorException e) {
+        } catch (HttpServerErrorException.ServiceUnavailable e) {
+            throw new DataServiceException("Database storage is temporarily unavailable", e);
+        } catch (HttpServerErrorException | ResourceAccessException e) {
             log.error("Failed to create database: {}", e.getMessage());
             throw new DataServiceConnectionException("Failed to create database: " + e.getMessage(), e);
         } catch (HttpClientErrorException.BadRequest | HttpClientErrorException.Unauthorized e) {
@@ -130,6 +143,12 @@ public class DataServiceGatewayImpl implements DataServiceGateway {
         } catch (HttpClientErrorException.NotFound e) {
             log.error("Failed to create database: not found: {}", e.getMessage());
             throw new DatabaseNotFoundException("Failed to create database: not found: " + e.getMessage(), e);
+        } catch (HttpClientErrorException e) {
+            throw new DataServiceException("Data Service rejected database creation with HTTP " + e.getStatusCode().value(), e);
+        }
+        if (data.getPurgeTombstones() != null && !data.getPurgeTombstones().isEmpty()
+                && !"1".equals(response.getHeaders().getFirst("X-DBRepo-Purge-Bootstrap"))) {
+            throw new DataServiceException("Data Service did not acknowledge the bootstrap purge receipts");
         }
         if (!response.getStatusCode().equals(HttpStatus.CREATED)) {
             log.error("Failed to create database: wrong http code: {}", response.getStatusCode());
@@ -261,6 +280,35 @@ public class DataServiceGatewayImpl implements DataServiceGateway {
         if (response.getBody() == null) {
             log.error("Failed to create view: empty body: {}", response.getStatusCode());
             throw new DataServiceException("Failed to create view: empty body: " + response.getStatusCode());
+        }
+        return response.getBody();
+    }
+
+    @Override
+    public ViewDto createViewRaw(UUID databaseId, String internalName, String query)
+            throws DataServiceConnectionException, DataServiceException {
+        final ResponseEntity<ViewDto> response;
+        final String path = "/api/v1/database/" + databaseId + "/view/replicated";
+        log.trace("create replicated view at endpoint {} with path {}", gatewayConfig.getDataEndpoint(), path);
+        try {
+            record CreateReplicatedViewDto(String internalName, String query) {
+            }
+            response = restTemplate.exchange(path, HttpMethod.POST,
+                    new HttpEntity<>(new CreateReplicatedViewDto(internalName, query)), ViewDto.class);
+        } catch (HttpServerErrorException e) {
+            log.error("Failed to create replicated view: {}", e.getMessage());
+            throw new DataServiceConnectionException("Failed to create replicated view: " + e.getMessage(), e);
+        } catch (HttpClientErrorException.BadRequest | HttpClientErrorException.Unauthorized e) {
+            log.error("Failed to create replicated view: {}", e.getMessage());
+            throw new DataServiceException("Failed to create replicated view: " + e.getMessage(), e);
+        }
+        if (!response.getStatusCode().equals(HttpStatus.CREATED)) {
+            log.error("Failed to create replicated view: wrong http code: {}", response.getStatusCode());
+            throw new DataServiceException("Failed to create replicated view: wrong http code: " + response.getStatusCode());
+        }
+        if (response.getBody() == null) {
+            log.error("Failed to create replicated view: empty body: {}", response.getStatusCode());
+            throw new DataServiceException("Failed to create replicated view: empty body: " + response.getStatusCode());
         }
         return response.getBody();
     }

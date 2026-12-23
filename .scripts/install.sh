@@ -3,7 +3,7 @@
 set -euo pipefail
 
 # preset
-APP_VERSION="${APP_VERSION:-1.14.1}"
+APP_VERSION="${APP_VERSION:-1.15.0}"
 MIN_CPU=8
 MIN_RAM=10
 SKIP_CHECKS=${SKIP_CHECKS:-0}

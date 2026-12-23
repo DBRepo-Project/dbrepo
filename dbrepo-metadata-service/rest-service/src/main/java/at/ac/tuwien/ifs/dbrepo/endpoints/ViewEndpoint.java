@@ -4,6 +4,7 @@ import at.ac.tuwien.ifs.dbrepo.core.api.database.CreateViewDto;
 import at.ac.tuwien.ifs.dbrepo.core.api.database.ViewBriefDto;
 import at.ac.tuwien.ifs.dbrepo.core.api.database.ViewDto;
 import at.ac.tuwien.ifs.dbrepo.core.api.database.ViewUpdateDto;
+import at.ac.tuwien.ifs.dbrepo.core.api.replication.ViewNotificationDto;
 import at.ac.tuwien.ifs.dbrepo.core.entity.database.Database;
 import at.ac.tuwien.ifs.dbrepo.core.entity.database.DatabaseAccess;
 import at.ac.tuwien.ifs.dbrepo.core.entity.database.View;
@@ -11,6 +12,7 @@ import at.ac.tuwien.ifs.dbrepo.core.exception.*;
 import at.ac.tuwien.ifs.dbrepo.core.mapper.MetadataMapper;
 import at.ac.tuwien.ifs.dbrepo.service.DashboardService;
 import at.ac.tuwien.ifs.dbrepo.service.DatabaseService;
+import at.ac.tuwien.ifs.dbrepo.service.ReplicationService;
 import at.ac.tuwien.ifs.dbrepo.service.ViewService;
 import at.ac.tuwien.ifs.dbrepo.utils.AuthUtil;
 import io.micrometer.observation.annotation.Observed;
@@ -47,14 +49,16 @@ public class ViewEndpoint extends RestEndpoint {
     private final MetadataMapper metadataMapper;
     private final DatabaseService databaseService;
     private final DashboardService dashboardService;
+    private final ReplicationService replicationService;
 
     @Autowired
     public ViewEndpoint(ViewService viewService, MetadataMapper metadataMapper, DatabaseService databaseService,
-                        DashboardService dashboardService) {
+                        DashboardService dashboardService, ReplicationService replicationService) {
         this.viewService = viewService;
         this.metadataMapper = metadataMapper;
         this.databaseService = databaseService;
         this.dashboardService = dashboardService;
+        this.replicationService = replicationService;
     }
 
     @GetMapping
@@ -80,8 +84,83 @@ public class ViewEndpoint extends RestEndpoint {
         final Database database = databaseService.findById(databaseId);
         return ResponseEntity.ok(filterViews(database, principal)
                 .stream()
+                .filter(view -> view.getArchivedAt() == null)
                 .map(metadataMapper::viewToViewBriefDto)
                 .collect(Collectors.toList()));
+    }
+
+    @PostMapping("/replicate")
+    @Transactional(rollbackFor = {Exception.class})
+    @PreAuthorize("hasAnyAuthority('system', 'replication')")
+    @Observed(name = "dbrepo_view_replicate")
+    @Operation(summary = "Replicate view creation",
+            description = "Creates a view from a replication notification.",
+            security = {@SecurityRequirement(name = "basicAuth")},
+            hidden = true)
+    @ApiResponses(value = {
+            @ApiResponse(responseCode = "200",
+                    description = "Replicated view already exists",
+                    content = {@Content(
+                            mediaType = "application/json",
+                            schema = @Schema(implementation = ViewBriefDto.class))}),
+            @ApiResponse(responseCode = "201",
+                    description = "Replicated view successfully",
+                    content = {@Content(
+                            mediaType = "application/json",
+                            schema = @Schema(implementation = ViewBriefDto.class))}),
+            @ApiResponse(responseCode = "400",
+                    description = "Replication view payload is malformed",
+                    content = {@Content}),
+            @ApiResponse(responseCode = "404",
+                    description = "Database could not be found",
+                    content = {@Content}),
+            @ApiResponse(responseCode = "502",
+                    description = "Connection to downstream service failed",
+                    content = {@Content}),
+            @ApiResponse(responseCode = "503",
+                    description = "Downstream service returned an error",
+                    content = {@Content})
+    })
+    public ResponseEntity<ViewBriefDto> replicate(@NotNull @PathVariable("databaseId") UUID databaseId,
+                                                  @NotNull @Valid @RequestBody ViewNotificationDto notification,
+                                                  Principal principal) throws DataServiceException,
+            DataServiceConnectionException, DatabaseNotFoundException, SearchServiceException,
+            SearchServiceConnectionException, DashboardServiceException, DashboardServiceConnectionException,
+            MalformedException, ViewNotFoundException {
+        if (notification == null || notification.getViewDto() == null) {
+            throw new MalformedException("Replication view payload is missing");
+        }
+        if (notification.getCreationId() == null) {
+            throw new MalformedException("Replication view creation id is missing");
+        }
+        if (notification.getViewDto().getId() == null) {
+            notification.getViewDto().setId(notification.getCreationId());
+        } else if (!notification.getCreationId().equals(notification.getViewDto().getId())) {
+            throw new MalformedException("Replication view id does not match creation id");
+        }
+        final Database database = databaseService.findForUpdateById(databaseId);
+        final View existing = findExistingReplicatedView(database, notification.getCreationId());
+        if (existing != null) {
+            if (existing.getArchivedAt() == null && notification.getViewDto().getArchivedAt() != null) {
+                existing.setArchivedAt(notification.getViewDto().getArchivedAt());
+                viewService.delete(existing);
+                dashboardService.update(database);
+            }
+            return ResponseEntity.ok(metadataMapper.viewToViewBriefDto(existing));
+        }
+        final View view = viewService.createReplicated(database, AuthUtil.getUsername(principal),
+                notification.getViewDto());
+        dashboardService.update(view.getDatabase());
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(metadataMapper.viewToViewBriefDto(view));
+    }
+
+    private View findExistingReplicatedView(Database database, UUID creationId) {
+        try {
+            return viewService.findById(database, creationId);
+        } catch (ViewNotFoundException e) {
+            return null;
+        }
     }
 
     @PostMapping
@@ -127,6 +206,7 @@ public class ViewEndpoint extends RestEndpoint {
             ImageNotFoundException, ViewExistsException, DashboardServiceException, DashboardServiceConnectionException, ColumnNotFoundException {
         log.debug("endpoint create view, databaseId={}, data.name={}", databaseId, data.getName());
         final Database database = databaseService.findForUpdateById(databaseId);
+        validatePrimaryWriteLocation(database);
         if (!database.getOwnedBy().equals(AuthUtil.getUsername(principal))) {
             log.error("Failed to create view: not the database owner");
             throw new NotAllowedException("Failed to create view: not the database owner");
@@ -137,6 +217,14 @@ public class ViewEndpoint extends RestEndpoint {
         }
         final View view = viewService.create(database, AuthUtil.getUsername(principal), data);
         dashboardService.updateContent(view.getDatabase());
+        if (replicationService != null && hasReplicaLocations(database)) {
+            try {
+                replicationService.replicateView(view);
+            } catch (Exception e) {
+                log.error("Failed to trigger replication for view {} in database {}: {}", view.getId(), databaseId,
+                        e.getMessage(), e);
+            }
+        }
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(metadataMapper.viewToViewBriefDto(view));
     }
@@ -187,7 +275,7 @@ public class ViewEndpoint extends RestEndpoint {
     }
 
     @DeleteMapping("/{viewId}")
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     @PreAuthorize("hasAuthority('delete-database-view')")
     @Observed(name = "dbrepo_view_delete")
     @Operation(summary = "Delete view",
@@ -223,13 +311,20 @@ public class ViewEndpoint extends RestEndpoint {
             DashboardServiceConnectionException {
         log.debug("endpoint delete view, databaseId={}, viewId={}", databaseId, viewId);
         final Database database = databaseService.findForUpdateById(databaseId);
+        validatePrimaryWriteLocation(database);
         if (!database.getOwnedBy().equals(AuthUtil.getUsername(principal))) {
             log.error("Failed to delete view: not the database owner {}", database.getOwnedBy());
             throw new NotAllowedException("Failed to delete view: not the database owner " + database.getOwnedBy());
         }
         final View view = viewService.findById(database, viewId);
+        if (view.getArchivedAt() != null) {
+            return ResponseEntity.accepted().build();
+        }
         viewService.delete(view);
-        dashboardService.updateContent(databaseService.findById(databaseId));
+        if (hasReplicaLocations(database)) {
+            replicationService.replicateView(view);
+        }
+        dashboardService.updateContent(databaseService.findForUpdateById(databaseId));
         return ResponseEntity.accepted()
                 .build();
     }
@@ -269,7 +364,11 @@ public class ViewEndpoint extends RestEndpoint {
             DashboardServiceConnectionException {
         log.debug("endpoint update view, databaseId={}, viewId={}", databaseId, viewId);
         final Database database = databaseService.findForUpdateById(databaseId);
+        validatePrimaryWriteLocation(database);
         final View view = viewService.findById(database, viewId);
+        if (view.getArchivedAt() != null) {
+            throw new NotAllowedException("Archived views are read-only");
+        }
         if (!database.getOwnedBy().equals(AuthUtil.getUsername(principal)) && !view.getOwnedBy().equals(AuthUtil.getUsername(principal))) {
             log.error("Failed to update view: not the database- or view owner");
             throw new NotAllowedException("Failed to update view: not the database- or view owner");
@@ -278,6 +377,10 @@ public class ViewEndpoint extends RestEndpoint {
         dashboardService.updateContent(view1.getDatabase());
         return ResponseEntity.accepted()
                 .body(metadataMapper.viewToViewBriefDto(view1));
+    }
+
+    private boolean hasReplicaLocations(Database database) {
+        return database.getReplicaUrls() != null && !database.getReplicaUrls().isEmpty();
     }
 
 }

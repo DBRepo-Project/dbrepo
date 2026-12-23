@@ -2,6 +2,8 @@ package at.ac.tuwien.ifs.dbrepo.validation;
 
 import at.ac.tuwien.ifs.dbrepo.core.api.database.query.SubsetDto;
 import at.ac.tuwien.ifs.dbrepo.core.entity.cache.Database;
+import at.ac.tuwien.ifs.dbrepo.core.entity.cache.Subset;
+import at.ac.tuwien.ifs.dbrepo.service.impl.SubsetHistory;
 import at.ac.tuwien.ifs.dbrepo.core.exception.NotAllowedException;
 import at.ac.tuwien.ifs.dbrepo.utils.AuthUtil;
 import org.jooq.Clause;
@@ -31,6 +33,29 @@ public class SubsetAccessValidator {
 
     private static final Set<String> GROUPS = Set.of("IN", "EXISTS", "AND", "OR", "NOT", "WHERE", "ON", "FROM",
             "JOIN", "SELECT", "DISTINCT", "AS", "UNION", "ALL");
+
+    public void validateStored(Database database, Subset subset, Principal principal) throws NotAllowedException {
+        if (AuthUtil.isSystem(principal)) return;
+        if (subset.getExecutionContext() == null) {
+            validate(database, subset.getQueryNormalized(), principal);
+            return;
+        }
+        final Database sources;
+        try {
+            final var execution = SubsetHistory.decode(subset.getExecutionContext());
+            // Stored SQL uses origin names; permissions always come from the current local catalog.
+            final var tables = execution.tables().entrySet().stream().map(entry -> {
+                final var local = SubsetHistory.table(database, subset.getCreationLocation(), execution, entry.getValue());
+                return at.ac.tuwien.ifs.dbrepo.core.entity.cache.Table.builder()
+                        .id(local.getId()).internalName(entry.getKey()).isPublic(local.getIsPublic()).build();
+            }).toList();
+            sources = Database.builder().id(database.getId()).internalName(execution.databaseName())
+                    .accesses(database.getAccesses()).tables(tables).views(database.getViews()).build();
+        } catch (RuntimeException error) {
+            throw denied();
+        }
+        validate(sources, subset.getQueryNormalized(), principal);
+    }
 
     public void validate(Database database, SubsetDto subset, Principal principal) throws NotAllowedException {
         if (AuthUtil.isSystem(principal)) {

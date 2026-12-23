@@ -1,6 +1,13 @@
 <template>
+  <IdentifierSummary
+    v-if="unavailableCitation"
+    :identifier="unavailableCitation" />
+  <v-alert v-else-if="!canViewTableData" :type="resourceError ? 'error' : 'info'" variant="tonal" role="status">
+    {{ $t(resourceError ? 'dataState.metadataFailed' : !table ? 'dataState.loading' : 'dataState.private') }}
+    <v-btn v-if="resourceError" variant="text" @click="retryMetadata">{{ $t('dataState.retry') }}</v-btn>
+  </v-alert>
   <div
-    v-if="canViewTableData">
+    v-else-if="canViewTableData">
     <TableToolbar />
     <v-toolbar
       :color="versionColor"
@@ -67,6 +74,7 @@
       <QueryResults
         id="query-results"
         ref="queryResults"
+        :key="resourceKey"
         class="mt-0 mb-0"
         type="table"
         :select="canSelectTuples"
@@ -114,7 +122,7 @@ const { loggedIn } = useOidcAuth()
 <script>
 import TableHistory from '@/components/table/TableHistory.vue'
 import TableToolbar from '@/components/table/TableToolbar.vue'
-import { formatTimestamp } from '@/utils'
+import { formatTimestamp, isSecondaryReplica } from '@/utils'
 import { useCacheStore } from '@/stores/cache.js'
 import EditTuple from '@/components/dialogs/EditTuple.vue'
 import BlobDownload from '@/components/table/BlobDownload.vue'
@@ -187,11 +195,21 @@ export default {
     }
   },
   computed: {
+    unavailableCitation () {
+      return this.table?.identifiers?.find(identifier => identifier.data_unavailable_at)
+    },
+    resourceError () {
+      return this.cacheStore.resourceErrors.table
+    },
+    resourceKey () {
+      return this.canViewTableData ? `${this.$route.params.database_id}/${this.$route.params.table_id}` : null
+    },
     database () {
       return this.cacheStore.getDatabase
     },
     table () {
-      return this.cacheStore.getTable
+      const resource = this.cacheStore.getTable
+      return resource?.id === this.$route.params.table_id && resource.database_id === this.$route.params.database_id ? resource : null
     },
     roles () {
       return this.cacheStore.getRoles
@@ -233,7 +251,7 @@ export default {
       return this.table.constraints.primary_key.map(pk => pk.column)
     },
     canViewTableData () {
-      if (!this.table) {
+      if (this.unavailableCitation || !this.table) {
         return false
       }
       if (this.cacheStore.isSystemUser || this.table.is_public) {
@@ -246,51 +264,54 @@ export default {
       return userService.hasReadAccess(this.access)
     },
     canAddTuple () {
-      if (!this.roles) {
+      if (this.table?.archived_at || this.secondaryReplica || !this.roles) {
         return false
       }
       const userService = useUserService()
       return userService.hasWriteAccess(this.table, this.access, this.cacheUser) && this.roles.includes('insert-table-data')
     },
     canSelectTuples () {
-      if (!this.roles) {
+      if (this.table?.archived_at || this.secondaryReplica || !this.roles) {
         return false
       }
       const userService = useUserService()
       return userService.hasWriteAccess(this.table, this.access, this.cacheUser) && this.roles.includes('insert-table-data')
     },
     canEditTuple () {
-      if (!this.roles || this.selection === null || this.selection.length !== 1) {
+      if (this.table?.archived_at || this.secondaryReplica || !this.roles || this.selection === null || this.selection.length !== 1) {
         return false
       }
       const userService = useUserService()
       return userService.hasWriteAccess(this.table, this.access, this.cacheUser) && this.roles.includes('insert-table-data')
     },
     canDeleteTuple () {
-      if (!this.roles || this.selection === null || this.selection.length < 1) {
+      if (this.table?.archived_at || this.secondaryReplica || !this.roles || this.selection === null || this.selection.length < 1) {
         return false
       }
       const userService = useUserService()
       return userService.hasWriteAccess(this.table, this.access, this.cacheUser) && this.roles.includes('delete-table-data')
+    },
+    secondaryReplica () {
+      return isSecondaryReplica(this.database, this.$config.public.api.client)
     }
   },
   watch: {
-    canViewTableData: {
+    resourceKey: {
+      immediate: true,
       flush: 'post',
-      handler (canView) {
-        if (canView) {
-          this.reload()
-        }
+      handler (key) {
+        if (key) this.$nextTick(() => { if (this.resourceKey === key) this.reload() })
       }
     },
+
     version () {
       this.reload()
     }
   },
-  mounted () {
-    this.reload()
-  },
   methods: {
+    retryMetadata () {
+      return this.cacheStore.setRouteTable(this.$route.params.database_id, this.$route.params.table_id)
+    },
     addTuple () {
       this.tuple = {}
       this.columns.forEach((c) => {
@@ -409,10 +430,8 @@ export default {
       this.pickVersionDialog = false
     },
     reload () {
+      if (!this.canViewTableData || !this.$refs.queryResults) return
       this.lastReload = new Date()
-      if (!this.canViewTableData) {
-        return
-      }
       this.$refs.queryResults.reExecute(this.$route.params.table_id, this.lastReload)
       this.$refs.queryResults.reExecuteCount(this.$route.params.table_id, this.lastReload)
     },
@@ -435,4 +454,3 @@ export default {
   }
 }
 </script>
-

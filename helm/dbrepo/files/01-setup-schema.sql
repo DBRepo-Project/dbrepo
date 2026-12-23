@@ -66,10 +66,42 @@ CREATE TABLE IF NOT EXISTS `mdb_databases`
     image                 LONGBLOB,
     owned_by              VARCHAR(255) NOT NULL,
     contact_person        VARCHAR(255) NOT NULL,
+    replica_private       BOOLEAN      NOT NULL DEFAULT FALSE,
+    creation_location     VARCHAR(255),
+    origin_owner_site     VARCHAR(255),
+    origin_owner_issuer   VARCHAR(255),
+    origin_owner_subject  VARCHAR(255),
+    origin_owner_username VARCHAR(255),
+    replication_access_status VARCHAR(32),
+    replication_local_username VARCHAR(255),
     created               TIMESTAMP    NOT NULL DEFAULT NOW(),
     last_modified         TIMESTAMP,
     PRIMARY KEY (`id`),
     FOREIGN KEY (`cid`) REFERENCES mdb_containers (`id`)
+) WITH SYSTEM VERSIONING;
+
+CREATE TABLE IF NOT EXISTS `mdb_replication_identity_mappings`
+(
+    id             VARCHAR(36)  NOT NULL DEFAULT UUID(),
+    origin_site    VARCHAR(255) NOT NULL,
+    origin_issuer  VARCHAR(255) NOT NULL,
+    origin_subject VARCHAR(255) NOT NULL,
+    local_username VARCHAR(255) NOT NULL,
+    created        TIMESTAMP    NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (`id`),
+    CONSTRAINT `uq_replication_identity_mapping` UNIQUE (`origin_site`, `origin_issuer`, `origin_subject`)
+);
+
+CREATE TABLE IF NOT EXISTS `mdb_databases_replica_urls`
+(
+    `database_id`         CHAR(36) NOT NULL,
+    `replica_url`         TEXT     NOT NULL,
+    `replica_database_id` CHAR(36) DEFAULT NULL,
+    PRIMARY KEY (`database_id`, `replica_url`(255)),
+    CONSTRAINT `fk_mdb_databases_replica_urls_database`
+        FOREIGN KEY (`database_id`)
+        REFERENCES `mdb_databases` (`id`)
+        ON DELETE CASCADE
 ) WITH SYSTEM VERSIONING;
 
 CREATE TABLE IF NOT EXISTS `mdb_tables`
@@ -85,6 +117,8 @@ CREATE TABLE IF NOT EXISTS `mdb_tables`
     data_length      BIGINT,
     max_data_length  BIGINT,
     avg_row_length   BIGINT,
+    creation_location VARCHAR(255),
+    archived_at      TIMESTAMP(6) NULL DEFAULT NULL,
     created          TIMESTAMP    NOT NULL DEFAULT NOW(),
     versioned        BOOLEAN      NOT NULL DEFAULT TRUE,
     is_public        BOOLEAN      NOT NULL DEFAULT TRUE,
@@ -95,6 +129,18 @@ CREATE TABLE IF NOT EXISTS `mdb_tables`
     UNIQUE (`tDBID`, `internal_name`),
     FOREIGN KEY (`tDBID`) REFERENCES mdb_databases (`id`)
 ) WITH SYSTEM VERSIONING;
+
+CREATE TABLE IF NOT EXISTS `mdb_tables_replica_urls`
+(
+    `table_id`         VARCHAR(36) NOT NULL,
+    `replica_table_id` VARCHAR(36) DEFAULT NULL,
+    `replica_url`      TEXT        NOT NULL,
+    PRIMARY KEY (`table_id`, `replica_url`(255)),
+    CONSTRAINT `fk_mdb_tables_replica_urls_table`
+        FOREIGN KEY (`table_id`)
+        REFERENCES `mdb_tables` (`id`)
+        ON DELETE CASCADE
+);
 
 CREATE TABLE IF NOT EXISTS `mdb_columns`
 (
@@ -261,6 +307,8 @@ CREATE TABLE IF NOT EXISTS `mdb_view`
     Public           BOOLEAN      NOT NULL DEFAULT TRUE,
     is_schema_public BOOLEAN      NOT NULL DEFAULT TRUE,
     InitialView      BOOLEAN      NOT NULL,
+    creation_location VARCHAR(255),
+    archived_at      TIMESTAMP(6) NULL DEFAULT NULL,
     created          TIMESTAMP    NOT NULL DEFAULT NOW(),
     last_modified    TIMESTAMP,
     owned_by         VARCHAR(255) NOT NULL,
@@ -318,6 +366,8 @@ CREATE TABLE IF NOT EXISTS `mdb_identifiers`
     result_hash       VARCHAR(255),
     result_number     BIGINT,
     doi               VARCHAR(255),
+    datacite_repository VARCHAR(255),
+    data_unavailable_at TIMESTAMP(6) NULL,
     created           TIMESTAMP                                    NOT NULL DEFAULT NOW(),
     owned_by          VARCHAR(255)                                 NOT NULL,
     last_modified     TIMESTAMP,
@@ -424,6 +474,7 @@ CREATE TABLE IF NOT EXISTS `mdb_have_access`
     username    VARCHAR(255)                            NOT NULL,
     database_id VARCHAR(36)                             NOT NULL,
     access_type ENUM ('READ', 'WRITE_OWN', 'WRITE_ALL') NOT NULL,
+    sql_grant_pending BOOLEAN NOT NULL DEFAULT FALSE,
     created     TIMESTAMP                               NOT NULL DEFAULT NOW(),
     PRIMARY KEY (username, database_id),
     FOREIGN KEY (`database_id`) REFERENCES mdb_databases (`id`)
@@ -575,4 +626,83 @@ VALUES ('d79cb089-363c-488b-9717-649e44d8fcc5', 'Equal operator', '=',
        ('d79cb089-363c-488b-9717-649e44d8fcc5', 'IS NULL', 'IS NULL', 'https://mariadb.com/kb/en/is-null/'),
        ('d79cb089-363c-488b-9717-649e44d8fcc5', 'REGEXP', 'REGEXP', 'https://mariadb.com/kb/en/regexp/'),
        ('d79cb089-363c-488b-9717-649e44d8fcc5', 'NOT REGEXP', 'NOT REGEXP', 'https://mariadb.com/kb/en/not-regexp/');
+
+CREATE TABLE IF NOT EXISTS `mdb_replication_notification_outbox`
+(
+    id                VARCHAR(36) NOT NULL DEFAULT UUID(),
+    notification_type VARCHAR(64) NOT NULL,
+    http_method       VARCHAR(16) NOT NULL,
+    path              VARCHAR(255) NOT NULL,
+    aggregate_id      VARCHAR(36),
+    payload           LONGTEXT    NOT NULL,
+    status            VARCHAR(32) NOT NULL DEFAULT 'PENDING',
+    attempts          INT         NOT NULL DEFAULT 0,
+    last_error        TEXT,
+    created           TIMESTAMP   NOT NULL DEFAULT NOW(),
+    last_modified     TIMESTAMP,
+    next_attempt_at   TIMESTAMP   NULL DEFAULT NOW(),
+    PRIMARY KEY (`id`),
+    INDEX idx_mdb_replication_notification_outbox_due (`status`, `next_attempt_at`),
+    INDEX idx_mdb_replication_notification_outbox_aggregate (`aggregate_id`)
+);
+CREATE TABLE IF NOT EXISTS mdb_replication_creations (
+    id VARCHAR(36) NOT NULL,
+    kind VARCHAR(16) NOT NULL,
+    parent_id VARCHAR(36) NOT NULL,
+    physical_name VARCHAR(64) NOT NULL,
+    payload_hash VARCHAR(64) NOT NULL,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_replication_creation_name (kind, parent_id, physical_name)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS mdb_table_purge_jobs (
+    table_id        VARCHAR(36)   NOT NULL,
+    database_id     VARCHAR(36)   NOT NULL,
+    operation_id    VARCHAR(36)   NOT NULL,
+    physical_id     BIGINT,
+    coordinator_site VARCHAR(512),
+    physical_name VARCHAR(64),
+    origin_database_id VARCHAR(36),
+    origin_table_id VARCHAR(36),
+    requested_by    VARCHAR(255)  NOT NULL,
+    reason          VARCHAR(2048) NOT NULL,
+    requested_at    TIMESTAMP(6)  NOT NULL,
+    completed_at    TIMESTAMP(6)  NULL,
+    next_attempt_at TIMESTAMP(6)  NULL,
+    last_error      VARCHAR(255),
+    attempts        INT           NOT NULL DEFAULT 0,
+    status          VARCHAR(32)   NOT NULL,
+    PRIMARY KEY (table_id),
+    UNIQUE KEY uq_table_purge_operation (operation_id),
+    INDEX idx_table_purge_due (next_attempt_at),
+    INDEX idx_table_purge_database (database_id)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS mdb_table_purge_subsets (
+    table_id VARCHAR(36) NOT NULL,
+    subset_id VARCHAR(36) NOT NULL,
+    PRIMARY KEY (table_id, subset_id),
+    FOREIGN KEY (table_id) REFERENCES mdb_table_purge_jobs (table_id)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS mdb_table_purge_identifiers (
+    table_id VARCHAR(36) NOT NULL,
+    identifier_id VARCHAR(36) NOT NULL,
+    PRIMARY KEY (table_id, identifier_id),
+    FOREIGN KEY (table_id) REFERENCES mdb_table_purge_jobs (table_id)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS mdb_table_purge_sites (
+    table_id         VARCHAR(36) NOT NULL,
+    position_no      INT NOT NULL,
+    site_url         VARCHAR(512) NOT NULL,
+    site_database_id VARCHAR(36) NOT NULL,
+    site_table_id    VARCHAR(36) NOT NULL,
+    phase            VARCHAR(32) NOT NULL,
+    acknowledged_at  TIMESTAMP(6) NULL,
+    detail           VARCHAR(255),
+    PRIMARY KEY (table_id, position_no),
+    UNIQUE KEY uq_table_purge_site (table_id, site_url),
+    FOREIGN KEY (table_id) REFERENCES mdb_table_purge_jobs (table_id)
+) ENGINE=InnoDB;
 COMMIT;

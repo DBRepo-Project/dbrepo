@@ -3,6 +3,9 @@ package at.ac.tuwien.ifs.dbrepo.endpoints;
 import at.ac.tuwien.ifs.dbrepo.core.api.database.DatabaseDto;
 import at.ac.tuwien.ifs.dbrepo.core.api.database.query.ImportDto;
 import at.ac.tuwien.ifs.dbrepo.core.api.database.table.*;
+import at.ac.tuwien.ifs.dbrepo.core.api.replication.DataReplicationDto;
+import at.ac.tuwien.ifs.dbrepo.core.api.replication.TupleReplicationTimestampDto;
+import at.ac.tuwien.ifs.dbrepo.core.entity.cache.Column;
 import at.ac.tuwien.ifs.dbrepo.core.entity.cache.Database;
 import at.ac.tuwien.ifs.dbrepo.core.entity.cache.Table;
 import at.ac.tuwien.ifs.dbrepo.core.exception.*;
@@ -13,6 +16,9 @@ import at.ac.tuwien.ifs.dbrepo.service.AnalyseService;
 import at.ac.tuwien.ifs.dbrepo.service.DataService;
 import at.ac.tuwien.ifs.dbrepo.service.QueryResultStream;
 import at.ac.tuwien.ifs.dbrepo.service.MetadataService;
+import at.ac.tuwien.ifs.dbrepo.service.ReplicationService;
+import at.ac.tuwien.ifs.dbrepo.service.ReplicationTimestampService;
+import at.ac.tuwien.ifs.dbrepo.service.impl.ReplicationInboxService;
 import at.ac.tuwien.ifs.dbrepo.service.TableService;
 import at.ac.tuwien.ifs.dbrepo.service.StorageService;
 import at.ac.tuwien.ifs.dbrepo.core.storage.UploadMetadata;
@@ -33,13 +39,14 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
-import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
-import org.springframework.security.core.userdetails.User;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 
@@ -63,15 +70,23 @@ public class TableEndpoint {
     private final MariaDbMapper mariaDbMapper;
     private final AnalyseService analyseService;
     private final MetadataService metadataService;
+    private final ReplicationService replicationService;
+    private final ReplicationTimestampService replicationTimestampService;
+    private final ReplicationInboxService replicationInboxService;
     private final EndpointValidator endpointValidator;
     private final MetadataServiceGateway metadataServiceGateway;
     private final KeycloakGateway keycloakGateway;
 
     private static final String MEDIA_TYPE_TEXT_CSV = "text/csv";
 
+    @Value("${dbrepo.baseUrl:http://localhost}")
+    private String baseUrl;
+
     @Autowired
     public TableEndpoint(DataService dataService, TableService tableService,
                          MariaDbMapper mariaDbMapper, AnalyseService analyseService, MetadataService metadataService,
+                         ReplicationService replicationService, ReplicationTimestampService replicationTimestampService,
+                         ReplicationInboxService replicationInboxService,
                          EndpointValidator endpointValidator, MetadataServiceGateway metadataServiceGateway, StorageService storageService, KeycloakGateway keycloakGateway) {
         this.dataService = dataService;
         this.tableService = tableService;
@@ -79,6 +94,9 @@ public class TableEndpoint {
         this.mariaDbMapper = mariaDbMapper;
         this.analyseService = analyseService;
         this.metadataService = metadataService;
+        this.replicationService = replicationService;
+        this.replicationTimestampService = replicationTimestampService;
+        this.replicationInboxService = replicationInboxService;
         this.endpointValidator = endpointValidator;
         this.metadataServiceGateway = metadataServiceGateway;
         this.keycloakGateway = keycloakGateway;
@@ -275,6 +293,7 @@ public class TableEndpoint {
             }
         }
         try {
+            tableService.requireDataAvailable(database, table);
             final HttpHeaders headers = new HttpHeaders();
             if (request.getMethod().equals("HEAD")) {
                 headers.set("Access-Control-Expose-Headers", "X-Count");
@@ -327,7 +346,7 @@ public class TableEndpoint {
         if (sortColumn != null) {
             return List.of(validateSortColumn(table, sortColumn));
         }
-        return resolvePrimaryKeySortColumns(database, table);
+        return tableService.getPrimaryKeyColumns(database, table.getInternalName());
     }
 
     private String validateSortColumn(Table table, String sortColumn) throws ColumnNotFoundException {
@@ -339,15 +358,71 @@ public class TableEndpoint {
                 .orElseThrow(() -> new ColumnNotFoundException("Failed to find column: " + sortColumn));
     }
 
-    private List<String> resolvePrimaryKeySortColumns(Database database, Table table)
-            throws SQLException, TableNotFoundException {
-        final TableDto inspectedTable = tableService.inspect(database, table.getInternalName());
-        if (inspectedTable.getConstraints() == null || inspectedTable.getConstraints().getPrimaryKey() == null) {
-            return List.of();
+    private void validateTimestampBatch(List<TupleReplicationTimestampDto> timestamps, boolean requireRowEnd)
+            throws TableMalformedException {
+        if (timestamps == null || timestamps.isEmpty()) {
+            throw new TableMalformedException("Replication timestamp payload is empty");
         }
-        return inspectedTable.getConstraints().getPrimaryKey().stream()
-                .map(primaryKey -> primaryKey.getColumn().getInternalName())
-                .toList();
+        for (TupleReplicationTimestampDto timestamp : timestamps) {
+            if (timestamp.getSiteUrl() == null || timestamp.getSiteUrl().isBlank()
+                    || timestamp.getReplicationId() == null || timestamp.getReplicationId().isBlank()
+                    || timestamp.getDatabaseId() == null || timestamp.getTableId() == null
+                    || timestamp.getRowStart() == null) {
+                throw new TableMalformedException("Replication timestamp payload is malformed");
+            }
+            if (requireRowEnd && timestamp.getRowEnd() == null) {
+                throw new TableMalformedException("Replication timestamp payload is missing rowEnd");
+            }
+        }
+    }
+
+    @GetMapping("/{tableId}/data/replicate")
+    @PreAuthorize("hasAuthority('system')")
+    @Observed(name = "dbrepo_table_data_replicate_export")
+    @Operation(summary = "Export replicated table data",
+            security = {@SecurityRequirement(name = "basicAuth")},
+            hidden = true)
+    @ApiResponses(value = {
+            @ApiResponse(responseCode = "200",
+                    description = "Exported replicated table data",
+                    content = {@Content(
+                            mediaType = "application/json",
+                            schema = @Schema(implementation = ReplicationSynchronisationDataDto.class))}),
+            @ApiResponse(responseCode = "400",
+                    description = "Replication export request is malformed",
+                    content = {@Content}),
+            @ApiResponse(responseCode = "404",
+                    description = "Failed to find table in metadata database",
+                    content = {@Content}),
+            @ApiResponse(responseCode = "503",
+                    description = "Failed to establish connection with the metadata service or data database",
+                    content = {@Content}),
+    })
+    public ResponseEntity<ReplicationSynchronisationDataDto> getReplicationData(
+            @NotNull @PathVariable("databaseId") UUID databaseId,
+            @NotNull @PathVariable("tableId") UUID tableId,
+            @RequestParam(required = false) Long page,
+            @RequestParam(required = false) Long size)
+            throws DatabaseUnavailableException, RemoteUnavailableException, TableNotFoundException,
+            TableMalformedException, QueryMalformedException, MetadataServiceException, DatabaseNotFoundException,
+            PaginationException {
+        log.debug("endpoint export replicated table data, databaseId={}, tableId={}, page={}, size={}", databaseId,
+                tableId, page, size);
+        endpointValidator.validateDataParams(page, size);
+        if (page == null) {
+            page = 0L;
+        }
+        if (size == null) {
+            size = 100L;
+        }
+        final Table table = metadataService.getTable(databaseId, tableId);
+        final Database database = metadataService.getDatabase(databaseId);
+        try {
+            return ResponseEntity.ok(tableService.getReplicationData(database, table, page, size, baseUrl));
+        } catch (SQLException e) {
+            log.error("Failed to establish connection to database: {}", e.getMessage());
+            throw new DatabaseUnavailableException("Failed to establish connection to database: " + e.getMessage(), e);
+        }
     }
 
     @PostMapping("/{tableId}/data")
@@ -383,11 +458,55 @@ public class TableEndpoint {
         final Database database = metadataServiceGateway.getDatabaseById(databaseId);
         final Table table = currentTable(database, databaseId, tableId);
         endpointValidator.validateOnlyWriteAccess(database, table, principal);
+        endpointValidator.validatePrimaryWriteLocation(database, table, principal);
         validateUploadValues(table, data.getData(), principal);
         try {
             tableService.createTuple(database, table, data);
             return ResponseEntity.status(HttpStatus.CREATED)
                     .build();
+        } catch (SQLException e) {
+            log.error("Failed to establish connection to database: {}", e.getMessage());
+            throw new DatabaseUnavailableException("Failed to establish connection to database: " + e.getMessage(), e);
+        }
+    }
+
+    @PostMapping("/{tableId}/data/replicate")
+    @PreAuthorize("hasAnyAuthority('system', 'replication')")
+    @Observed(name = "dbrepo_table_data_replicate_create")
+    @Operation(summary = "Insert replicated tuple",
+            security = {@SecurityRequirement(name = "basicAuth")},
+            hidden = true)
+    @ApiResponses(value = {
+            @ApiResponse(responseCode = "201",
+                    description = "Created replicated table data",
+                    content = {@Content(
+                            mediaType = "application/json",
+                            schema = @Schema(implementation = TupleWithTimestampsDto.class))}),
+            @ApiResponse(responseCode = "400",
+                    description = "Replicated table data is malformed",
+                    content = {@Content}),
+            @ApiResponse(responseCode = "404",
+                    description = "Failed to find table in metadata database or blob in storage service",
+                    content = {@Content}),
+            @ApiResponse(responseCode = "503",
+                    description = "Failed to establish connection with the metadata service or storage service",
+                    content = {@Content}),
+    })
+    public ResponseEntity<TupleWithTimestampsDto> insertTupleForReplication(
+            @NotNull @PathVariable("databaseId") UUID databaseId,
+            @NotNull @PathVariable("tableId") UUID tableId,
+            @Valid @RequestBody DataReplicationDto data)
+            throws DatabaseUnavailableException, RemoteUnavailableException, TableNotFoundException,
+            TableMalformedException, QueryMalformedException, StorageUnavailableException, StorageNotFoundException,
+            MetadataServiceException, DatabaseNotFoundException {
+        log.debug("endpoint insert replicated table data, databaseId={}, tableId={}", databaseId, tableId);
+        final Table table = metadataService.getTable(databaseId, tableId);
+        final Database database = metadataService.getDatabase(databaseId);
+        try {
+            final TupleWithTimestampsDto created = replicationInboxService.apply(database, table, data,
+                    org.springframework.http.HttpMethod.POST);
+            return ResponseEntity.status(HttpStatus.CREATED)
+                    .body(created);
         } catch (SQLException e) {
             log.error("Failed to establish connection to database: {}", e.getMessage());
             throw new DatabaseUnavailableException("Failed to establish connection to database: " + e.getMessage(), e);
@@ -415,10 +534,11 @@ public class TableEndpoint {
         if (!AuthUtil.isSystem(principal) || publisher == null || publisher.isBlank()) {
             throw new NotAllowedException("An internal caller and broker-validated publisher are required");
         }
-        keycloakGateway.validatePublisher(publisher);
-        // The worker is authenticated separately; database/table and upload checks use the publisher.
-        final User user = new User(publisher, "", List.of());
-        final Principal actor = new UsernamePasswordAuthenticationToken(user, null, user.getAuthorities());
+        final String subject = keycloakGateway.validatePublisher(publisher);
+        // Resolve the subject from Keycloak; never inherit the worker's system authority.
+        final Jwt identity = Jwt.withTokenValue("amqp-publisher").header("alg", "none")
+                .subject(subject).claim("preferred_username", publisher).build();
+        final Principal actor = new JwtAuthenticationToken(identity, List.of());
         return insertRawTuple(databaseId, tableId, data, actor);
     }
 
@@ -456,12 +576,55 @@ public class TableEndpoint {
         final Database database = metadataServiceGateway.getDatabaseById(databaseId);
         final Table table = currentTable(database, databaseId, tableId);
         endpointValidator.validateOnlyWriteAccess(database, table, principal);
+        endpointValidator.validatePrimaryWriteLocation(database, table, principal);
         validateUploadValues(table, data.getData(), principal);
         validateUploadValues(table, data.getKeys(), principal);
         try {
             tableService.updateTuple(database, table, data);
             return ResponseEntity.status(HttpStatus.ACCEPTED)
                     .build();
+        } catch (SQLException e) {
+            log.error("Failed to establish connection to database: {}", e.getMessage());
+            throw new DatabaseUnavailableException("Failed to establish connection to database: " + e.getMessage(), e);
+        }
+    }
+
+    @PutMapping("/{tableId}/data/replicate")
+    @PreAuthorize("hasAnyAuthority('system', 'replication')")
+    @Observed(name = "dbrepo_table_data_replicate_update")
+    @Operation(summary = "Update replicated tuple",
+            security = {@SecurityRequirement(name = "basicAuth")},
+            hidden = true)
+    @ApiResponses(value = {
+            @ApiResponse(responseCode = "200",
+                    description = "Updated replicated table data",
+                    content = {@Content(
+                            mediaType = "application/json",
+                            schema = @Schema(implementation = TupleWithTimestampsDto.class))}),
+            @ApiResponse(responseCode = "400",
+                    description = "Replicated table data is malformed",
+                    content = {@Content}),
+            @ApiResponse(responseCode = "404",
+                    description = "Failed to find table in metadata database or blob in storage service",
+                    content = {@Content}),
+            @ApiResponse(responseCode = "503",
+                    description = "Failed to establish connection with the metadata service or storage service",
+                    content = {@Content}),
+    })
+    public ResponseEntity<TupleWithTimestampsDto> updateTupleForReplication(
+            @NotNull @PathVariable("databaseId") UUID databaseId,
+            @NotNull @PathVariable("tableId") UUID tableId,
+            @Valid @RequestBody DataReplicationDto data)
+            throws DatabaseUnavailableException, RemoteUnavailableException, TableNotFoundException,
+            TableMalformedException, QueryMalformedException, StorageUnavailableException, StorageNotFoundException,
+            MetadataServiceException, DatabaseNotFoundException {
+        log.debug("endpoint update replicated table data, databaseId={}, tableId={}", databaseId, tableId);
+        final Table table = metadataService.getTable(databaseId, tableId);
+        final Database database = metadataService.getDatabase(databaseId);
+        try {
+            final TupleWithTimestampsDto updated = replicationInboxService.apply(database, table, data,
+                    org.springframework.http.HttpMethod.PUT);
+            return ResponseEntity.ok(updated);
         } catch (SQLException e) {
             log.error("Failed to establish connection to database: {}", e.getMessage());
             throw new DatabaseUnavailableException("Failed to establish connection to database: " + e.getMessage(), e);
@@ -502,11 +665,180 @@ public class TableEndpoint {
         final Database database = metadataServiceGateway.getDatabaseById(databaseId);
         final Table table = currentTable(database, databaseId, tableId);
         endpointValidator.validateOnlyWriteAccess(database, table, principal);
+        endpointValidator.validatePrimaryWriteLocation(database, table, principal);
         validateUploadValues(table, data.getKeys(), principal);
         try {
             tableService.deleteTuple(database, table, data);
             return ResponseEntity.status(HttpStatus.ACCEPTED)
                     .build();
+        } catch (SQLException e) {
+            log.error("Failed to establish connection to database: {}", e.getMessage());
+            throw new DatabaseUnavailableException("Failed to establish connection to database: " + e.getMessage(), e);
+        }
+    }
+
+    @DeleteMapping("/{tableId}/data/replicate")
+    @PreAuthorize("hasAnyAuthority('system', 'replication')")
+    @Observed(name = "dbrepo_table_data_replicate_delete")
+    @Operation(summary = "Delete replicated tuple",
+            security = {@SecurityRequirement(name = "basicAuth")},
+            hidden = true)
+    @ApiResponses(value = {
+            @ApiResponse(responseCode = "200",
+                    description = "Deleted replicated table data",
+                    content = {@Content(
+                            mediaType = "application/json",
+                            schema = @Schema(implementation = TupleWithTimestampsDto.class))}),
+            @ApiResponse(responseCode = "400",
+                    description = "Replicated table data is malformed",
+                    content = {@Content}),
+            @ApiResponse(responseCode = "404",
+                    description = "Failed to find table in metadata database or blob in storage service",
+                    content = {@Content}),
+            @ApiResponse(responseCode = "503",
+                    description = "Failed to establish connection with the metadata service or storage service",
+                    content = {@Content}),
+    })
+    public ResponseEntity<TupleWithTimestampsDto> deleteTupleForReplication(
+            @NotNull @PathVariable("databaseId") UUID databaseId,
+            @NotNull @PathVariable("tableId") UUID tableId,
+            @Valid @RequestBody DataReplicationDto data)
+            throws DatabaseUnavailableException, RemoteUnavailableException, TableNotFoundException,
+            TableMalformedException, QueryMalformedException, StorageUnavailableException, StorageNotFoundException,
+            MetadataServiceException, DatabaseNotFoundException {
+        log.debug("endpoint delete replicated table data, databaseId={}, tableId={}", databaseId, tableId);
+        final Table table = metadataService.getTable(databaseId, tableId);
+        final Database database = metadataService.getDatabase(databaseId);
+        try {
+            final TupleWithTimestampsDto deleted = replicationInboxService.apply(database, table, data,
+                    org.springframework.http.HttpMethod.DELETE);
+            return ResponseEntity.ok(deleted);
+        } catch (SQLException e) {
+            log.error("Failed to establish connection to database: {}", e.getMessage());
+            throw new DatabaseUnavailableException("Failed to establish connection to database: " + e.getMessage(), e);
+        }
+    }
+
+    @PostMapping("/{tableId}/timestamps")
+    @PreAuthorize("hasAnyAuthority('system', 'replication')")
+    @Observed(name = "dbrepo_table_replication_timestamps_create")
+    @Operation(summary = "Insert replication timestamps",
+            security = {@SecurityRequirement(name = "basicAuth")},
+            hidden = true)
+    @ApiResponses(value = {
+            @ApiResponse(responseCode = "200",
+                    description = "Inserted replication timestamps",
+                    content = {@Content(
+                            mediaType = "application/json",
+                            schema = @Schema(implementation = Map.class))}),
+            @ApiResponse(responseCode = "400",
+                    description = "Replication timestamp payload is malformed",
+                    content = {@Content}),
+            @ApiResponse(responseCode = "404",
+                    description = "Failed to find table in metadata database",
+                    content = {@Content}),
+            @ApiResponse(responseCode = "503",
+                    description = "Failed to establish connection with the metadata service or data database",
+                    content = {@Content}),
+    })
+    public ResponseEntity<Map<String, Object>> receiveReplicationTimestamps(
+            @NotNull @PathVariable("databaseId") UUID databaseId,
+            @NotNull @PathVariable("tableId") UUID tableId,
+            @Valid @RequestBody List<TupleReplicationTimestampDto> timestamps)
+            throws DatabaseUnavailableException, RemoteUnavailableException, TableNotFoundException,
+            TableMalformedException, MetadataServiceException, DatabaseNotFoundException {
+        log.debug("endpoint insert replication timestamps, databaseId={}, tableId={}, count={}", databaseId, tableId,
+                timestamps != null ? timestamps.size() : 0);
+        final Database database = metadataService.getDatabase(databaseId);
+        metadataService.getTable(databaseId, tableId);
+        validateTimestampBatch(timestamps, false);
+        try {
+            replicationTimestampService.saveTimestamps(database, timestamps);
+            return ResponseEntity.ok(Map.of("processed", timestamps.size()));
+        } catch (SQLException e) {
+            log.error("Failed to establish connection to database: {}", e.getMessage());
+            throw new DatabaseUnavailableException("Failed to establish connection to database: " + e.getMessage(), e);
+        }
+    }
+
+    @PutMapping("/{tableId}/timestamps")
+    @PreAuthorize("hasAnyAuthority('system', 'replication')")
+    @Observed(name = "dbrepo_table_replication_timestamps_update")
+    @Operation(summary = "Update replication timestamps",
+            security = {@SecurityRequirement(name = "basicAuth")},
+            hidden = true)
+    @ApiResponses(value = {
+            @ApiResponse(responseCode = "200",
+                    description = "Updated replication timestamps",
+                    content = {@Content(
+                            mediaType = "application/json",
+                            schema = @Schema(implementation = Map.class))}),
+            @ApiResponse(responseCode = "400",
+                    description = "Replication timestamp payload is malformed",
+                    content = {@Content}),
+            @ApiResponse(responseCode = "404",
+                    description = "Failed to find table in metadata database",
+                    content = {@Content}),
+            @ApiResponse(responseCode = "503",
+                    description = "Failed to establish connection with the metadata service or data database",
+                    content = {@Content}),
+    })
+    public ResponseEntity<Map<String, Object>> updateReplicationTimestamps(
+            @NotNull @PathVariable("databaseId") UUID databaseId,
+            @NotNull @PathVariable("tableId") UUID tableId,
+            @Valid @RequestBody List<TupleReplicationTimestampDto> timestamps)
+            throws DatabaseUnavailableException, RemoteUnavailableException, TableNotFoundException,
+            TableMalformedException, MetadataServiceException, DatabaseNotFoundException {
+        log.debug("endpoint update replication timestamps, databaseId={}, tableId={}, count={}", databaseId, tableId,
+                timestamps != null ? timestamps.size() : 0);
+        final Database database = metadataService.getDatabase(databaseId);
+        metadataService.getTable(databaseId, tableId);
+        validateTimestampBatch(timestamps, false);
+        try {
+            replicationTimestampService.closeAndSaveTimestamps(database, timestamps);
+            return ResponseEntity.ok(Map.of("processed", timestamps.size()));
+        } catch (SQLException e) {
+            log.error("Failed to establish connection to database: {}", e.getMessage());
+            throw new DatabaseUnavailableException("Failed to establish connection to database: " + e.getMessage(), e);
+        }
+    }
+
+    @PatchMapping("/{tableId}/timestamps")
+    @PreAuthorize("hasAnyAuthority('system', 'replication')")
+    @Observed(name = "dbrepo_table_replication_timestamps_close")
+    @Operation(summary = "Close replication timestamps",
+            security = {@SecurityRequirement(name = "basicAuth")},
+            hidden = true)
+    @ApiResponses(value = {
+            @ApiResponse(responseCode = "200",
+                    description = "Closed replication timestamps",
+                    content = {@Content(
+                            mediaType = "application/json",
+                            schema = @Schema(implementation = Map.class))}),
+            @ApiResponse(responseCode = "400",
+                    description = "Replication timestamp payload is malformed",
+                    content = {@Content}),
+            @ApiResponse(responseCode = "404",
+                    description = "Failed to find table in metadata database",
+                    content = {@Content}),
+            @ApiResponse(responseCode = "503",
+                    description = "Failed to establish connection with the metadata service or data database",
+                    content = {@Content}),
+    })
+    public ResponseEntity<Map<String, Object>> closeReplicationTimestamps(
+            @NotNull @PathVariable("databaseId") UUID databaseId,
+            @NotNull @PathVariable("tableId") UUID tableId,
+            @Valid @RequestBody List<TupleReplicationTimestampDto> timestamps)
+            throws DatabaseUnavailableException, RemoteUnavailableException, TableNotFoundException,
+            TableMalformedException, MetadataServiceException, DatabaseNotFoundException {
+        log.debug("endpoint close replication timestamps, databaseId={}, tableId={}, count={}", databaseId, tableId,
+                timestamps != null ? timestamps.size() : 0);
+        final Database database = metadataService.getDatabase(databaseId);
+        metadataService.getTable(databaseId, tableId);
+        validateTimestampBatch(timestamps, true);
+        try {
+            replicationTimestampService.updateTimestampRowEnds(database, timestamps);
+            return ResponseEntity.ok(Map.of("processed", timestamps.size()));
         } catch (SQLException e) {
             log.error("Failed to establish connection to database: {}", e.getMessage());
             throw new DatabaseUnavailableException("Failed to establish connection to database: " + e.getMessage(), e);
@@ -561,6 +893,7 @@ public class TableEndpoint {
             endpointValidator.validateOnlyAccess(database, principal);
         }
         try {
+            tableService.requireDataAvailable(database, table);
             final List<TableHistoryDto> dto = tableService.history(database, table, size);
             return ResponseEntity.status(HttpStatus.OK)
                     .body(dto);
@@ -649,6 +982,7 @@ public class TableEndpoint {
         final Database database = metadataServiceGateway.getDatabaseById(databaseId);
         final Table table = currentTable(database, databaseId, tableId);
         endpointValidator.validateOnlyWriteAccess(database, table, principal);
+        endpointValidator.validatePrimaryWriteLocation(database, table, principal);
         storageService.requireUploadOwner(data.getLocation(), UploadMetadata.ownerId(principal));
         if (data.getLineTermination() == null) {
             data.setLineTermination("\\r\\n");

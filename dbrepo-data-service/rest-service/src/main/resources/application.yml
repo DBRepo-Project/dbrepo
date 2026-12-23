@@ -104,6 +104,7 @@ dbrepo:
     analyseService: "${ANALYSE_SERVICE_ENDPOINT:http://analyse-service:8080}"
     authService: "${AUTH_SERVICE_ENDPOINT:http://auth-service:8080}"
     computeService: "${COMPUTE_SERVICE_ENDPOINT:local[*]}"
+    replicationService: "${REPLICATION_SERVICE_ENDPOINT:http://replication-service:8080}"
   s3:
     bucket: "${S3_BUCKET:dbrepo}"
     region: "${S3_REGION:default}"
@@ -123,6 +124,18 @@ dbrepo:
   exchangeName: "${BROKER_EXCHANGE_NAME:dbrepo}"
   connectionTimeout: "${SPARQL_CONNECTION_TIMEOUT:10000}"
   baseUrl: "${BASE_URL:http://localhost}"
+  replication:
+    allowedSites: "${REPLICATION_ALLOWED_SITES:}"
+    username: "${REPLICATION_USERNAME:replication}"
+    password: "${REPLICATION_PASSWORD:replication}"
+    tupleOutbox:
+      enabled: "${TUPLE_REPLICATION_OUTBOX_ENABLED:true}"
+      retryDelayMs: "${TUPLE_REPLICATION_OUTBOX_RETRY_DELAY_MS:30000}"
+      retryDelaySeconds: "${TUPLE_REPLICATION_OUTBOX_RETRY_DELAY_SECONDS:30}"
+      maxRetryDelaySeconds: "${TUPLE_REPLICATION_OUTBOX_MAX_RETRY_DELAY_SECONDS:900}"
+      maxAttempts: "${TUPLE_REPLICATION_OUTBOX_MAX_ATTEMPTS:20}"
+      batchSize: "${TUPLE_REPLICATION_OUTBOX_BATCH_SIZE:25}"
+      processingTimeoutSeconds: "${TUPLE_REPLICATION_OUTBOX_PROCESSING_TIMEOUT_SECONDS:300}"
   spark:
     hadoop:
       fs:

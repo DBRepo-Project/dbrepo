@@ -74,6 +74,107 @@ public class SubsetEndpointUnitTest extends BaseTest {
     @Autowired
     private SubsetEndpoint subsetEndpoint;
 
+    @org.junit.jupiter.api.BeforeEach
+    void executionQueries() throws Exception {
+        when(subsetService.executionQuery(any(), any())).thenAnswer(call ->
+                ((at.ac.tuwien.ifs.dbrepo.core.entity.cache.Subset) call.getArgument(1)).getQueryNormalized());
+    }
+
+    @Test
+    void replayRejectsChangedResultBeforeReturningAnyRows() throws Exception {
+        QUERY_5_CACHE.setResultHash("v2:reference");
+        TABLE_8_CACHE.setIsPublic(true);
+        DATABASE_3_CACHE.setTables(List.of(TABLE_8_CACHE));
+        when(metadataServiceGateway.getDatabaseById(DATABASE_3_ID)).thenReturn(DATABASE_3_CACHE);
+        when(subsetService.findById(DATABASE_3_CACHE, QUERY_5_ID)).thenReturn(QUERY_5_CACHE);
+        when(subsetService.getMetadata(DATABASE_3_CACHE, QUERY_5_STATEMENT_NORMALIZED))
+                .thenReturn(SubsetMetadata.builder().resultHash("v2:changed").resultCount(QUERY_5_RESULT_NUMBER).build());
+        for (String method : List.of("GET", "HEAD")) {
+            when(httpServletRequest.getMethod()).thenReturn(method);
+            assertThrows(SubsetIntegrityMismatchException.class, () -> subsetEndpoint.getData(DATABASE_3_ID, QUERY_5_ID,
+                    null, "application/json", httpServletRequest, null, null, null));
+        }
+        verifyNoInteractions(dataService);
+    }
+
+    @Test
+    void replayStreamsHistoricalQueryWithIntegrityAndResultColumnHeaders() throws Exception {
+        final String executionQuery = "SELECT 20 AS historical_value";
+        QUERY_5_CACHE.setResultHash("v2:reference");
+        TABLE_8_CACHE.setIsPublic(true);
+        DATABASE_3_CACHE.setTables(List.of(TABLE_8_CACHE));
+        when(metadataServiceGateway.getDatabaseById(DATABASE_3_ID)).thenReturn(DATABASE_3_CACHE);
+        when(subsetService.findById(DATABASE_3_CACHE, QUERY_5_ID)).thenReturn(QUERY_5_CACHE);
+        when(subsetService.executionQuery(DATABASE_3_CACHE, QUERY_5_CACHE)).thenReturn(executionQuery);
+        when(subsetService.getMetadata(DATABASE_3_CACHE, executionQuery))
+                .thenReturn(SubsetMetadata.builder().resultHash("v2:reference").resultCount(QUERY_5_RESULT_NUMBER).build());
+        when(httpServletRequest.getMethod()).thenReturn("GET");
+        for (String format : List.of("application/json", "text/csv")) {
+            final QueryResultStream stream = mock(QueryResultStream.class);
+            when(stream.getColumns()).thenReturn(List.of("historical_value"));
+            when(dataService.query(eq(DATABASE_3_CACHE), anyString())).thenReturn(stream);
+            final var response = subsetEndpoint.getData(DATABASE_3_ID, QUERY_5_ID, null, format,
+                    httpServletRequest, null, 0L, 10L);
+            assertEquals("historical_value", response.getHeaders().getFirst("X-Headers"));
+            assertEquals("verified", response.getHeaders().getFirst("X-Integrity"));
+            assertEquals("historical-re-execution", response.getHeaders().getFirst("X-Result-Mode"));
+            final var output = new java.io.ByteArrayOutputStream();
+            response.getBody().writeTo(output);
+            verify(stream).closeOnCompletion(httpServletRequest);
+            if (format.equals("text/csv")) {
+                verify(stream).writeCsv(output);
+            } else {
+                verify(stream).writeJson(output);
+            }
+        }
+        verify(dataService, times(2)).query(eq(DATABASE_3_CACHE), contains(executionQuery));
+    }
+
+    @Test
+    void replayVerifiesHashAndCountAndLabelsLegacyResults() throws Exception {
+        QUERY_5_CACHE.setResultHash("v2:reference");
+        TABLE_8_CACHE.setIsPublic(true);
+        DATABASE_3_CACHE.setTables(List.of(TABLE_8_CACHE));
+        when(metadataServiceGateway.getDatabaseById(DATABASE_3_ID)).thenReturn(DATABASE_3_CACHE);
+        when(subsetService.findById(DATABASE_3_CACHE, QUERY_5_ID)).thenReturn(QUERY_5_CACHE);
+        when(httpServletRequest.getMethod()).thenReturn("HEAD");
+        when(subsetService.getMetadata(DATABASE_3_CACHE, QUERY_5_STATEMENT_NORMALIZED))
+                .thenReturn(SubsetMetadata.builder().resultHash("v2:reference").resultCount(QUERY_5_RESULT_NUMBER).build());
+        assertEquals("verified", subsetEndpoint.getData(DATABASE_3_ID, QUERY_5_ID, null, "application/json",
+                httpServletRequest, null, null, null).getHeaders().getFirst("X-Integrity"));
+        QUERY_5_CACHE.setResultNumber(QUERY_5_RESULT_NUMBER + 1);
+        assertThrows(SubsetIntegrityMismatchException.class, () -> subsetEndpoint.getData(DATABASE_3_ID, QUERY_5_ID, null,
+                "application/json", httpServletRequest, null, null, null));
+        QUERY_5_CACHE.setResultHash("legacy");
+        assertEquals("legacy-unverified", subsetEndpoint.getData(DATABASE_3_ID, QUERY_5_ID, null, "application/json",
+                httpServletRequest, null, null, null).getHeaders().getFirst("X-Integrity"));
+    }
+
+    @Test
+    @WithMockUser(authorities = "system")
+    void queryStoreUpgradeIsExplicitAndSystemOnly() throws Exception {
+        when(metadataService.getDatabase(DATABASE_3_ID)).thenReturn(DATABASE_3_CACHE);
+        assertEquals(HttpStatus.NO_CONTENT, subsetEndpoint.upgradeQueryStore(DATABASE_3_ID).getStatusCode());
+        verify(subsetService).upgradeQueryStore(DATABASE_3_CACHE);
+    }
+
+    @Test
+    @WithMockUser(authorities = "system")
+    void queryStoreUpgradeTranslatesSqlFailuresWithoutHidingTheirCause() throws Exception {
+        when(metadataService.getDatabase(DATABASE_3_ID)).thenReturn(DATABASE_3_CACHE);
+        final var failure = new SQLException("upgrade failed");
+        doThrow(failure).when(subsetService).upgradeQueryStore(DATABASE_3_CACHE);
+        assertSame(failure, assertThrows(DatabaseUnavailableException.class,
+                () -> subsetEndpoint.upgradeQueryStore(DATABASE_3_ID)).getCause());
+    }
+
+    @Test
+    @WithMockUser(authorities = "replication")
+    void replicationCredentialCannotUpgradeQueryStores() {
+        assertThrows(org.springframework.security.access.AccessDeniedException.class,
+                () -> subsetEndpoint.upgradeQueryStore(DATABASE_3_ID));
+    }
+
     @BeforeEach
     void prepareSourceCatalog() {
         DATABASE_3_CACHE.setTables(List.of(TABLE_8_CACHE));

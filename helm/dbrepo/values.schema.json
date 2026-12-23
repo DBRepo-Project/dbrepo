@@ -458,6 +458,14 @@
         "computeservice": {
             "type": "object",
             "properties": {
+                "containerPorts": {
+                    "type": "object",
+                    "properties": {
+                        "http": {
+                            "type": "integer"
+                        }
+                    }
+                },
                 "endpoint": {
                     "type": "string"
                 }
@@ -750,6 +758,9 @@
                 "setupJob": {
                     "type": "object",
                     "properties": {
+                        "backoffLimit": {
+                            "type": "integer"
+                        },
                         "enabled": {
                             "type": "boolean"
                         },
@@ -757,6 +768,9 @@
                             "type": "object",
                             "properties": {
                                 "name": {
+                                    "type": "string"
+                                },
+                                "pullPolicy": {
                                     "type": "string"
                                 }
                             }
@@ -766,6 +780,9 @@
                         },
                         "resourcesPreset": {
                             "type": "string"
+                        },
+                        "ttlSecondsAfterFinished": {
+                            "type": "integer"
                         }
                     }
                 }
@@ -1080,6 +1097,133 @@
                 }
             }
         },
+        "replicationservice": {
+            "type": "object",
+            "properties": {
+                "amqp": {
+                    "type": "object",
+                    "properties": {
+                        "existingSecret": { "type": "string" },
+                        "timeoutMs": { "type": "integer", "minimum": 1000, "maximum": 900000 }
+                    }
+                },
+                "privateReplicas": { "type": "boolean" },
+                "allowedSites": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "auth": {
+                    "type": "object",
+                    "properties": {
+                        "password": {
+                            "type": "string"
+                        },
+                        "username": {
+                            "type": "string"
+                        }
+                    }
+                },
+                "containerSecurityContext": {
+                    "type": "object",
+                    "properties": {
+                        "allowPrivilegeEscalation": {
+                            "type": "boolean"
+                        },
+                        "capabilities": {
+                            "type": "object",
+                            "properties": {
+                                "drop": {
+                                    "type": "array",
+                                    "items": {
+                                        "type": "string"
+                                    }
+                                }
+                            }
+                        },
+                        "enabled": {
+                            "type": "boolean"
+                        },
+                        "readOnlyRootFilesystem": {
+                            "type": "boolean"
+                        },
+                        "runAsGroup": {
+                            "type": "integer"
+                        },
+                        "runAsNonRoot": {
+                            "type": "boolean"
+                        },
+                        "runAsUser": {
+                            "type": "integer"
+                        },
+                        "seLinuxOptions": {
+                            "type": "object"
+                        },
+                        "seccompProfile": {
+                            "type": "object",
+                            "properties": {
+                                "type": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    }
+                },
+                "enabled": {
+                    "type": "boolean"
+                },
+                "endpoint": {
+                    "type": "string"
+                },
+                "image": {
+                    "type": "object",
+                    "properties": {
+                        "debug": {
+                            "type": "boolean"
+                        },
+                        "name": {
+                            "type": "string"
+                        },
+                        "pullPolicy": {
+                            "type": "string"
+                        }
+                    }
+                },
+                "podAnnotations": {
+                    "type": "object"
+                },
+                "podSecurityContext": {
+                    "type": "object",
+                    "properties": {
+                        "enabled": {
+                            "type": "boolean"
+                        },
+                        "fsGroup": {
+                            "type": "integer"
+                        },
+                        "fsGroupChangePolicy": {
+                            "type": "string"
+                        },
+                        "supplementalGroups": {
+                            "type": "array"
+                        },
+                        "sysctls": {
+                            "type": "array"
+                        }
+                    }
+                },
+                "replicaCount": {
+                    "type": "integer"
+                },
+                "resources": {
+                    "type": "object"
+                },
+                "resourcesPreset": {
+                    "type": "string"
+                }
+            }
+        },
         "gatewayservice": {
             "type": "object",
             "properties": {
@@ -1119,6 +1263,17 @@
                 },
                 "fullnameOverride": {
                     "type": "string"
+                },
+                "containerPorts": {
+                    "type": "object",
+                    "properties": {
+                        "http": {
+                            "type": "integer"
+                        },
+                        "https": {
+                            "type": "integer"
+                        }
+                    }
                 },
                 "image": {
                     "type": "object",

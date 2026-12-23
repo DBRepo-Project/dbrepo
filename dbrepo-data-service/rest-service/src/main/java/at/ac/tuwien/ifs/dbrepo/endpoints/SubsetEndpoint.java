@@ -4,6 +4,7 @@ import at.ac.tuwien.ifs.dbrepo.api.SubsetMetadata;
 import at.ac.tuwien.ifs.dbrepo.core.api.database.query.QueryDto;
 import at.ac.tuwien.ifs.dbrepo.core.api.database.query.QueryPersistDto;
 import at.ac.tuwien.ifs.dbrepo.core.api.database.query.SubsetDto;
+import at.ac.tuwien.ifs.dbrepo.core.api.replication.SubsetReplicationDto;
 import at.ac.tuwien.ifs.dbrepo.core.entity.cache.Database;
 import at.ac.tuwien.ifs.dbrepo.core.entity.cache.Subset;
 import at.ac.tuwien.ifs.dbrepo.core.exception.*;
@@ -74,6 +75,43 @@ public class SubsetEndpoint {
         this.metadataServiceGateway = metadataServiceGateway;
         this.subsetAccessValidator = subsetAccessValidator;
         this.context = context;
+    }
+
+    @PostMapping("/maintenance/upgrade")
+    @PreAuthorize("hasAuthority('system')")
+    @Operation(summary = "Upgrade query-store schema and routines", hidden = true)
+    @ApiResponses(value = {
+            @ApiResponse(responseCode = "204", description = "Upgraded query store"),
+            @ApiResponse(responseCode = "404", description = "Database not found", content = {@Content}),
+            @ApiResponse(responseCode = "503", description = "Metadata service or data database unavailable", content = {@Content})
+    })
+    public ResponseEntity<Void> upgradeQueryStore(@PathVariable UUID databaseId) throws DatabaseUnavailableException,
+            DatabaseNotFoundException, RemoteUnavailableException, MetadataServiceException {
+        try {
+            subsetService.upgradeQueryStore(metadataService.getDatabase(databaseId));
+        } catch (SQLException e) {
+            throw new DatabaseUnavailableException("Failed to upgrade query store", e);
+        }
+        return ResponseEntity.noContent().build();
+    }
+
+    @PutMapping("/replicate")
+    @PreAuthorize("hasAuthority('replication')")
+    @Operation(summary = "Receive canonical subset state", hidden = true)
+    @ApiResponses(value = {
+            @ApiResponse(responseCode = "204", description = "Received canonical subset state"),
+            @ApiResponse(responseCode = "404", description = "Database not found", content = {@Content}),
+            @ApiResponse(responseCode = "503", description = "Metadata service or data database unavailable", content = {@Content})
+    })
+    public ResponseEntity<Void> replicate(@PathVariable UUID databaseId,
+                                           @Valid @RequestBody SubsetReplicationDto subset) throws DatabaseUnavailableException,
+            DatabaseNotFoundException, RemoteUnavailableException, MetadataServiceException {
+        try {
+            subsetService.replicate(metadataService.getDatabase(databaseId), subset);
+        } catch (SQLException e) {
+            throw new DatabaseUnavailableException("Failed to receive canonical subset state", e);
+        }
+        return ResponseEntity.noContent().build();
     }
 
     @GetMapping
@@ -369,20 +407,30 @@ public class SubsetEndpoint {
             final HttpHeaders headers = new HttpHeaders();
             headers.set("X-Id", "" + subsetId);
             final Subset subset = subsetService.findById(database, subsetId);
-            subsetAccessValidator.validate(database, subset.getQueryNormalized(), principal);
-            if (request.getMethod().equals("HEAD")) {
-                final SubsetMetadata metadata = subsetService.getMetadata(database, subset.getQueryNormalized());
+            subsetAccessValidator.validateStored(database, subset, principal);
+            final boolean versionedHash = subset.getResultHash() != null && subset.getResultHash().startsWith("v2:");
+            final String executionQuery = subsetService.executionQuery(database, subset);
+            headers.set("X-Integrity", versionedHash ? "verified" : "legacy-unverified");
+            headers.set("X-Result-Mode", "historical-re-execution");
+            if (versionedHash || request.getMethod().equals("HEAD")) {
+                final SubsetMetadata metadata = subsetService.getMetadata(database, executionQuery);
+                if (versionedHash && (!subset.getResultHash().equals(metadata.getResultHash())
+                        || !java.util.Objects.equals(subset.getResultNumber(), metadata.getResultCount()))) {
+                    throw new SubsetIntegrityMismatchException("Stored subset integrity check failed; the original result cannot be reproduced");
+                }
                 headers.set("X-Count", "" + metadata.getResultCount());
                 headers.set("X-Result-Hash", metadata.getResultHash());
-                headers.set("Access-Control-Expose-Headers", "X-Count X-Result-Hash X-Id");
+            }
+            if (request.getMethod().equals("HEAD")) {
+                headers.set("Access-Control-Expose-Headers", "X-Count X-Result-Hash X-Id X-Integrity X-Result-Mode");
                 return ResponseEntity.ok()
                         .headers(headers)
                         .build();
             }
-            final String paginatedStatement = mariaDbMapper.paginateSubset(subset.getQueryNormalized(),
+            final String paginatedStatement = mariaDbMapper.paginateSubset(executionQuery,
                     accept.equals("text/csv") ? null : page,
                     accept.equals("text/csv") ? null : size);
-            headers.set("Access-Control-Expose-Headers", "X-Count X-Result-Hash X-Id X-Headers");
+            headers.set("Access-Control-Expose-Headers", "X-Count X-Result-Hash X-Id X-Headers X-Integrity X-Result-Mode");
             final HttpStatusCode statusCode = request.getMethod().equals("POST") ? HttpStatus.CREATED : HttpStatus.OK;
             switch (accept) {
                 case MediaType.APPLICATION_JSON_VALUE:

@@ -15,7 +15,7 @@ import static org.mockito.Mockito.*;
 
 class DatabasePreviewVisibilityUnitTest extends BaseTest {
     private final DatabaseService databases = mock(DatabaseService.class);
-    private final DatabaseEndpoint endpoint = new DatabaseEndpoint(null, null, null, databases, null, null);
+    private final DatabaseEndpoint endpoint = new DatabaseEndpoint(null, null, null, databases, null, null, null, null, null);
 
     private Principal principal(String role) {
         return switch (role) {

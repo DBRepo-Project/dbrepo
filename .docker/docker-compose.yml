@@ -13,6 +13,8 @@ volumes:
   dashboard-ui-data:
   dashboard-db-data:
   metric-db-data:
+  replication-service-outbox:
+
   storage-service-data:
 
 services:
@@ -179,7 +181,7 @@ services:
     restart: "no"
     container_name: dbrepo-metadata-service
     hostname: metadata-service
-    image: ghcr.io/dbrepo-project/dbrepo/metadata-service:1.14.1
+    image: ghcr.io/dbrepo-project/dbrepo/metadata-service:1.15.0
     environment:
       ADMIN_EMAIL: "${ADMIN_EMAIL:-noreply@localhost}"
       AUTH_SERVICE_ADMIN: ${AUTH_SERVICE_ADMIN:-admin}
@@ -197,7 +199,7 @@ services:
       CACHE_DB_HOST: "${CACHE_DB_HOST:-cache-db}"
       CACHE_DB_USERNAME: "${CACHE_DB_USERNAME:-default}"
       CACHE_DB_PASSWORD: "${CACHE_DB_PASSWORD:-valkey}"
-      CROSSREF_ENDPOINT: "${CROSSREF_ENDPOINT:-http://data.crossref.org}"
+      CROSSREF_ENDPOINT: "${CROSSREF_ENDPOINT:-https://data.crossref.org}"
       DASHBOARD_SERVICE_ENDPOINT: "${DASHBOARD_SERVICE_ENDPOINT:-http://dashboard-service:8080}"
       DATA_SERVICE_ENDPOINT: ${DATA_SERVICE_ENDPOINT:-http://data-service:8080}
       DELETED_RECORD: "${DELETED_RECORD:-persistent}"
@@ -211,6 +213,11 @@ services:
       METADATA_PORT: "${METADATA_PORT:-3306}"
       METADATA_USERNAME: root
       REPOSITORY_NAME: "${REPOSITORY_NAME:-Database Repository}"
+      REPLICATION_PRIVATE_REPLICAS: "${REPLICATION_PRIVATE_REPLICAS:-false}"
+      REPLICATION_ALLOWED_SITES: "${REPLICATION_ALLOWED_SITES:-}"
+      REPLICATION_USERNAME: "${REPLICATION_USERNAME:-replication}"
+      REPLICATION_PASSWORD: "${REPLICATION_PASSWORD:-replication}"
+      REPLICATION_SERVICE_ENDPOINT: "${REPLICATION_SERVICE_ENDPOINT:-http://replication-service:8080}"
       ROR_ENDPOINT: "${ROR_ENDPOINT:-https://api.ror.org}"
       SEARCH_SERVICE_ENDPOINT: "${SEARCH_SERVICE_ENDPOINT:-http://search-service:8080}"
       S3_ACCESS_KEY_ID: "${S3_ACCESS_KEY_ID:-seaweedfsuser}"
@@ -241,11 +248,48 @@ services:
     logging:
       driver: json-file
 
+  dbrepo-replication-service:
+    restart: "no"
+    container_name: dbrepo-replication-service
+    hostname: replication-service
+    image: ghcr.io/dbrepo-project/dbrepo/replication-service:1.15.0
+    ports:
+      - 9098:8080
+    environment:
+      REPLICATION_ALLOWED_SITES: "${REPLICATION_ALLOWED_SITES:-}"
+      REPLICATION_OUTBOX_PATH: "${REPLICATION_OUTBOX_PATH:-/var/lib/dbrepo/replication/outbox.json}"
+      REPLICATION_AMQP_CONFIG: "${REPLICATION_AMQP_CONFIG:-}"
+      REPLICATION_PEER_CREDENTIALS: "${REPLICATION_PEER_CREDENTIALS:-}"
+      REPLICATION_AMQP_TIMEOUT_MS: "${REPLICATION_AMQP_TIMEOUT_MS:-120000}"
+      BASE_URL: "${BASE_URL:-http://localhost}"
+      DATA_SERVICE_ENDPOINT: "${DATA_SERVICE_ENDPOINT:-http://data-service:8080}"
+      LOG_APPLICATION_LEVEL: ${LOG_APPLICATION_LEVEL:-info}
+      LOG_ROOT_LEVEL: ${LOG_ROOT_LEVEL:-warn}
+      METADATA_SERVICE_ENDPOINT: "${METADATA_SERVICE_ENDPOINT:-http://metadata-service:8080}"
+      OAUTH_ISSUER_URI: "${OAUTH_ISSUER_URI:-http://localhost/realms/dbrepo}"
+      OAUTH_JWK_SET_URI: "${OAUTH_JWK_SET_URI:-http://auth-service:8080/realms/dbrepo/protocol/openid-connect/certs}"
+      REPLICATION_USERNAME: "${REPLICATION_USERNAME:-replication}"
+      REPLICATION_PASSWORD: "${REPLICATION_PASSWORD:-replication}"
+      SYSTEM_USERNAME: "${SYSTEM_USERNAME:-admin}"
+      SYSTEM_PASSWORD: "${SYSTEM_PASSWORD:-admin}"
+    volumes:
+      - replication-service-outbox:/var/lib/dbrepo/replication
+    healthcheck:
+      test: curl -sSL localhost:8080/actuator/health/liveness | grep 'UP' || exit 1
+      <<: *healthcheck-params
+    depends_on:
+      dbrepo-data-service:
+        condition: service_healthy
+      dbrepo-metadata-service:
+        condition: service_healthy
+    logging:
+      driver: json-file
+
   dbrepo-consumer-service:
     restart: "no"
     container_name: dbrepo-consumer-service
     hostname: consumer-service
-    image: ghcr.io/dbrepo-project/dbrepo/consumer-service:1.14.1
+    image: ghcr.io/dbrepo-project/dbrepo/consumer-service:1.15.0
     environment:
       AUTH_SERVICE_ADMIN: ${AUTH_SERVICE_ADMIN:-admin}
       AUTH_SERVICE_ADMIN_PASSWORD: ${AUTH_SERVICE_ADMIN_PASSWORD:-admin}
@@ -350,7 +394,7 @@ services:
     restart: "no"
     container_name: dbrepo-search-service
     hostname: search-service
-    image: ghcr.io/dbrepo-project/dbrepo/search-service:1.14.1
+    image: ghcr.io/dbrepo-project/dbrepo/search-service:1.15.0
     environment:
       AUTH_SERVICE_CLIENT: ${AUTH_SERVICE_CLIENT:-dbrepo-client}
       AUTH_SERVICE_CLIENT_SECRET: ${AUTH_SERVICE_CLIENT_SECRET:-MUwRc7yfXSJwX8AdRMWaQC3Nep1VjwgG}
@@ -372,7 +416,7 @@ services:
     restart: "no"
     container_name: dbrepo-ui
     hostname: ui
-    image: ghcr.io/dbrepo-project/dbrepo/ui:1.14.1
+    image: ghcr.io/dbrepo-project/dbrepo/ui:1.15.0
     environment:
       NUXT_STORAGE_OIDC_HOST: "${CACHE_DB_HOST:-cache-db}"
       NUXT_STORAGE_OIDC_USERNAME: "${CACHE_DB_USERNAME:-default}"
@@ -461,7 +505,7 @@ services:
     init: true
     container_name: dbrepo-search-service-init
     hostname: search-service-init
-    image: ghcr.io/dbrepo-project/dbrepo/search-service-init:1.14.1
+    image: ghcr.io/dbrepo-project/dbrepo/search-service-init:1.15.0
     environment:
       LOG_APPLICATION_LEVEL: ${LOG_APPLICATION_LEVEL:-info}
       METADATA_SERVICE_ENDPOINT: ${METADATA_SERVICE_ENDPOINT:-http://metadata-service:8080}
@@ -481,7 +525,7 @@ services:
     restart: "no"
     init: true
     container_name: dbrepo-dashboard-service-init
-    image: ghcr.io/dbrepo-project/dbrepo/dashboard-service-init:1.14.1
+    image: ghcr.io/dbrepo-project/dbrepo/dashboard-service-init:1.15.0
     environment:
       DASHBOARD_DATA_ENDPOINT: "${DASHBOARD_DATA_ENDPOINT:-http://gateway-service:8080}"
       DASHBOARD_MIGRATION_EXPORT: "${DASHBOARD_MIGRATION_EXPORT:-}"
@@ -548,7 +592,7 @@ services:
     init: true
     container_name: dbrepo-storage-service-init
     hostname: storage-service-init
-    image: ghcr.io/dbrepo-project/dbrepo/storage-service-init:1.14.1
+    image: ghcr.io/dbrepo-project/dbrepo/storage-service-init:1.15.0
     environment:
       S3_BUCKET: "${S3_BUCKET:-dbrepo}"
       S3_ACCESS_KEY_ID: "${S3_ADMIN_ACCESS_KEY_ID:-seaweedfsadmin}"
@@ -564,7 +608,7 @@ services:
     restart: "no"
     container_name: dbrepo-data-service
     hostname: data-service
-    image: ghcr.io/dbrepo-project/dbrepo/data-service:1.14.1
+    image: ghcr.io/dbrepo-project/dbrepo/data-service:1.15.0
     environment:
       AUTH_SERVICE_ADMIN: ${AUTH_SERVICE_ADMIN:-admin}
       AUTH_SERVICE_ADMIN_PASSWORD: ${AUTH_SERVICE_ADMIN_PASSWORD:-admin}
@@ -595,12 +639,17 @@ services:
       LOG_ROOT_LEVEL: ${LOG_ROOT_LEVEL:-warn}
       QUEUE_NAME: ${QUEUE_NAME:-dbrepo}
       REQUEUE_REJECTED: ${REQUEUE_REJECTED:-false}
+      REPLICATION_ALLOWED_SITES: "${REPLICATION_ALLOWED_SITES:-}"
+      REPLICATION_USERNAME: "${REPLICATION_USERNAME:-replication}"
+      REPLICATION_PASSWORD: "${REPLICATION_PASSWORD:-replication}"
+      REPLICATION_SERVICE_ENDPOINT: "${REPLICATION_SERVICE_ENDPOINT:-http://replication-service:8080}"
       ROUTING_KEY: "${ROUTING_KEY:-dbrepo.#}"
       S3_ACCESS_KEY: "${S3_ACCESS_KEY_ID:-seaweedfsuser}"
       S3_BUCKET: "${S3_BUCKET:-dbrepo}"
       S3_ENDPOINT: "${S3_ENDPOINT:-http://storage-service:9000}"
       S3_SECRET_KEY: "${S3_SECRET_ACCESS_KEY:-seaweedfsuser}"
       SPARK_USER: "${COMPUTE_SERVICE_USERNAME:-spark}"
+      SUBSET_REPLICATION_ENABLED: "${SUBSET_REPLICATION_ENABLED:-true}"
       SYSTEM_USERNAME: "${SYSTEM_USERNAME:-admin}"
       SYSTEM_PASSWORD: "${SYSTEM_PASSWORD:-admin}"
     healthcheck:
@@ -663,7 +712,7 @@ services:
     restart: "no"
     container_name: dbrepo-dashboard-service
     hostname: dashboard-service
-    image: ghcr.io/dbrepo-project/dbrepo/dashboard-service:1.14.1
+    image: ghcr.io/dbrepo-project/dbrepo/dashboard-service:1.15.0
     environment:
       DASHBOARD_ORG_ID: "${DASHBOARD_ORG_ID:-1}"
       AUTH_SERVICE_ENDPOINT: ${AUTH_SERVICE_ENDPOINT:-http://auth-service:8080}

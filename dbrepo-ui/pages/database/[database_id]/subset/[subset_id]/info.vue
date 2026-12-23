@@ -1,6 +1,9 @@
 <template>
+  <Summary
+    v-if="identifier?.data_unavailable_at"
+    :identifier="identifier" />
   <div
-    v-if="identifier || canViewInfo">
+    v-else-if="identifier || canViewInfo">
     <SubsetToolbar />
     <v-card
       variant="flat"
@@ -29,6 +32,12 @@
           <v-list-item
             :title="$t('pages.subset.id.title')">
             {{ subset.id }}
+          </v-list-item>
+          <v-list-item
+            :title="$t('pages.subset.origin.title')"
+            density="compact">
+            <a v-if="originUrl" :href="originUrl" target="_blank" rel="noopener noreferrer">{{ originUrl }}</a>
+            <span v-else>{{ $t('pages.subset.origin.unavailable') }}</span>
           </v-list-item>
           <v-list-item
             v-if="database"
@@ -100,12 +109,12 @@ const { pid } = useRoute().query
 const { database_id, subset_id } = useRoute().params
 const { data } = await useFetch(`${config.public.api.client}/api/v1/identifier?dbid=${database_id}&qid=${subset_id}&type=subset&status=published`)
 
-if (data.value && data.value.length > 0) {
+const identifier = ref(data.value?.find(record => record.id === pid) ?? data.value?.[0] ?? null)
+if (identifier.value) {
   const identifierService = useIdentifierService()
-  useServerHead(identifierService.identifiersToServerHead(data.value))
-  useServerSeoMeta(identifierService.identifiersToServerSeoMeta(data.value))
+  useServerHead(identifierService.identifiersToServerHead(data.value, identifier.value))
+  useServerSeoMeta(identifierService.identifiersToServerSeoMeta([identifier.value]))
 }
-const identifier = ref(data.value && data.value.length > 0 ? (pid && data.value.filter(i => i.id === pid).length > 0 ? data.value.filter(i => i.id === pid)[0] : data.value[0]) : null)
 
 const cacheStore = useCacheStore()
 cacheStore.setIdentifier(identifier)
@@ -161,6 +170,14 @@ export default {
     }
   },
   computed: {
+    originUrl () {
+      try {
+        const url = new URL(this.subset?.creation_location)
+        return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password ? url.href : null
+      } catch {
+        return null
+      }
+    },
     pid () {
       return this.$route.query.pid
     },

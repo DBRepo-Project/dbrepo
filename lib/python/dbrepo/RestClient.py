@@ -3,6 +3,7 @@ import os
 import sys
 from io import BytesIO
 from uuid import uuid4
+from typing import Literal
 from urllib.parse import quote
 
 import requests
@@ -263,7 +264,7 @@ class RestClient:
                                 f'200 (OK): {response.text}')
 
     def create_database(self, name: str, container_id: str, is_public: bool = True,
-                        is_schema_public: bool = True) -> Database:
+                        is_schema_public: bool = True, replica_urls: List[str] = None) -> Database:
         """
         Create a databases in a container with the given container id.
 
@@ -271,6 +272,7 @@ class RestClient:
         :param container_id: The container id.
         :param is_public: The visibility of the data. If set to `True` the data will be publicly visible. Optional. Default: `True`.
         :param is_schema_public: The visibility of the schema metadata. If set to `True` the schema metadata will be publicly visible. Optional. Default: `True`.
+        :param replica_urls: Replica site API URLs that should receive replicated metadata and data. Optional.
 
         :returns: The database, if successful.
 
@@ -285,7 +287,8 @@ class RestClient:
         url = f'/api/v1/database'
         response = self._wrapper(method="post", url=url, force_auth=True,
                                  payload=CreateDatabase(name=name, container_id=container_id, is_public=is_public,
-                                                        is_schema_public=is_schema_public))
+                                                        is_schema_public=is_schema_public,
+                                                        replica_urls=replica_urls))
         if response.status_code == 201:
             body = response.json()
             return self.get_database(body['id'])
@@ -303,6 +306,76 @@ class RestClient:
             raise ServiceError(f'Failed to create database: failed to create in search service')
         raise ResponseCodeError(f'Failed to create database: response code: {response.status_code} is not '
                                 f'201 (CREATED): {response.text}')
+
+    def update_database_replication_url(self, database_id: str, replica_url: str,
+                                        replica_database_id: str) -> DatabaseBrief:
+        """
+        Update a configured database replica URL with the remote database id.
+
+        :param database_id: The local database id.
+        :param replica_url: The configured replica site API URL.
+        :param replica_database_id: The remote database id at the replica site.
+
+        :returns: The updated database, if successful.
+
+        :raises AuthenticationError: If authentication failed or is missing.
+        :raises MalformedError: If the replica URL is not configured on the database.
+        :raises ForbiddenError: If something went wrong with the authorization.
+        :raises NotExistsError: If the database does not exist.
+        :raises ServiceConnectionError: If something went wrong with the connection to the search service.
+        :raises ServiceError: If something went wrong with obtaining the information in the search service.
+        :raises ResponseCodeError: If something went wrong with the update.
+        """
+        url = f'/api/v1/database/{database_id}/replication-url'
+        response = self._wrapper(method="put", url=url, force_auth=True,
+                                 payload=UpdateDatabaseReplicationUrl(replica_url=replica_url,
+                                                                      replica_database_id=replica_database_id))
+        if response.status_code == 202:
+            body = response.json()
+            return DatabaseBrief.model_validate(body)
+        if response.status_code == 400:
+            raise MalformedError(f'Failed to update database replication URL: {response.text}')
+        if response.status_code == 401:
+            raise AuthenticationError(f'Failed to update database replication URL: authentication failed')
+        if response.status_code == 403:
+            raise ForbiddenError(f'Failed to update database replication URL: not allowed')
+        if response.status_code == 404:
+            raise NotExistsError(f'Failed to update database replication URL: not found')
+        if response.status_code == 502:
+            raise ServiceConnectionError(
+                f'Failed to update database replication URL: failed to establish connection to search service')
+        if response.status_code == 503:
+            raise ServiceError(f'Failed to update database replication URL: failed to update in search service')
+        raise ResponseCodeError(
+            f'Failed to update database replication URL: response code: {response.status_code} is not '
+            f'202 (ACCEPTED): {response.text}')
+
+    def find_local_database_id_by_replica_database_id(self, replica_database_id: str) -> LocalDatabaseId:
+        """
+        Find the local database id for a known replica database id.
+
+        :param replica_database_id: The replica database id.
+
+        :returns: The local and replica database id pair, if successful.
+
+        :raises AuthenticationError: If authentication failed or is missing.
+        :raises ForbiddenError: If something went wrong with the authorization.
+        :raises NotExistsError: If the replica database id is unknown.
+        :raises ResponseCodeError: If something went wrong with the retrieval.
+        """
+        url = f'/api/v1/database/replica/{replica_database_id}/local-id'
+        response = self._wrapper(method="get", url=url, force_auth=True)
+        if response.status_code == 200:
+            body = response.json()
+            return LocalDatabaseId.model_validate(body)
+        if response.status_code == 401:
+            raise AuthenticationError(f'Failed to find local database id: authentication failed')
+        if response.status_code == 403:
+            raise ForbiddenError(f'Failed to find local database id: not allowed')
+        if response.status_code == 404:
+            raise NotExistsError(f'Failed to find local database id: not found')
+        raise ResponseCodeError(f'Failed to find local database id: response code: {response.status_code} is not '
+                                f'200 (OK): {response.text}')
 
     def create_container(self, name: str, host: str, image_id: str, privileged_username: str, privileged_password: str,
                          port: int = None, ui_host: str = None, ui_port: int = None, quota: int = 50,
@@ -467,6 +540,383 @@ class RestClient:
             raise ServiceError(f'Failed to update database schema: failed to update in search service')
         raise ResponseCodeError(
             f'Failed to update database schema: response code: {response.status_code} is not 200 (OK)')
+
+    def _replication_request(self, method: str, url: str, *, expected=(200,), payload=None,
+                             params=None) -> requests.Response:
+        if self.password is None:
+            raise AuthenticationError('Replication requires credentials or a bearer token')
+        response = self._wrapper(method=method, url=url, force_auth=True, payload=payload, params=params)
+        if response.status_code in expected:
+            return response
+        error = {
+            400: MalformedError,
+            401: AuthenticationError,
+            403: ForbiddenError,
+            404: NotExistsError,
+            422: MalformedError,
+            502: ServiceConnectionError,
+            503: ServiceError,
+        }.get(response.status_code, ResponseCodeError)
+        raise error(f'{method.upper()} {url} returned {response.status_code}: {response.text}')
+
+    def add_database_replica(self, database_id: str, replica_url: str) -> ReplicationQueued:
+        """Queue a replica on the primary site as its owner or a system administrator."""
+        url = f'/api/v1/database/{database_id}/replicas'
+        response = self._replication_request('post', url, expected=(202,),
+                                             payload=AddDatabaseReplica(replica_url=replica_url))
+        return ReplicationQueued.model_validate(response.json())
+
+    def restrict_database_replica(self, database_id: str) -> None:
+        """Make a local replica and its current and future tables and views private."""
+        url = f'/api/v1/database/{database_id}/replica/privacy'
+        self._replication_request('put', url, expected=(204,))
+
+    def get_replication_transports(self) -> ReplicationTransports:
+        """List trusted sites, RabbitMQ peers and saved transport routes."""
+        url = f'/api/replication/transports'
+        return ReplicationTransports.model_validate(self._replication_request('get', url).json())
+
+    def update_replication_transport(self, database_id: str, site: str,
+                                     transport: Literal["REST", "RABBITMQ"]) -> None:
+        """Select the transport for one database and peer. Requires system access."""
+        url = f'/api/replication/transports/{database_id}'
+        self._replication_request('put', url, payload=ReplicationTransportSelection(site=site, transport=transport))
+
+    def get_replication_access(self) -> List[ReplicationAccess]:
+        """List owner mappings for all target replicas, including pending mappings."""
+        url = f'/api/v1/database/replication-access'
+        return TypeAdapter(List[ReplicationAccess]).validate_python(self._replication_request('get', url).json())
+
+    def get_pending_replication_access(self) -> List[ReplicationAccess]:
+        """List replicas awaiting assignment to a local user."""
+        url = f'/api/v1/database/replication-access/pending'
+        return TypeAdapter(List[ReplicationAccess]).validate_python(self._replication_request('get', url).json())
+
+    def map_replication_access(self, database_id: str, local_username: str) -> ReplicationAccess:
+        """Map the origin owner of a target replica to a local user."""
+        url = f'/api/v1/database/{database_id}/replication-access'
+        response = self._replication_request('put', url, expected=(202,),
+                                             payload=ReplicationAccessMapping(local_username=local_username))
+        return ReplicationAccess.model_validate(response.json())
+
+    def reconcile_replication_access(self, database_id: str) -> None:
+        """Revoke legacy write privileges on the replica while preserving the owner mapping."""
+        url = f'/api/v1/database/{database_id}/replication-access/reconcile'
+        self._replication_request('post', url, expected=(204,))
+
+    def get_replication_outbox(self) -> List[ReplicationOutboxEntry]:
+        """List replication-service jobs, their dependencies and retry state."""
+        url = f'/api/replication/outbox'
+        response = self._replication_request('get', url)
+        return TypeAdapter(List[ReplicationOutboxEntry]).validate_python(response.json())
+
+    def retry_replication_outbox(self) -> int:
+        """Retry due replication-service jobs and return their count."""
+        url = f'/api/replication/outbox/retry'
+        response = self._replication_request('post', url)
+        return TypeAdapter(int).validate_python(response.json()['retried'], strict=True)
+
+    def retry_replication_outbox_entry(self, entry_id: str) -> bool:
+        """Retry one replication-service job and report whether it was retried."""
+        url = f'/api/replication/outbox/{entry_id}/retry'
+        response = self._replication_request('post', url)
+        return TypeAdapter(bool).validate_python(response.json()['retried'], strict=True)
+
+    def cancel_replication_outbox_entry(self, entry_id: str, reason: str) -> ReplicationOutboxEntry:
+        """Stop future retries and record the reason. Already delivered changes remain in place."""
+        url = f'/api/replication/outbox/{entry_id}/cancel'
+        response = self._replication_request('post', url, payload=ReplicationCancellation(reason=reason))
+        return ReplicationOutboxEntry.model_validate(response.json())
+
+    def get_replication_journal(self, database_id: str, after: int = 0, through: int | None = None,
+                                limit: int = 100) -> ReplicationJournal:
+        """Read retained events. Reuse through and pass next_after as after for the next page."""
+        url = f'/api/v1/database/{database_id}/replication/journal'
+        params = [('after', after), ('limit', limit)]
+        if through is not None:
+            params.append(('through', through))
+        response = self._replication_request('get', url, params=params)
+        return ReplicationJournal.model_validate(response.json())
+
+    def get_replication_status(self) -> ReplicationStatus:
+        """
+        Get replication dependency health and local outbox backlog.
+
+        :returns: The replication status, if successful.
+
+        :raises AuthenticationError: If authentication failed or is missing.
+        :raises ForbiddenError: If something went wrong with the authorization.
+        :raises ResponseCodeError: If something went wrong with the retrieval.
+        """
+        url = f'/api/replication/status'
+        response = self._wrapper(method="get", url=url, force_auth=True)
+        if response.status_code == 200:
+            body = response.json()
+            return ReplicationStatus.model_validate(body)
+        if response.status_code == 401:
+            raise AuthenticationError(f'Failed to get replication status: authentication failed')
+        if response.status_code == 403:
+            raise ForbiddenError(f'Failed to get replication status: not allowed')
+        raise ResponseCodeError(f'Failed to get replication status: response code: {response.status_code} is not '
+                                f'200 (OK): {response.text}')
+
+    def synchronise_database_replication(
+            self, database_id: str, page_size: int = 100
+    ) -> QueuedDatabaseSynchronisation | DatabaseSynchronisationResult:
+        """
+        Queue synchronisation for all replicated tables in a database.
+
+        :param database_id: The database id.
+        :param page_size: Maximum number of source tuples per page.
+        :returns: The table count and queued job IDs, or completed counters on older sites.
+        """
+        url = f'/api/replication/data/synchronise/database/{database_id}'
+        response = self._replication_request('post', url, expected=(202, 200), params=[('pageSize', page_size)])
+        if response.status_code == 202:
+            return QueuedDatabaseSynchronisation.model_validate(response.json())
+        return DatabaseSynchronisationResult.model_validate(response.json())
+
+    def synchronise_table_replication(
+            self, database_id: str, table_id: str, page_size: int = 100
+    ) -> QueuedDataSynchronisation | DataSynchronisationResult:
+        """
+        Queue synchronisation of one table to its configured replica sites.
+
+        :param database_id: The database id.
+        :param table_id: The table id.
+        :param page_size: Maximum number of source tuples per page.
+        :returns: Queued job IDs, or completed counters on older sites.
+        """
+        url = f'/api/replication/data/synchronise/database/{database_id}/table/{table_id}'
+        response = self._replication_request('post', url, expected=(202, 200), params=[('pageSize', page_size)])
+        if response.status_code == 202:
+            return QueuedDataSynchronisation.model_validate(response.json())
+        return DataSynchronisationResult.model_validate(response.json())
+
+    def update_table_replication_url(self, database_id: str, table_id: str, replica_url: str,
+                                     replica_table_id: str) -> TableBrief:
+        """
+        Update a configured table replica URL with the remote table id.
+
+        :param database_id: The local database id.
+        :param table_id: The local table id.
+        :param replica_url: The configured replica site API URL.
+        :param replica_table_id: The remote table id at the replica site.
+
+        :returns: The updated table, if successful.
+
+        :raises AuthenticationError: If authentication failed or is missing.
+        :raises MalformedError: If the replica URL is not configured on the table.
+        :raises ForbiddenError: If something went wrong with the authorization.
+        :raises NotExistsError: If the database or table does not exist.
+        :raises ServiceConnectionError: If something went wrong with the connection to the search service.
+        :raises ServiceError: If something went wrong with obtaining the information in the search service.
+        :raises ResponseCodeError: If something went wrong with the update.
+        """
+        url = f'/api/v1/database/{database_id}/table/{table_id}/replication-url'
+        response = self._wrapper(method="put", url=url, force_auth=True,
+                                 payload=UpdateTableReplicationUrl(replica_url=replica_url,
+                                                                   replica_table_id=replica_table_id))
+        if response.status_code == 202:
+            body = response.json()
+            return TableBrief.model_validate(body)
+        if response.status_code == 400:
+            raise MalformedError(f'Failed to update table replication URL: {response.text}')
+        if response.status_code == 401:
+            raise AuthenticationError(f'Failed to update table replication URL: authentication failed')
+        if response.status_code == 403:
+            raise ForbiddenError(f'Failed to update table replication URL: not allowed')
+        if response.status_code == 404:
+            raise NotExistsError(f'Failed to update table replication URL: not found')
+        if response.status_code == 502:
+            raise ServiceConnectionError(
+                f'Failed to update table replication URL: failed to establish connection to search service')
+        if response.status_code == 503:
+            raise ServiceError(f'Failed to update table replication URL: failed to update in search service')
+        raise ResponseCodeError(
+            f'Failed to update table replication URL: response code: {response.status_code} is not '
+            f'202 (ACCEPTED): {response.text}')
+
+    def find_local_table_id_by_replica_table_id(self, database_id: str, replica_table_id: str) -> LocalTableId:
+        """
+        Find the local table id for a known replica table id.
+
+        :param database_id: The local database id.
+        :param replica_table_id: The replica table id.
+
+        :returns: The local and replica table id pair, if successful.
+
+        :raises AuthenticationError: If authentication failed or is missing.
+        :raises ForbiddenError: If something went wrong with the authorization.
+        :raises NotExistsError: If the replica table id is unknown.
+        :raises ResponseCodeError: If something went wrong with the retrieval.
+        """
+        url = f'/api/v1/database/{database_id}/table/replica/{replica_table_id}/local-id'
+        response = self._wrapper(method="get", url=url, force_auth=True)
+        if response.status_code == 200:
+            body = response.json()
+            return LocalTableId.model_validate(body)
+        if response.status_code == 401:
+            raise AuthenticationError(f'Failed to find local table id: authentication failed')
+        if response.status_code == 403:
+            raise ForbiddenError(f'Failed to find local table id: not allowed')
+        if response.status_code == 404:
+            raise NotExistsError(f'Failed to find local table id: not found')
+        raise ResponseCodeError(f'Failed to find local table id: response code: {response.status_code} is not '
+                                f'200 (OK): {response.text}')
+
+    def get_metadata_replication_outbox(self) -> List[MetadataReplicationOutboxEntry]:
+        """
+        List persisted metadata replication notifications and their retry state.
+
+        :returns: List of metadata replication outbox entries, if successful.
+
+        :raises AuthenticationError: If authentication failed or is missing.
+        :raises ForbiddenError: If something went wrong with the authorization.
+        :raises ResponseCodeError: If something went wrong with the retrieval.
+        """
+        url = f'/api/metadata/replication/outbox'
+        response = self._wrapper(method="get", url=url, force_auth=True)
+        if response.status_code == 200:
+            body = response.json()
+            return TypeAdapter(List[MetadataReplicationOutboxEntry]).validate_python(body)
+        if response.status_code == 401:
+            raise AuthenticationError(f'Failed to get metadata replication outbox: authentication failed')
+        if response.status_code == 403:
+            raise ForbiddenError(f'Failed to get metadata replication outbox: not allowed')
+        raise ResponseCodeError(
+            f'Failed to get metadata replication outbox: response code: {response.status_code} is not '
+            f'200 (OK): {response.text}')
+
+    def retry_metadata_replication_outbox(self) -> int:
+        """
+        Retry all due metadata replication notifications.
+
+        :returns: Number of retried entries, if successful.
+
+        :raises AuthenticationError: If authentication failed or is missing.
+        :raises ForbiddenError: If something went wrong with the authorization.
+        :raises ResponseCodeError: If something went wrong with the retry.
+        """
+        url = f'/api/metadata/replication/outbox/retry'
+        response = self._wrapper(method="post", url=url, force_auth=True)
+        if response.status_code == 200:
+            return int(response.json().get('retried'))
+        if response.status_code == 401:
+            raise AuthenticationError(f'Failed to retry metadata replication outbox: authentication failed')
+        if response.status_code == 403:
+            raise ForbiddenError(f'Failed to retry metadata replication outbox: not allowed')
+        raise ResponseCodeError(
+            f'Failed to retry metadata replication outbox: response code: {response.status_code} is not '
+            f'200 (OK): {response.text}')
+
+    def retry_metadata_replication_outbox_entry(self, entry_id: str) -> bool:
+        """
+        Retry one metadata replication notification by id.
+
+        :param entry_id: The metadata replication outbox entry id.
+
+        :returns: Whether the entry was retried.
+
+        :raises AuthenticationError: If authentication failed or is missing.
+        :raises ForbiddenError: If something went wrong with the authorization.
+        :raises NotExistsError: If the outbox entry does not exist.
+        :raises ResponseCodeError: If something went wrong with the retry.
+        """
+        url = f'/api/metadata/replication/outbox/{entry_id}/retry'
+        response = self._wrapper(method="post", url=url, force_auth=True)
+        if response.status_code == 200:
+            return bool(response.json().get('retried'))
+        if response.status_code == 401:
+            raise AuthenticationError(f'Failed to retry metadata replication outbox entry: authentication failed')
+        if response.status_code == 403:
+            raise ForbiddenError(f'Failed to retry metadata replication outbox entry: not allowed')
+        if response.status_code == 404:
+            raise NotExistsError(f'Failed to retry metadata replication outbox entry: not found')
+        raise ResponseCodeError(
+            f'Failed to retry metadata replication outbox entry: response code: {response.status_code} is not '
+            f'200 (OK): {response.text}')
+
+    def get_data_replication_outbox(self, database_id: str) -> List[DataReplicationOutboxEntry]:
+        """
+        List persisted tuple replication notifications and their retry state for a database.
+
+        :param database_id: The database id.
+
+        :returns: List of data replication outbox entries, if successful.
+
+        :raises AuthenticationError: If authentication failed or is missing.
+        :raises ForbiddenError: If something went wrong with the authorization.
+        :raises NotExistsError: If the database does not exist.
+        :raises ResponseCodeError: If something went wrong with the retrieval.
+        """
+        url = f'/api/v1/database/{database_id}/replication/outbox'
+        response = self._wrapper(method="get", url=url, force_auth=True)
+        if response.status_code == 200:
+            body = response.json()
+            return TypeAdapter(List[DataReplicationOutboxEntry]).validate_python(body)
+        if response.status_code == 401:
+            raise AuthenticationError(f'Failed to get data replication outbox: authentication failed')
+        if response.status_code == 403:
+            raise ForbiddenError(f'Failed to get data replication outbox: not allowed')
+        if response.status_code == 404:
+            raise NotExistsError(f'Failed to get data replication outbox: not found')
+        raise ResponseCodeError(f'Failed to get data replication outbox: response code: {response.status_code} '
+                                f'is not 200 (OK): {response.text}')
+
+    def retry_data_replication_outbox(self, database_id: str) -> int:
+        """
+        Retry all due tuple replication notifications for a database.
+
+        :param database_id: The database id.
+
+        :returns: Number of retried entries, if successful.
+
+        :raises AuthenticationError: If authentication failed or is missing.
+        :raises ForbiddenError: If something went wrong with the authorization.
+        :raises NotExistsError: If the database does not exist.
+        :raises ResponseCodeError: If something went wrong with the retry.
+        """
+        url = f'/api/v1/database/{database_id}/replication/outbox/retry'
+        response = self._wrapper(method="post", url=url, force_auth=True)
+        if response.status_code == 200:
+            return int(response.json().get('retried'))
+        if response.status_code == 401:
+            raise AuthenticationError(f'Failed to retry data replication outbox: authentication failed')
+        if response.status_code == 403:
+            raise ForbiddenError(f'Failed to retry data replication outbox: not allowed')
+        if response.status_code == 404:
+            raise NotExistsError(f'Failed to retry data replication outbox: not found')
+        raise ResponseCodeError(f'Failed to retry data replication outbox: response code: {response.status_code} '
+                                f'is not 200 (OK): {response.text}')
+
+    def retry_data_replication_outbox_entry(self, database_id: str, entry_id: str) -> bool:
+        """
+        Retry one tuple replication notification by id.
+
+        :param database_id: The database id.
+        :param entry_id: The data replication outbox entry id.
+
+        :returns: Whether the entry was retried.
+
+        :raises AuthenticationError: If authentication failed or is missing.
+        :raises ForbiddenError: If something went wrong with the authorization.
+        :raises NotExistsError: If the database or outbox entry does not exist.
+        :raises ResponseCodeError: If something went wrong with the retry.
+        """
+        url = f'/api/v1/database/{database_id}/replication/outbox/{entry_id}/retry'
+        response = self._wrapper(method="post", url=url, force_auth=True)
+        if response.status_code == 200:
+            return bool(response.json().get('retried'))
+        if response.status_code == 401:
+            raise AuthenticationError(f'Failed to retry data replication outbox entry: authentication failed')
+        if response.status_code == 403:
+            raise ForbiddenError(f'Failed to retry data replication outbox entry: not allowed')
+        if response.status_code == 404:
+            raise NotExistsError(f'Failed to retry data replication outbox entry: not found')
+        raise ResponseCodeError(
+            f'Failed to retry data replication outbox entry: response code: {response.status_code} is not '
+            f'200 (OK): {response.text}')
 
     def create_table(self, database_id: str, name: str, is_public: bool, is_schema_public: bool, dataframe: DataFrame,
                      description: str = None, with_data: bool = True) -> TableBrief:

@@ -84,6 +84,7 @@ import java.text.Normalizer;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.time.temporal.ChronoUnit;
 import java.util.*;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -340,9 +341,32 @@ public interface MetadataMapper {
             @Mapping(target = "previewImage", expression = "java(database.getImage() != null ? \"/api/v1/database/\" + database.getId() + \"/image\" : null)"),
             @Mapping(target = "accesses", expression = "java(database.getAccesses().stream().map(a -> databaseAccessToDatabaseAccessDto(a)).toList())"),
             @Mapping(target = "contact", expression = "java(UserBriefDto.builder().username(database.getContactPerson()).build())"),
-            @Mapping(target = "owner", expression = "java(UserBriefDto.builder().username(database.getOwnedBy()).build())")
+            @Mapping(target = "owner", expression = "java(UserBriefDto.builder().username(database.getOwnedBy()).build())"),
+            @Mapping(target = "replicaUrls", source = "replicaUrls", qualifiedByName = "replicaLocationListToMap")
     })
     DatabaseDto databaseToDatabaseDto(Database database);
+
+    @Named("activeDatabase")
+    default DatabaseDto databaseToActiveDatabaseDto(Database database) {
+        final DatabaseDto dto = databaseToDatabaseDto(database);
+        dto.setTables(dto.getTables().stream().filter(table -> table.getArchivedAt() == null).toList());
+        dto.setViews(dto.getViews().stream().filter(view -> view.getArchivedAt() == null).toList());
+        return dto;
+    }
+
+    @Named("replicaLocationListToMap")
+    default Map<String, UUID> replicaLocationListToMap(List<ReplicaLocation> replicaLocations) {
+        if (replicaLocations == null) {
+            return new LinkedHashMap<>();
+        }
+        return replicaLocations.stream()
+                .filter(replicaLocation -> replicaLocation.getUrl() != null)
+                .collect(
+                        LinkedHashMap::new,
+                        (replicaUrlToId, replicaLocation) -> replicaUrlToId.put(replicaLocation.getUrl(), replicaLocation.getReplicaDatabaseId()),
+                        Map::putAll
+                );
+    }
 
     @Mappings({
             @Mapping(target = "types", expression = "java(DataCiteDoiTypes.DATASET)")
@@ -542,6 +566,9 @@ public interface MetadataMapper {
                 .self("/api/v1/identifier/" + data.getId())
                 .selfHtml("/pid/" + data.getId())
                 .build();
+        if (data.getDataUnavailableAt() != null) {
+            return links;
+        }
         switch (data.getType()) {
             case VIEW ->
                     links.setData("/api/v1/database/" + data.getDatabase().getId() + "/view/" + data.getViewId() + "/data");
@@ -854,9 +881,7 @@ public interface MetadataMapper {
     LicenseDto licenseToLicenseDto(License data);
 
     default String instantToDatestamp(Instant data) {
-        final String datestamp = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss'Z'")
-                .withZone(ZoneId.systemDefault())
-                .format(data);
+        final String datestamp = data.truncatedTo(ChronoUnit.SECONDS).toString();
         log.trace("mapped instant {} to string {}", data, datestamp);
         return datestamp;
     }
@@ -920,6 +945,7 @@ public interface MetadataMapper {
                 .owner(UserBriefDto.builder()
                         .username(data.getOwnedBy())
                         .build())
+                .archivedAt(data.getArchivedAt())
                 .build();
         if (data.getIdentifiers() != null) {
             table.setIdentifiers(new LinkedList<>(data.getIdentifiers()
@@ -934,6 +960,8 @@ public interface MetadataMapper {
         table.setMaxDataLength(data.getMaxDataLength());
         table.setDataLength(data.getDataLength());
         table.setNumRows(data.getNumRows());
+        table.setCreationLocation(data.getCreationLocation());
+        table.setReplicaUrls(replicaTableLocationListToMap(data.getReplicaUrls()));
         if (table.getConstraints() != null) {
             table.getConstraints()
                     .getPrimaryKey()
@@ -979,6 +1007,34 @@ public interface MetadataMapper {
         return table;
     }
 
+    @Named("replicaTableLocationListToMap")
+    default Map<String, UUID> replicaTableLocationListToMap(List<ReplicaTableLocation> replicaLocations) {
+        if (replicaLocations == null) {
+            return new LinkedHashMap<>();
+        }
+        return replicaLocations.stream()
+                .filter(replicaLocation -> replicaLocation.getUrl() != null)
+                .collect(
+                        LinkedHashMap::new,
+                        (replicaUrlToId, replicaLocation) -> replicaUrlToId.put(replicaLocation.getUrl(), replicaLocation.getReplicaTableId()),
+                        Map::putAll
+                );
+    }
+
+    @Named("mapToReplicaTableLocationList")
+    default List<ReplicaTableLocation> mapToReplicaTableLocationList(Map<String, UUID> replicaUrlToId) {
+        if (replicaUrlToId == null) {
+            return new LinkedList<>();
+        }
+        return replicaUrlToId.entrySet()
+                .stream()
+                .map(entry -> ReplicaTableLocation.builder()
+                        .url(entry.getKey())
+                        .replicaTableId(entry.getValue())
+                        .build())
+                .collect(Collectors.toCollection(LinkedList::new));
+    }
+
     @Mappings({
             @Mapping(target = "foreignKey", ignore = true),
     })
@@ -997,12 +1053,14 @@ public interface MetadataMapper {
     @Mappings({
             @Mapping(target = "ownedBy", source = "owner.username"),
             @Mapping(target = "tdbid", source = "databaseId"),
-            @Mapping(target = "database", ignore = true)
+            @Mapping(target = "database", ignore = true),
+            @Mapping(target = "replicaUrls", source = "replicaUrls", qualifiedByName = "mapToReplicaTableLocationList")
     })
     Table tableDtoToTable(TableDto data);
 
     @Mappings({
-            @Mapping(target = "subsets", ignore = true)
+            @Mapping(target = "subsets", ignore = true),
+            @Mapping(target = "replicaUrls", source = "replicaUrls", qualifiedByName = "replicaLocationListToMap")
     })
     at.ac.tuwien.ifs.dbrepo.core.entity.cache.Database databaseToDatabaseCache(Database data);
 
@@ -1188,6 +1246,7 @@ public interface MetadataMapper {
 
     @Mappings({
             @Mapping(target = "contactPerson", expression = "java(UserBriefDto.builder().username(data.getContactPerson()).build())"),
+            @Mapping(target = "replicaUrls", source = "replicaUrls", qualifiedByName = "replicaLocationListToMap")
     })
     DatabaseBriefDto databaseToDatabaseBriefDto(Database data);
 
