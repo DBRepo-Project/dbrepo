@@ -5,7 +5,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path("lib/python").resolve()))
 project = "DBRepo Python client"
-release = os.environ["DOC_VERSION"]
+release = os.environ["CLIENT_VERSION"]
 html_title = f"{project} {release}"
 html_theme = "furo"
 extensions = ["sphinx.ext.autodoc", "sphinx.ext.napoleon"]

@@ -116,7 +116,7 @@ sed_in_place "s|\(ghcr\.io/dbrepo-project/dbrepo/[^:]*\):${OLD_VERSION}|\1:${NEW
 
 # --- 5. Scripts ---
 echo "[5/7] .scripts"
-sed_in_place "s/APP_VERSION=\"${OLD_VERSION}\"/APP_VERSION=\"${NEW_VERSION}\"/" .scripts/install.sh
+sed_in_place "s|APP_VERSION:-$OLD_VERSION|APP_VERSION:-$NEW_VERSION|" .scripts/install.sh
 sed_in_place "s|dbrepo-core-${OLD_VERSION}|dbrepo-core-${NEW_VERSION}|g" .scripts/build-java-lib.sh
 sed_in_place "s|-Dversion=${OLD_VERSION}|-Dversion=${NEW_VERSION}|g" .scripts/build-java-lib.sh
 
@@ -157,7 +157,7 @@ done
 
 # Python doc URLs (but NOT the Python lib version — handled by bump-python)
 sed_in_place "s|/dbrepo-docs/${CUR_APP}/|/dbrepo-docs/${NEW_VERSION}/|g" lib/python/pyproject.toml
-sed_in_place "s/doc_version = os.environ.get(\"DOC_VERSION\", \"${CUR_DOC}\")/doc_version = os.environ.get(\"DOC_VERSION\", \"${DOC_VERSION}\")/" lib/python/setup.py
+sed_in_place "s|/dbrepo-docs/$CUR_APP/|/dbrepo-docs/$NEW_VERSION/|g" lib/python/setup.py
 
 for svc in dbrepo-consumer-service dbrepo-data-service dbrepo-metadata-service dbrepo-replication-service; do
   while IFS= read -r -d '' pom; do

@@ -44,17 +44,16 @@ Add a new entry at the top of `docs/dev/changelog.md` for the new version. Follo
 
 ### 2. Bump version references
 
-If all versions are in sync (normal case):
+Bump the application and chart. If the release includes a new Python client, bump it separately.
 
 ```shell
 make bump VERSION=1.14.0
 ```
 
-If the Python library needs a different version (it follows its own scheme):
+For a client released as 1.14.0, also run
 
 ```shell
-make bump VERSION=1.14.0
-make bump-python VERSION=2.0.0
+make bump-python VERSION=1.14.0
 ```
 
 If the chart version differs from the app version:
@@ -149,12 +148,14 @@ Check that the following artifacts were published successfully:
 
 ### 8. Verify the documentation
 
-When the stable GitHub release is published, **Release documentation** extracts
+Publish a stable GitHub release for the tag. A tag alone does not start the documentation build. On publication, **Release documentation** extracts
 OpenAPI from Spring MVC and Flask, generates the REST index, builds Sphinx from
 the tagged client and packages the operations guides. It uploads
 `openapi.yaml`, `rest.md`, `python-sphinx.tar.gz` and `guides.tar.gz` before
 `docs-manifest.json`. The manifest records the tag, commit, documentation
-template revision and SHA-256 checksums.
+template revision and SHA-256 checksums. The site uses the client version from
+`lib/python/pyproject.toml` and the chart version from `helm/dbrepo/Chart.yaml`.
+Either version can differ from the application version.
 
 The [documentation repository](https://github.com/DBRepo-Project/dbrepo-docs)
 checks for new stable releases every 30 minutes. The release check fails

@@ -3,12 +3,11 @@ import os
 from distutils.core import setup
 
 app_version = os.environ.get("APP_VERSION", "1.15.0")
-doc_version = os.environ.get("DOC_VERSION", "1.15")
 
 setup(name="dbrepo",
       version=str(app_version),
       description="A library for communicating with DBRepo",
-      url=f"https://dbrepo-project.github.io/dbrepo-docs/{app_version}/",
+      url="https://dbrepo-project.github.io/dbrepo-docs/1.15.0/",
       author="Martin Weise",
       license="Apache-2.0",
       author_email="martin.weise@tuwien.ac.at",
