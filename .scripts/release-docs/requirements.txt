@@ -1,0 +1,4 @@
+PyYAML==6.0.3
+openapi-spec-validator==0.9.0
+sphinx==9.0.4
+furo==2025.12.19

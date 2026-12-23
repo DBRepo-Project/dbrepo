@@ -8,7 +8,7 @@ This document describes how to create a new release of DBRepo.
 
 ## Overview
 
-Releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the format `vX.Y.Z`. The release is cut from a `release-X.Y` branch. The CI/CD pipeline (GitHub Actions + GitLab CI) handles building and publishing Docker images, Helm charts, and the Python library.
+Releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the format `vX.Y.Z`. The release is cut from a `release-X.Y` branch. The CI/CD pipeline (GitHub Actions) handles building and publishing Docker images, Helm charts, and the Python library.
 
 Release branches: `release-X.Y` (e.g., `release-1.14`)
 Tags: `vX.Y.Z` (e.g., `v1.14.0`)
@@ -44,17 +44,16 @@ Add a new entry at the top of `docs/dev/changelog.md` for the new version. Follo
 
 ### 2. Bump version references
 
-If all versions are in sync (normal case):
+Bump the application and chart. If the release includes a new Python client, bump it separately.
 
 ```shell
 make bump VERSION=1.14.0
 ```
 
-If the Python library needs a different version (it follows its own scheme):
+For a client released as 1.14.0, also run
 
 ```shell
-make bump VERSION=1.14.0
-make bump-python VERSION=2.0.0
+make bump-python VERSION=1.14.0
 ```
 
 If the chart version differs from the app version:
@@ -136,7 +135,7 @@ Pushing a tag triggers the full release pipeline:
 
 - **Docker images**: Pulls SHA-tagged images from GHCR, retags them with the version, and pushes to GHCR (and previously Docker Hub).
 - **Helm chart**: Updates `Chart.yaml`, packages and pushes to `oci://ghcr.io/dbrepo-project/helm`.
-- **Python library**: Builds and publishes to [PyPI](https://pypi.org/project/dbrepo/).
+- For Python, run **Publish Python client** from the matching commit on main separately.
 
 ### 7. Verify the release
 
@@ -147,15 +146,29 @@ Check that the following artifacts were published successfully:
 - [ ] Python package on [PyPI](https://pypi.org/project/dbrepo/)
 - [ ] Install script works: `curl -sSL https://raw.githubusercontent.com/DBRepo-Project/dbrepo/release-1.14/.scripts/install.sh | bash`
 
-### 8. Update documentation
+### 8. Verify the documentation
 
-After the tag is pushed, deploy the docs for the new version:
+Publish a stable GitHub release for the tag. A tag alone does not start the documentation build. On publication, **Release documentation** extracts
+OpenAPI from Spring MVC and Flask, generates the REST index, builds Sphinx from
+the tagged client and packages the operations guides. It uploads
+`openapi.yaml`, `rest.md`, `python-sphinx.tar.gz` and `guides.tar.gz` before
+`docs-manifest.json`. The manifest records the tag, commit, documentation
+template revision and SHA-256 checksums. The site uses the client version from
+`lib/python/pyproject.toml` and the chart version from `helm/dbrepo/Chart.yaml`.
+Either version can differ from the application version.
 
-```shell
-make gen-dbrepo-doc
-```
+The [documentation repository](https://github.com/DBRepo-Project/dbrepo-docs)
+checks for new stable releases every 30 minutes. The release check fails
+if the Docs workflow is disabled. In that case, enable it in the documentation
+repository and run it on main. A missing or inconsistent bundle
+blocks publication. Verify that the version selector, the changelog, Swagger
+and the Python examples match the release at
+[the documentation site](https://dbrepo-project.github.io/dbrepo-docs/).
 
-This updates the [documentation site](https://www.ifs.tuwien.ac.at/infrastructures/dbrepo/) with the new version.
+To rebuild a missing bundle for an existing version, dispatch **Release
+documentation** on main with its exact tag. It uses the current generator on
+that tag's source. This replaces documentation assets only. Rerun the Docs
+workflow in the documentation repository to publish immediately.
 
 ## Release candidates
 
@@ -193,14 +206,6 @@ git push origin v1.13.6
 | Workflow | Trigger | What it does |
 |---|---|---|
 | `ci.yml` | PRs, pushes to `main`/`release-*` | Builds, tests, publishes SHA-tagged images to GHCR |
-| `release.yml` | Tags, `release-*` branches | Retags SHA images with version, publishes Helm chart and Python lib |
-
-### GitLab CI
-
-| Stage | Trigger | What it does |
-|---|---|---|
-| `release-images` | Tags | Builds and pushes Docker images |
-| `release-helm` | Tags | Signs and pushes Helm chart |
-| `release-docs` | `release-*` branches | Deploys documentation via SSH |
-| `release-libs` | Tags | Publishes Python library to PyPI |
-| `verify-*` | `release-*` branches | Tests install script and verifies images |
+| `release.yml` | Tags, `release-*` branches | Publishes versioned images, Helm and Compose |
+| `documentation.yml` | Stable GitHub release or manual backfill | Publishes the documentation bundle |
+| `publish-python-client.yml` | Manual dispatch on main | Publishes the Python library to PyPI |

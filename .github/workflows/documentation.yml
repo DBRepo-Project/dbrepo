@@ -1,0 +1,115 @@
+name: Release documentation
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing stable DBRepo release to document
+        type: string
+        required: true
+  pull_request:
+    paths:
+      - .github/workflows/documentation.yml
+      - .scripts/release-docs/**
+      - docs/**
+      - lib/python/**
+      - dbrepo-*-service/**/endpoints/**
+      - dbrepo-*-service/*-yml/**
+      - dbrepo-*-service/app.py
+      - lib/java/dbrepo-core/**/api/**
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') || (github.event_name == 'release' && !github.event.release.prerelease)
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
+      sha: ${{ steps.release.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - id: release
+        name: Select and verify the release source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag || github.event.release.tag_name }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            echo "tag=v$(make version)" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test "$(gh release view "$TAG" --json isDraft,isPrerelease --jq '.isDraft or .isPrerelease')" = false
+          sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            mkdir "$RUNNER_TEMP/source"
+            gh api "repos/$GITHUB_REPOSITORY/tarball/$sha" | tar -xz --strip-components=1 -C "$RUNNER_TEMP/source"
+            rm -rf "$RUNNER_TEMP/source/.scripts/release-docs"
+            cp -R .scripts/release-docs "$RUNNER_TEMP/source/.scripts/"
+          else
+            test "$sha" = "$GITHUB_SHA"
+          fi
+      - uses: actions/setup-java@v5
+        with:
+          distribution: corretto
+          java-version: '21'
+          cache: maven
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - name: Generate and validate all references
+        env:
+          TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then cd "$RUNNER_TEMP/source"; fi
+          python -m pip install -r .scripts/release-docs/requirements.txt ./lib/python
+          bash .scripts/release-docs/build.sh "$TAG" "$RUNNER_TEMP/assets"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: references
+          path: ${{ runner.temp }}/assets
+          if-no-files-found: error
+
+  publish:
+    if: github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: references
+      - name: Publish the manifest last so readers can verify the complete set
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.build.outputs.tag }}
+          SHA: ${{ needs.build.outputs.sha }}
+        run: |
+          test "$(gh api "repos/$GH_REPO/commits/$TAG" --jq .sha)" = "$SHA"
+          docs=$(gh api repos/DBRepo-Project/dbrepo-docs/commits/main --jq .sha)
+          files=(openapi.yaml rest.md python-sphinx.tar.gz guides.tar.gz)
+          sha256sum "${files[@]}" | jq -Rn --arg tag "$TAG" --arg sha "$SHA" --arg docs "$docs" '
+            {tag: $tag, source: $sha, templates: $docs,
+             files: ([inputs | split("  ") | {(.[1]): .[0]}] | add)}' > docs-manifest.json
+          gh release upload "$TAG" "${files[@]}" --clobber
+          gh release upload "$TAG" docs-manifest.json --clobber
+      - name: Verify the scheduled site publisher is active
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          repo=DBRepo-Project/dbrepo-docs
+          state=$(gh api "repos/$repo/actions/workflows/publish-docs.yml" --jq .state)
+          if [[ "$state" != active ]]; then
+            echo "::error::The documentation workflow is $state. Enable it in $repo and run it on main."
+            exit 1
+          fi
+          echo "The site checks for verified bundles twice an hour."
