@@ -1,1 +1,2 @@
 rest-service/src/main/resources/*.csv
+**/target
