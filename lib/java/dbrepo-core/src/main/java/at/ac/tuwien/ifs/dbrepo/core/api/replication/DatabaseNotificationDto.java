@@ -18,6 +18,9 @@ import java.util.UUID;
 public class DatabaseNotificationDto {
     @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_EMPTY)
     List<DatabaseBootstrapDto.Tombstone> purgeTombstones;
+    @Valid
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    DatabasePublicationDto publication;
     UUID creationId;
     CreateDatabaseDto createDatabaseDto;
     @Valid

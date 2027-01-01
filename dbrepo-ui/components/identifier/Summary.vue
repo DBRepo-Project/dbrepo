@@ -4,6 +4,9 @@
     variant="flat"
     rounded="0">
     <v-card-text>
+      <v-alert v-if="identifier?.type === 'subset'" type="info" variant="tonal">
+        {{ $t('publication.sort') }}
+      </v-alert>
       <v-alert
         v-if="identifier?.data_unavailable_at"
         type="info"

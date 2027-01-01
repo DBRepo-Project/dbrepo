@@ -2,6 +2,9 @@
   "aliases": {},
   "mappings": {
     "properties": {
+      "publication_state": { "type": "keyword" },
+      "first_published_at": { "type": "date" },
+      "record_url": { "type": "keyword" },
       "accesses": {
         "properties": {
           "created": {

@@ -36,6 +36,12 @@ class ImageBrief(BaseModel):
     default: bool
 
 
+class PublishDatabase(BaseModel):
+    title: str
+    creator: str
+    publisher: str
+
+
 class CreateDatabase(BaseModel):
     name: str
     container_id: str
@@ -905,6 +911,7 @@ class IdentifierSave(CreateIdentifier):
 
 
 class Identifier(BaseModel):
+    record_url: Optional[str] = None
     id: str
     database_id: str
     links: Links
@@ -943,6 +950,7 @@ class Message(BaseModel):
 
 
 class IdentifierBrief(BaseModel):
+    record_url: Optional[str] = None
     id: str
     database_id: str
     type: IdentifierType
@@ -1499,6 +1507,9 @@ class Table(BaseModel):
 
 
 class DatabaseBrief(BaseModel):
+    record_url: Optional[str] = None
+    publication_state: Optional[str] = None
+    first_published_at: Optional[datetime.datetime] = None
     id: str
     name: str
     contact: UserBrief
@@ -1514,6 +1525,9 @@ class DatabaseBrief(BaseModel):
 
 
 class Database(BaseModel):
+    record_url: Optional[str] = None
+    publication_state: Optional[str] = None
+    first_published_at: Optional[datetime.datetime] = None
     id: str
     name: str
     exchange_name: str

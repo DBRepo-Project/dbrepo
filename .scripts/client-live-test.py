@@ -431,12 +431,17 @@ class Runner:
             step('database.refresh.'+kind+'.http', lambda k=kind:self.http('PUT',dp+'/metadata/'+k), need=('database',))
         self.access_steps(step, call, db, tid)
         self.amqp_steps(step, call, db, tid, table)
-        self.identifier_steps(step, call, db, qid, tid, vid, publish, external_doi, keep)
+        if publish:
+            step('database.publish', lambda: call('publish_database', db, title=self.run_id,
+                                                 creator='Client smoke test', publisher='Test site'),
+                 need=('database',), check=lambda x: bool(x.record_url) and not x.is_public)
+            self.identifier_steps(step, call, db, qid, tid, vid, publish, external_doi, keep)
         self.search_steps(step, dp)
         if self.profile == 'full':
             self.replication_reads(step)
-        step('database.visibility.public',lambda:call('update_database_visibility',db,True,True,False),need=('database',))
-        step('database.public.anonymous',lambda:self.http('GET',dp,role='anonymous'),need=('database',))
+        if publish:
+            step('database.visibility.public',lambda:call('update_database_visibility',db,True,True,False),need=('database',))
+            step('database.public.anonymous',lambda:self.http('GET',dp,role='anonymous'),need=('database',))
         step('database.visibility.private',lambda:call('update_database_visibility',db,False,False,False),need=('database',))
         step('database.private.restored',lambda:self.http('GET',dp,role='anonymous',expected=(403,404)),need=('database',))
         self.admin_steps(step, call)

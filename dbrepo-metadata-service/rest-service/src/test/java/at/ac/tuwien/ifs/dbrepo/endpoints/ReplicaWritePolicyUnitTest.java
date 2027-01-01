@@ -7,7 +7,6 @@ import at.ac.tuwien.ifs.dbrepo.core.entity.database.Database;
 import at.ac.tuwien.ifs.dbrepo.core.entity.database.table.Table;
 import at.ac.tuwien.ifs.dbrepo.core.exception.AccessNotFoundException;
 import at.ac.tuwien.ifs.dbrepo.core.exception.NotAllowedException;
-import at.ac.tuwien.ifs.dbrepo.core.replication.ReplicationPeers;
 import at.ac.tuwien.ifs.dbrepo.service.*;
 import at.ac.tuwien.ifs.dbrepo.validation.EndpointValidator;
 import org.junit.jupiter.api.BeforeEach;
@@ -31,7 +30,7 @@ class ReplicaWritePolicyUnitTest {
     private final DashboardService dashboard = mock(DashboardService.class);
     private final EndpointValidator validator = new EndpointValidator(null, accessService);
     private final DatabaseEndpoint databases = new DatabaseEndpoint(null, null, null, databaseService,
-            null, dashboard, null, null, new ReplicationPeers(""));
+            null, dashboard, null, null);
     private final TableEndpoint tables = new TableEndpoint(tableService, null, databaseService, dashboard, validator, null);
     private final ViewEndpoint views = new ViewEndpoint(null, null, databaseService, dashboard, null);
     private final AccessEndpoint accesses = new AccessEndpoint(accessService, null, databaseService, null, dashboard);

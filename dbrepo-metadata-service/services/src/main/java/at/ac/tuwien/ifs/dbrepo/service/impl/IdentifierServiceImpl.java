@@ -179,6 +179,9 @@ public class IdentifierServiceImpl implements IdentifierService {
 
     /** Holds the same resource lock as purge submission until the citation transaction commits. */
     void validateCitationTarget(Database database, IdentifierType type, UUID tableId, UUID queryId) throws MalformedException {
+        if (database.isDraft()) {
+            throw new MalformedException("Publish the parent database before creating citations");
+        }
         if (type == IdentifierType.TABLE) {
             if (tableId == null) throw new MalformedException("A table citation requires a table ID");
             final var table = tableRepository.lockForPurge(tableId)
@@ -198,11 +201,39 @@ public class IdentifierServiceImpl implements IdentifierService {
         }
     }
 
+    /** Both the local and DOI paths must pass the same checks before publication. */
+    Identifier preparePublication(Identifier identifier) throws MalformedException {
+        validateCitationTarget(identifier.getDatabase(), identifier.getType(), identifier.getTableId(), identifier.getQueryId());
+        if (identifier.getRecordUrl() != null) return identifier;
+        if (identifier.getType() != IdentifierType.SUBSET) return null;
+        if (identifier.getStatus() == IdentifierStatusType.PUBLISHED) return identifier;
+        if (identifier.getQueryId() == null || identifier.getQuery() == null || identifier.getQuery().isBlank()
+                || identifier.getExecution() == null || identifier.getResultNumber() == null
+                || identifier.getResultHash() == null || !identifier.getResultHash().startsWith("v2:")) {
+            throw new MalformedException("A saved query with a verifiable historical result is required");
+        }
+        // The query store keys the UUID on SQL, result, execution context and origin.
+        // Lock matching rows as well as the parent to see the last committed publisher.
+        final var records = identifierRepository.lockSubsetCitations(identifier.getDatabase().getId(), identifier.getQueryId());
+        for (var record : records) {
+            if (record.getStatus() == IdentifierStatusType.PUBLISHED
+                    && record.getDataUnavailableAt() == null && identifier.getQuery().equals(record.getQuery())
+                    && identifier.getResultHash().equals(record.getResultHash())
+                    && identifier.getResultNumber().equals(record.getResultNumber())) {
+                return record;
+            }
+        }
+        dataServiceGateway.verifySubset(identifier.getDatabase().getId(), identifier.getQueryId(),
+                identifier.getResultHash(), identifier.getResultNumber());
+        return null;
+    }
+
     @Override
     @Transactional
     public Identifier publish(Identifier identifier) throws SearchServiceException, DatabaseNotFoundException,
             SearchServiceConnectionException, MalformedException {
-        validateCitationTarget(identifier.getDatabase(), identifier.getType(), identifier.getTableId(), identifier.getQueryId());
+        final Identifier existing = preparePublication(identifier);
+        if (existing != null) return existing;
         /* publish identifier */
         identifier.setStatus(IdentifierStatusType.PUBLISHED);
         identifier = identifierRepository.save(identifier);
@@ -224,6 +255,9 @@ public class IdentifierServiceImpl implements IdentifierService {
             SearchServiceConnectionException, IdentifierNotFoundException, ViewNotFoundException, MalformedException {
         final IdentifierRepository.Identity existing = identifierRepository.findIdentityById(data.getId())
                 .orElseThrow(() -> new IdentifierNotFoundException("Identifier does not exist: " + data.getId()));
+        if (database.getRecordUrl() != null && database.getRecordUrl().endsWith("/pid/" + data.getId())) {
+            throw new MalformedException("The original publication record is immutable");
+        }
         if (!existing.getDatabaseId().equals(database.getId())) {
             throw new MalformedException("Identifier database cannot be changed");
         }

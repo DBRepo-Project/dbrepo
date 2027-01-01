@@ -87,4 +87,8 @@ public class IdentifierBriefDto {
     @Column(columnDefinition = "TIMESTAMP")
     private Instant created;
 
+
+    @com.fasterxml.jackson.annotation.JsonProperty("record_url")
+    private String recordUrl;
+
 }

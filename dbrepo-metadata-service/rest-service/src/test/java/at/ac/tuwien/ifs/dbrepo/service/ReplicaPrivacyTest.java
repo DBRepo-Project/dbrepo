@@ -61,8 +61,12 @@ class ReplicaPrivacyTest extends BaseTest {
         assertChildVisibility(replica, false);
         final var primary = databases.create(CONTAINER_1, source, USER_1_DTO);
         assertFalse(primary.isReplicaPrivate());
-        assertTrue(primary.getIsPublic());
-        assertTrue(primary.getIsSchemaPublic());
+        assertTrue(primary.isDraft());
+        assertFalse(primary.getIsPublic());
+        assertFalse(primary.getIsSchemaPublic());
+        assertTrue(primary.getReplicaUrls().isEmpty());
+        assertNull(primary.getFirstPublishedAt());
+        assertNull(primary.getRecordUrl());
     }
 
     @Test

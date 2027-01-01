@@ -45,6 +45,7 @@ class CitationTombstoneTest extends BaseTest {
     @Autowired private ContainerRepository containers;
     @Autowired private LicenseRepository licenses;
     @MockitoBean private DatabaseCacheRepository cache;
+    @MockitoBean private at.ac.tuwien.ifs.dbrepo.gateway.DataServiceGateway data;
     @MockitoBean private SearchServiceGateway search;
     @MockitoBean private TablePurgeScheduler scheduler;
 
@@ -122,6 +123,7 @@ class CitationTombstoneTest extends BaseTest {
         job.block("Unresolved dependency found before erasure");
         purgeJobs.saveAndFlush(job);
         assertEquals(IdentifierStatusType.PUBLISHED, identifierService.publish(IDENTIFIER_4).getStatus());
+        IDENTIFIER_2.setResultHash("v2:verified");
         assertEquals(IdentifierStatusType.PUBLISHED, identifierService.publish(IDENTIFIER_2).getStatus());
     }
 
@@ -141,4 +143,17 @@ class CitationTombstoneTest extends BaseTest {
         assertThrows(MalformedException.class, () -> identifierService.publish(IDENTIFIER_3));
         assertThrows(MalformedException.class, () -> identifierService.publish(IDENTIFIER_1));
     }
+
+    @Test
+    @Transactional
+    void reuseVerifiedSubsetAndRejectUnverifiableHistory() throws Exception {
+        assertThrows(MalformedException.class, () -> identifierService.publish(IDENTIFIER_2));
+        IDENTIFIER_2.setResultHash("v2:verified");
+        var first = identifierService.publish(IDENTIFIER_2);
+        var duplicate = IDENTIFIER_2.toBuilder().status(IdentifierStatusType.DRAFT)
+                .id(java.util.UUID.randomUUID()).build();
+        assertEquals(first.getId(), identifierService.publish(duplicate).getId());
+        org.mockito.Mockito.verify(data).verifySubset(DATABASE_1_ID, QUERY_1_ID, "v2:verified", IDENTIFIER_2_RESULT_NUMBER);
+    }
+
 }

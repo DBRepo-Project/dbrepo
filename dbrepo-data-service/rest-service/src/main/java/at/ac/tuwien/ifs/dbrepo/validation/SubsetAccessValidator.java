@@ -34,6 +34,33 @@ public class SubsetAccessValidator {
     private static final Set<String> GROUPS = Set.of("IN", "EXISTS", "AND", "OR", "NOT", "WHERE", "ON", "FROM",
             "JOIN", "SELECT", "DISTINCT", "AS", "UNION", "ALL");
 
+    /** System requests also have to pass the supported SQL checks before a citation is issued. */
+    public void validateCitation(Subset subset) throws NotAllowedException {
+        try {
+            var execution = SubsetHistory.decode(subset.getExecutionContext());
+            validateCitationSql(subset.getQuery());
+            for (String view : execution.views().values()) validateCitationSql(view);
+        } catch (RuntimeException e) {
+            throw new NotAllowedException("Unsupported query or view for historical citation");
+        }
+    }
+
+    private static final Set<String> VARIABLE_EXPRESSIONS = Set.of("CURRENT_TIMESTAMP", "CURRENT_DATE",
+            "CURRENT_TIME", "LOCALTIME", "LOCALTIMESTAMP", "CURRENT_USER", "CURRENT_ROLE",
+            "UTC_DATE", "UTC_TIME", "UTC_TIMESTAMP", "SYSDATE", "SESSION_USER", "SYSTEM_USER");
+
+    void validateCitationSql(String sql) {
+        for (Token token : tokenize(sql)) {
+            if (VARIABLE_EXPRESSIONS.contains(token.text().toUpperCase(Locale.ROOT))) {
+                throw new IllegalArgumentException("Time or session dependent expression");
+            }
+        }
+        DSL.using(SQLDialect.MARIADB, new Settings()
+                .withParseDialect(SQLDialect.MARIADB)
+                .withParseUnsupportedSyntax(ParseUnsupportedSyntax.FAIL)
+                .withParseUnknownFunctions(ParseUnknownFunctions.FAIL)).parser().parseSelect(analysisQuery(sql));
+    }
+
     public void validateStored(Database database, Subset subset, Principal principal) throws NotAllowedException {
         if (AuthUtil.isSystem(principal)) return;
         if (subset.getExecutionContext() == null) {

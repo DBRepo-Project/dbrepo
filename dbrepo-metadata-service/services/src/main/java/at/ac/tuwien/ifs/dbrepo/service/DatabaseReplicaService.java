@@ -89,6 +89,7 @@ public class DatabaseReplicaService {
                 .isPublic(database.getIsPublic()).isSchemaPublic(database.getIsSchemaPublic()).creationLocation(baseUrl)
                 .replicaUrls(database.getReplicaUrls().stream().map(ReplicaLocation::getUrl).toList()).build();
         final var notification = DatabaseNotificationDto.builder().creationId(databaseId).createDatabaseDto(create)
+                .publication(DatabasePublicationService.snapshot(database))
                 .owner(ReplicationOwnerDto.builder().siteUrl(baseUrl).issuer(issuer)
                         .subject(owner.getId().toString()).username(owner.getUsername()).build()).build();
         final var views = database.getViews().stream()
@@ -106,6 +107,9 @@ public class DatabaseReplicaService {
     }
 
     private String validate(Database database, String url) {
+        if (database.isDraft()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Publish the database before adding a replica");
+        }
         if (ReplicationSites.isReplica(database.getCreationLocation(), baseUrl)) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Add replica sites on the primary database");
         }

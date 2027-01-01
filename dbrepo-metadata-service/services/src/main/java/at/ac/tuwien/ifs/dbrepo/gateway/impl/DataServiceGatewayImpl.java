@@ -452,4 +452,28 @@ public class DataServiceGatewayImpl implements DataServiceGateway {
         return response.getBody();
     }
 
+
+    @Override
+    public void verifySubset(UUID databaseId, UUID queryId, String resultHash, Long count) throws MalformedException {
+        final String path = "/api/v1/database/" + databaseId + "/subset/" + queryId + "/data";
+        try {
+            var headers = new org.springframework.http.HttpHeaders();
+            headers.set("Accept", "application/json");
+            headers.set("X-Verify-Citation", "true");
+            var response = restTemplate.exchange(path, HttpMethod.HEAD, new HttpEntity<>(headers), Void.class);
+            var replay = response.getHeaders();
+            if (response.getStatusCode() != HttpStatus.OK
+                    || !"supported".equals(replay.getFirst("X-Citation-SQL"))
+                    || !"historical-re-execution".equals(replay.getFirst("X-Result-Mode"))
+                    || !"verified".equals(replay.getFirst("X-Integrity"))
+                    || !queryId.toString().equals(replay.getFirst("X-Id"))
+                    || !resultHash.equals(replay.getFirst("X-Result-Hash"))
+                    || !count.toString().equals(replay.getFirst("X-Count"))) {
+                throw new MalformedException("Historical subset verification failed");
+            }
+        } catch (org.springframework.web.client.RestClientException e) {
+            throw new MalformedException("Historical subset verification is unavailable", e);
+        }
+    }
+
 }

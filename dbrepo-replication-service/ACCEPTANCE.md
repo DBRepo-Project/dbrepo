@@ -1,5 +1,10 @@
 # Replication Acceptance and Recovery
 
+The fixture now publishes a permanent synthetic metadata record and then adds replicas.
+Use dedicated **HTTPS** test sites and names suitable for public display. The test checks
+the record URL and publication timestamp at each site. It does not publish a DOI.
+
+
 These opt-in tools exercise deployed APIs; they do not deploy, fix configuration,
 delete research data, purge outboxes, or certify production readiness. They use
 Python 3's standard library, SSH, and MariaDB clients. Run from the repository root.

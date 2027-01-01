@@ -218,21 +218,31 @@ class Acceptance:
             user = site.get("/api/v1/user/" + urllib.parse.quote(site.username, safe=""))
             require(user["username"] == site.username, "Ordinary user not authenticated")
         body = {"name": self.name, "container_id": uid(self.config["primary_container_id"]),
-                "is_public": False, "is_schema_public": False,
-                "replica_urls": [s.url for s in self.sites[1:]]}
+                "is_public": False, "is_schema_public": False}
         # Persist intended name before any write, even if the creation response is lost.
         self.save()
         self.primary.db = self.primary.get("/api/v1/database", method="POST", body=body, expected=(201,))
         self.record(self.primary, self.primary.db, "database")
         self.primary.db = self.primary.get(self.primary.dbpath(), role="system")
         require(self.primary.db["name"] == self.name, "Created database name mismatch")
+        require(self.primary.db.get("publication_state") == "DRAFT" and not self.primary.db.get("replica_urls"),
+                "Creation must leave an isolated draft")
+        metadata = {"title": self.name, "creator": "Replication test", "publisher": "Test site"}
+        published = self.primary.get(self.primary.dbpath() + "/publish", method="PUT", body=metadata)
+        require(published["record_url"].startswith(self.primary.url + "/pid/"), "Missing origin record")
         for site in self.sites[1:]:
+            self.primary.get(self.primary.dbpath() + "/replicas", method="POST", role="system",
+                             body={"replica_url": site.url}, expected=(202,))
+
             def mapped():
                 origin = self.primary.get(self.primary.dbpath(), role="system")
                 remote = (origin.get("replica_urls") or {}).get(site.url)
                 if not remote:
                     return False
                 site.db = site.get("/api/v1/database/" + uid(remote), role="system")
+                require(site.db["record_url"] == published["record_url"]
+                        and site.db["first_published_at"] == published["first_published_at"],
+                        "Replica must acknowledge the original publication")
                 require(site.db["name"] == self.name, "Replica database name mismatch")
                 require(site.db.get("creation_location", "").rstrip("/") == self.primary.url,
                         "Replica origin mismatch")

@@ -263,16 +263,16 @@ class RestClient:
         raise ResponseCodeError(f'Failed to find database: response code: {response.status_code} is not '
                                 f'200 (OK): {response.text}')
 
-    def create_database(self, name: str, container_id: str, is_public: bool = True,
-                        is_schema_public: bool = True, replica_urls: List[str] = None) -> Database:
+    def create_database(self, name: str, container_id: str, is_public: bool = False,
+                        is_schema_public: bool = False, replica_urls: List[str] = None) -> Database:
         """
-        Create a databases in a container with the given container id.
+        Create a private draft. Publish explicitly with publish_database.
 
         :param name: The name of the database.
         :param container_id: The container id.
-        :param is_public: The visibility of the data. If set to `True` the data will be publicly visible. Optional. Default: `True`.
-        :param is_schema_public: The visibility of the schema metadata. If set to `True` the schema metadata will be publicly visible. Optional. Default: `True`.
-        :param replica_urls: Replica site API URLs that should receive replicated metadata and data. Optional.
+        :param is_public: Legacy argument, ignored by servers starting with 1.16.
+        :param is_schema_public: Legacy argument, ignored by servers starting with 1.16.
+        :param replica_urls: For legacy servers only. Add replicas after publication on 1.16.
 
         :returns: The database, if successful.
 
@@ -299,6 +299,8 @@ class RestClient:
         if response.status_code == 404:
             raise NotExistsError(f'Failed to create database: container not found')
         if response.status_code == 409:
+            if replica_urls:
+                raise MalformedError('Add replicas after publishing the database')
             raise QueryStoreError(f'Failed to create database: failed to create query store in data database')
         if response.status_code == 502:
             raise ServiceConnectionError(f'Failed to create database: failed to establish connection to search service')
@@ -306,6 +308,24 @@ class RestClient:
             raise ServiceError(f'Failed to create database: failed to create in search service')
         raise ResponseCodeError(f'Failed to create database: response code: {response.status_code} is not '
                                 f'201 (CREATED): {response.text}')
+
+    def publish_database(self, database_id: str, *, title: str, creator: str, publisher: str) -> DatabaseBrief:
+        """
+        Publish public metadata once, without changing access or requesting a DOI.
+        Repeating this call returns the original record_url and first_published_at.
+        """
+        url = f'/api/v1/database/{database_id}/publish'
+        metadata = PublishDatabase(title=title, creator=creator, publisher=publisher)
+        response = self._wrapper(method="put", url=url, force_auth=True, payload=metadata)
+        if response.status_code == 200:
+            return DatabaseBrief.model_validate(response.json())
+        if response.status_code in (400, 409):
+            raise MalformedError(f'Cannot publish database: {response.text}')
+        if response.status_code == 403:
+            raise ForbiddenError('Publication requires the database owner at the original site')
+        if response.status_code == 404:
+            raise NotExistsError('Database or publication endpoint not found')
+        raise ResponseCodeError(f'Cannot publish database ({response.status_code}): {response.text}')
 
     def update_database_replication_url(self, database_id: str, replica_url: str,
                                         replica_database_id: str) -> DatabaseBrief:
@@ -1894,6 +1914,8 @@ class RestClient:
     def get_subset_data(self, database_id: str, subset_id: str, page: int = 0, size: int = 1000000) -> DataFrame:
         """
         Re-executes a query in a database with the given database id and query id.
+        A verified result hash does not guarantee row order. For position-sensitive splits,
+        order by a unique key and retain split membership.
 
         :param database_id: The database id.
         :param subset_id: The subset id.

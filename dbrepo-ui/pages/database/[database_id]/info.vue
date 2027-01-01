@@ -5,6 +5,16 @@
   <div
     v-else-if="canViewInfo">
     <DatabaseToolbar />
+    <v-alert v-if="database?.publication_state === 'DRAFT'" variant="tonal" type="info">
+      {{ $t('publication.draft') }}
+    </v-alert>
+    <v-card v-else-if="database?.record_url" variant="flat">
+      <v-card-text>
+        <strong>{{ $t('publication.evolving') }}</strong>
+        <p><a :href="database.record_url">{{ database.record_url }}</a></p>
+        {{ $t('publication.scope') }}
+      </v-card-text>
+    </v-card>
     <v-window
       v-model="tab">
       <v-window-item value="1">

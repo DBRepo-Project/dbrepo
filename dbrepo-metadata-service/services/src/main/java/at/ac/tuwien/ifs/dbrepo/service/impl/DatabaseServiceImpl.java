@@ -1,5 +1,6 @@
 package at.ac.tuwien.ifs.dbrepo.service.impl;
 
+import at.ac.tuwien.ifs.dbrepo.service.DatabasePublicationService;
 import at.ac.tuwien.ifs.dbrepo.cache.DatabaseCacheRepository;
 import at.ac.tuwien.ifs.dbrepo.cache.TableCacheRepository;
 import at.ac.tuwien.ifs.dbrepo.cache.ViewCacheRepository;
@@ -183,12 +184,14 @@ public class DatabaseServiceImpl implements DatabaseService {
                 return existing;
             }
         }
-        final boolean restrict = creationId != null && privateReplicas;
+        final boolean draft = creationId == null;
+        final boolean restrict = !draft && privateReplicas;
         final Database entity = Database.builder()
+                .publicationState(draft ? PublicationState.DRAFT : PublicationState.LEGACY_REVIEW)
                 .replicaPrivate(restrict)
                 .id(localId)
-                .isPublic(restrict ? Boolean.FALSE : data.getIsPublic())
-                .isSchemaPublic(restrict ? Boolean.FALSE : data.getIsSchemaPublic())
+                .isPublic(draft || restrict ? Boolean.FALSE : data.getIsPublic())
+                .isSchemaPublic(draft || restrict ? Boolean.FALSE : data.getIsSchemaPublic())
                 .isDashboardEnabled(false)
                 .name(data.getName())
                 .internalName(localId == null
@@ -202,7 +205,7 @@ public class DatabaseServiceImpl implements DatabaseService {
                 .views(new LinkedList<>())
                 .accesses(new LinkedList<>())
                 .identifiers(new LinkedList<>())
-                .replicaUrls(replicaLocations(data, creationId))
+                .replicaUrls(draft ? new LinkedList<>() : replicaLocations(data, creationId))
                 .creationLocation(data.getCreationLocation() == null ? baseUrl : data.getCreationLocation())
                 .build();
         /* create in data database */
@@ -301,6 +304,7 @@ public class DatabaseServiceImpl implements DatabaseService {
     public Database modifyVisibility(Database database, DatabaseModifyVisibilityDto data)
             throws DatabaseNotFoundException, SearchServiceException, SearchServiceConnectionException {
         /* update in metadata database */
+        DatabasePublicationService.requirePrivateDraft(database, data.getIsPublic(), data.getIsSchemaPublic());
         database.setIsPublic(data.getIsPublic());
         database.setIsSchemaPublic(data.getIsSchemaPublic());
         database.setIsDashboardEnabled(data.getIsDashboardEnabled());
