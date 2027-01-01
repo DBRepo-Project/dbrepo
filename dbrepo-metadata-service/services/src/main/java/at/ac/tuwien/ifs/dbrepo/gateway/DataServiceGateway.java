@@ -196,4 +196,8 @@ public interface DataServiceGateway {
      */
     TableStatisticDto getTableStatistics(UUID databaseId, UUID tableId) throws DataServiceConnectionException,
             DataServiceException, TableNotFoundException;
+
+    /** Re-execute against the original data version. A cached export cannot satisfy this check. */
+    void verifySubset(UUID databaseId, UUID queryId, String resultHash, Long count) throws MalformedException;
+
 }

@@ -83,7 +83,7 @@ public class IdentifierDto {
     private String queryHash;
 
     @Schema(example = "2021-03-12T15:26:21Z")
-    @JsonFormat(shape = JsonFormat.Shape.STRING, pattern = "yyyy-MM-dd'T'HH:mm:ss.SSSXXX", timezone = "UTC")
+    @JsonFormat(shape = JsonFormat.Shape.STRING, pattern = "yyyy-MM-dd'T'HH:mm:ss.SSSSSSXXX", timezone = "UTC")
     private Instant execution;
 
     @JsonProperty("result_hash")
@@ -138,5 +138,9 @@ public class IdentifierDto {
     @LastModifiedDate
     @Column(columnDefinition = "TIMESTAMP")
     private Instant created;
+
+
+    @com.fasterxml.jackson.annotation.JsonProperty("record_url")
+    private String recordUrl;
 
 }

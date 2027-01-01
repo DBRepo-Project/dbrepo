@@ -408,6 +408,11 @@ public class SubsetEndpoint {
             headers.set("X-Id", "" + subsetId);
             final Subset subset = subsetService.findById(database, subsetId);
             subsetAccessValidator.validateStored(database, subset, principal);
+            if ("HEAD".equals(request.getMethod()) && "true".equals(request.getHeader("X-Verify-Citation"))) {
+                subsetAccessValidator.validateCitation(subset);
+                headers.set("X-Citation-SQL", "supported");
+            }
+            headers.set("X-Result-Order", "not-verified");
             final boolean versionedHash = subset.getResultHash() != null && subset.getResultHash().startsWith("v2:");
             final String executionQuery = subsetService.executionQuery(database, subset);
             headers.set("X-Integrity", versionedHash ? "verified" : "legacy-unverified");
@@ -422,7 +427,7 @@ public class SubsetEndpoint {
                 headers.set("X-Result-Hash", metadata.getResultHash());
             }
             if (request.getMethod().equals("HEAD")) {
-                headers.set("Access-Control-Expose-Headers", "X-Count X-Result-Hash X-Id X-Integrity X-Result-Mode");
+                headers.set("Access-Control-Expose-Headers", "X-Count X-Result-Hash X-Id X-Integrity X-Result-Mode X-Result-Order");
                 return ResponseEntity.ok()
                         .headers(headers)
                         .build();
@@ -430,7 +435,7 @@ public class SubsetEndpoint {
             final String paginatedStatement = mariaDbMapper.paginateSubset(executionQuery,
                     accept.equals("text/csv") ? null : page,
                     accept.equals("text/csv") ? null : size);
-            headers.set("Access-Control-Expose-Headers", "X-Count X-Result-Hash X-Id X-Headers X-Integrity X-Result-Mode");
+            headers.set("Access-Control-Expose-Headers", "X-Count X-Result-Hash X-Id X-Headers X-Integrity X-Result-Mode X-Result-Order");
             final HttpStatusCode statusCode = request.getMethod().equals("POST") ? HttpStatus.CREATED : HttpStatus.OK;
             switch (accept) {
                 case MediaType.APPLICATION_JSON_VALUE:

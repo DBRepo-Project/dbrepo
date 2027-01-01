@@ -1,5 +1,6 @@
 package at.ac.tuwien.ifs.dbrepo.service.impl;
 
+import at.ac.tuwien.ifs.dbrepo.service.DatabasePublicationService;
 import at.ac.tuwien.ifs.dbrepo.cache.DatabaseCacheRepository;
 import at.ac.tuwien.ifs.dbrepo.config.RabbitConfig;
 import at.ac.tuwien.ifs.dbrepo.core.api.database.table.CreateTableDto;
@@ -140,8 +141,8 @@ public class TableServiceImpl implements TableService {
                 .ownedBy(AuthUtil.getUsername(principal))
                 .numRows(0L)
                 .dataLength(0L)
-                .isPublic(database.isReplicaPrivate() ? Boolean.FALSE : data.getIsPublic())
-                .isSchemaPublic(database.isReplicaPrivate() ? Boolean.FALSE : data.getIsSchemaPublic())
+                .isPublic(database.isDraft() || database.isReplicaPrivate() ? Boolean.FALSE : data.getIsPublic())
+                .isSchemaPublic(database.isDraft() || database.isReplicaPrivate() ? Boolean.FALSE : data.getIsSchemaPublic())
                 .identifiers(new LinkedList<>())
                 .columns(new LinkedList<>())
                 .replicaUrls(replicaTableLocations(database, data, creationId))
@@ -276,6 +277,7 @@ public class TableServiceImpl implements TableService {
             DataServiceConnectionException, DatabaseNotFoundException, TableNotFoundException, SearchServiceException,
             SearchServiceConnectionException {
         /* update at data service */
+        DatabasePublicationService.requirePrivateDraft(table.getDatabase(), data.getIsPublic(), data.getIsSchemaPublic());
         dataServiceGateway.updateTable(table.getDatabase().getId(), table.getId(), data);
         /* update in metadata database */
         final Optional<Table> optional = table.getDatabase()

@@ -94,28 +94,15 @@ public class DatabaseEndpointReplicationUnitTest extends BaseTest {
 
     @Test
     @WithMockUser(username = USER_1_USERNAME, authorities = {"create-database"})
-    public void create_untrustedReplica_rejectsBeforeCreatingAnything() throws Exception {
-        final CreateDatabaseDto request = CreateDatabaseDto.builder()
-                .cid(CONTAINER_1_ID).name("replication_test")
-                .replicaUrls(List.of("https://untrusted.example")).build();
-
-        assertThrows(NotAllowedException.class, () -> databaseEndpoint.create(request, USER_1_PRINCIPAL));
-
+    public void creationRejectsReplicaTargetsBeforeProvisioning() {
+        for (String site : List.of("https://peer.example", "https://untrusted.example")) {
+            final CreateDatabaseDto request = CreateDatabaseDto.builder()
+                    .cid(CONTAINER_1_ID).name("replication_test").replicaUrls(List.of(site)).build();
+            final var error = assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                    () -> databaseEndpoint.create(request, USER_1_PRINCIPAL));
+            assertEquals(HttpStatus.CONFLICT, error.getStatusCode());
+        }
         org.mockito.Mockito.verifyNoInteractions(containerService, databaseService, dashboardService, replicationService);
-    }
-
-    @Test
-    @WithMockUser(username = USER_1_USERNAME, authorities = {"create-database"})
-    public void create_trustedReplica_normalizesBeforeProcessing() throws Exception {
-        final CreateDatabaseDto request = CreateDatabaseDto.builder()
-                .cid(CONTAINER_1_ID).name("replication_test")
-                .replicaUrls(List.of("https://PEER.example:443/", "https://peer.example")).build();
-        when(containerService.find(CONTAINER_1_ID)).thenThrow(new ContainerNotFoundException("test container missing"));
-
-        assertThrows(ContainerNotFoundException.class, () -> databaseEndpoint.create(request, USER_1_PRINCIPAL));
-
-        assertEquals(List.of("https://peer.example"), request.getReplicaUrls());
-        verify(containerService).find(CONTAINER_1_ID);
     }
 
     @Test

@@ -564,7 +564,7 @@ public interface MetadataMapper {
     default LinksDto identifierToLinksDto(Identifier data) {
         final LinksDto links = LinksDto.builder()
                 .self("/api/v1/identifier/" + data.getId())
-                .selfHtml("/pid/" + data.getId())
+                .selfHtml(data.getRecordUrl() != null ? data.getRecordUrl() : "/pid/" + data.getId())
                 .build();
         if (data.getDataUnavailableAt() != null) {
             return links;
@@ -592,7 +592,7 @@ public interface MetadataMapper {
     @Mappings({
             @Mapping(target = "givenName", source = "firstname"),
             @Mapping(target = "familyName", source = "lastname"),
-            @Mapping(target = "type", expression = "java(data.getNameType().equals(NameType.PERSONAL) ? \"Person\" : \"Organization\")"),
+            @Mapping(target = "type", expression = "java(data.getNameType() == null ? null : data.getNameType() == NameType.PERSONAL ? \"Person\" : \"Organization\")"),
             @Mapping(target = "sameAs", source = "nameIdentifier"),
             @Mapping(target = "name", source = "creatorName"),
     })
@@ -604,7 +604,7 @@ public interface MetadataMapper {
                 .type("Dataset")
                 .name(data.getTitles().isEmpty() ? null : data.getTitles().get(0).getTitle())
                 .description(data.getDescriptions().isEmpty() ? null : data.getDescriptions().get(0).getDescription())
-                .url(identifierToLocationUrl(baseUrl, data))
+                .url(data.getRecordUrl() != null ? data.getRecordUrl() : identifierToLocationUrl(baseUrl, data))
                 .identifier(List.of())
                 .creator(data.getCreators()
                         .stream()
@@ -758,6 +758,9 @@ public interface MetadataMapper {
     IdentifierStatusType identifierStatusTypeDtoToIdentifierStatusType(IdentifierStatusTypeDto data);
 
     default String identifierToLocationUrl(String baseUrl, Identifier data) {
+        if (data.getRecordUrl() != null) {
+            return baseUrl.replaceAll("/+$", "") + "/record/" + data.getId();
+        }
         if (data.getType().equals(IdentifierType.SUBSET)) {
             return baseUrl + "/database/" + data.getDatabase().getId() + "/subset/" + data.getQueryId() + "/info?pid=" + data.getId();
         } else if (data.getType().equals(IdentifierType.DATABASE)) {

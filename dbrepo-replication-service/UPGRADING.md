@@ -1,5 +1,14 @@
 # Replication upgrades
 
+## Database publication
+
+Upgrade metadata and replication services on both sites before adding a published database.
+Apply `dbrepo-metadata-db/migration/database-publication.sql` on each existing site.
+A replay carries the original record UUID, publication time, URL and public metadata.
+The sender checks the publication fields before releasing dependent jobs. An older receiver
+may ignore those fields. Stop and reconcile that database before resuming the outbox.
+Never mint a local replacement for an origin record.
+
 ## Historical table preservation
 
 Before deploying archival support, apply

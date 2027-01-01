@@ -72,6 +72,13 @@ public interface IdentifierRepository extends JpaRepository<Identifier, UUID> {
 
     List<Identifier> findDatabaseIdentifier(UUID databaseId);
 
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("""
+            select i from Identifier i where i.database.id = :databaseId and i.queryId = :queryId
+            and i.type = 'SUBSET' and i.status = 'PUBLISHED' order by i.created, i.id
+            """)
+    List<Identifier> lockSubsetCitations(@Param("databaseId") UUID databaseId, @Param("queryId") UUID queryId);
+
     List<Identifier> findSubsetIdentifier(UUID databaseId, UUID queryId);
 
     List<Identifier> findAllDatabaseIdentifiers();

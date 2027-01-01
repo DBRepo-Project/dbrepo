@@ -31,16 +31,16 @@ public class CreateDatabaseDto {
 
     @NotNull
     @JsonProperty("is_public")
-    @Schema(description = "The visibility; if true, The will be displayed publicly and is searchable", example = "true")
+    @Schema(description = "Ignored for local creation. New databases are private drafts.", example = "false")
     private Boolean isPublic;
 
     @NotNull
     @JsonProperty("is_schema_public")
-    @Schema(description = "The insights; if true, The schema will be displayed publicly and is searchable", example = "true")
+    @Schema(description = "Ignored for local creation. New databases are private drafts.", example = "false")
     private Boolean isSchemaPublic;
 
     @JsonProperty("replica_urls")
-    @Schema(description = "Replica site URLs", example = "[\"https://replica1.example.com\", \"https://replica2.example.com\"]", nullable = true)
+    @Schema(description = "Only for replication. Add replicas after publication", example = "[\"https://replica1.example.com\", \"https://replica2.example.com\"]", nullable = true)
     private List<String> replicaUrls;
 
     @JsonProperty("creation_location")

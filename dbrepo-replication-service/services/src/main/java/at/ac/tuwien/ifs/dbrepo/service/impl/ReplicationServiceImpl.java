@@ -239,6 +239,18 @@ public class ReplicationServiceImpl implements ReplicationService {
         }
     }
 
+    // A legacy peer may silently discard an unknown publication envelope. Do not
+    // acknowledge the bootstrap or release dependent jobs in that case.
+    static void verifyPublication(DatabaseNotificationDto request, DatabaseBriefDto response) {
+        final var publication = request.getPublication();
+        if (publication == null) return;
+        if (response.getPublicationState() != at.ac.tuwien.ifs.dbrepo.core.entity.database.PublicationState.PUBLISHED
+                || !publication.recordUrl().equals(response.getRecordUrl())
+                || !publication.publishedAt().equals(response.getFirstPublishedAt())) {
+            throw new IllegalStateException("Target did not confirm the original publication");
+        }
+    }
+
     private void requireCapablePeer(DatabaseNotificationDto notification, String target) {
         if (notification.getPurgeTombstones() == null || notification.getPurgeTombstones().isEmpty()) return;
         var capability = externalReplicationRestTemplate.getForEntity(
@@ -303,6 +315,7 @@ public class ReplicationServiceImpl implements ReplicationService {
                             "Database replication returned " + response.getStatusCode());
                     continue;
                 }
+                verifyPublication(notification, body);
                 siteDatabaseIds.put(site(replicaUrl), body.getId());
             } catch (Exception e) {
                 log.error("Failed to replicate database {} to {}: {}", notification.getCreationId(), replicaUrl,
@@ -750,6 +763,7 @@ public class ReplicationServiceImpl implements ReplicationService {
         if (body.getId() == null) {
             throw new IllegalStateException("database replication retry returned no database id");
         }
+        verifyPublication(notification, body);
         final Map<String, UUID> siteDatabaseIds = databaseReplicaIds(notification.getCreationId());
         siteDatabaseIds.put(site(entry.getTargetSiteUrl()), body.getId());
         synchronizeDatabaseReplicaIds(siteDatabaseIds);

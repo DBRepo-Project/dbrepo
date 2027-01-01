@@ -44,6 +44,22 @@ public class Database implements Serializable {
     @Column(columnDefinition = "VARCHAR(36)")
     private UUID id;
 
+    @Builder.Default
+    @Enumerated(EnumType.STRING)
+    @Column(name = "publication_state", updatable = false, nullable = false, length = 32)
+    private PublicationState publicationState = PublicationState.LEGACY_REVIEW;
+
+    @Column(name = "first_published_at", updatable = false)
+    private Instant firstPublishedAt;
+
+    @Column(name = "record_url", updatable = false, length = 512, unique = true)
+    private String recordUrl;
+
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    public boolean isDraft() {
+        return publicationState == PublicationState.DRAFT;
+    }
+
     @Column(name = "grafana_dashboard_uid")
     private String dashboardUid;
 

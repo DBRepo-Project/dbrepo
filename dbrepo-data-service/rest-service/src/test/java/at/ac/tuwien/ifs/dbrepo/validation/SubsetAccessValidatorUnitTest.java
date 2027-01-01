@@ -134,4 +134,14 @@ class SubsetAccessValidatorUnitTest extends BaseTest {
     private Table table(String name, boolean isPublic) {
         return Table.builder().id(UUID.randomUUID()).internalName(name).isPublic(isPublic).build();
     }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"RAND()", "CURRENT_TIMESTAMP", "UUID()", "unknown_fn(id)", "@session"})
+    void rejectsUnsupportedExpressionsBeforePublication(String expression) {
+        assertThrows(IllegalArgumentException.class,
+                () -> validator.validateCitationSql("SELECT " + expression + " FROM measurements"));
+        assertDoesNotThrow(() -> validator.validateCitationSql(
+                "SELECT id, 'RAND()' FROM measurements ORDER BY id"));
+    }
+
 }

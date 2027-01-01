@@ -2,6 +2,7 @@ package at.ac.tuwien.ifs.dbrepo.core.api.database;
 
 import at.ac.tuwien.ifs.dbrepo.core.api.identifier.IdentifierBriefDto;
 import at.ac.tuwien.ifs.dbrepo.core.api.user.UserBriefDto;
+import at.ac.tuwien.ifs.dbrepo.core.entity.database.PublicationState;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotBlank;
@@ -72,5 +73,17 @@ public class DatabaseBriefDto {
     @JsonProperty("creation_location")
     @Schema(description = "The site where the database was initially created", nullable = true)
     private String creationLocation;
+
+
+    @JsonProperty("publication_state")
+    @Schema(description = "Publication lifecycle, independent of data access and DOI registration")
+    private PublicationState publicationState;
+
+    @JsonProperty("first_published_at")
+    private java.time.Instant firstPublishedAt;
+
+    @JsonProperty("record_url")
+    @Schema(description = "Canonical URL on the original site for this evolving database")
+    private String recordUrl;
 
 }

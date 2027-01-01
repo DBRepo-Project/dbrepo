@@ -574,6 +574,7 @@ export default {
     },
     primaryDatabases () {
       return this.databases.filter(database =>
+        database.publication_state !== 'DRAFT' &&
         !isSecondaryReplica(database, this.$config.public.api.client)
       )
     },

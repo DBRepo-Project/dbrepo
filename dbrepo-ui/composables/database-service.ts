@@ -173,6 +173,15 @@ export const useDatabaseService = (): any => {
     });
   }
 
+  async function publish(id: string, metadata: {title: string, creator: string, publisher: string}) {
+    try {
+      const response = await useAxiosInstance().put(`/api/v1/database/${id}/publish`, metadata)
+      return response.data
+    } catch (error) {
+      throw axiosErrorToApiError(error as AxiosError)
+    }
+  }
+
   async function create(payload: DatabaseCreateDto): Promise<DatabaseDto | void> {
     const axios = useAxiosInstance()
     console.debug('create databases')
@@ -252,6 +261,7 @@ export const useDatabaseService = (): any => {
     updateVisibility,
     updateImage,
     updateOwner,
+    publish,
     create,
     databaseToOwner,
     databaseToContact,

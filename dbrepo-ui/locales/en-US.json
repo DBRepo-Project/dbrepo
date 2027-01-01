@@ -763,16 +763,11 @@
           },
           "draft": {
             "label": "Draft",
-            "hint": "Hides the database, only users with access can see it"
+            "hint": "New databases are private drafts. Invite collaborators in Settings. Publish the record there before enabling public access or replication."
           },
           "engine": {
             "label": "Engine",
             "hint": "Required"
-          },
-          "replication": {
-            "label": "Replica URLs",
-            "hint": "Optional target site API URLs",
-            "placeholder": "https://site-b.example"
           },
           "submit": {
             "text": "Create"
@@ -1671,6 +1666,27 @@
         "subtitle": "Provide data to be directly inserted into the dataset"
       }
     }
+  },
+  "publication": {
+    "title": "Publication",
+    "sort": "A verified result hash does not guarantee row order. For reproducible splits, sort by a unique key and save the row IDs in each group.",
+    "evolving": "Evolving database",
+    "draft": "Private draft. The owner can publish this database in Settings.",
+    "scope": "The data can change. Cite a saved subset to refer to specific rows at a particular time. Check its sort order before relying on row positions.",
+    "access": "Data and schema access are managed separately. You may need permission to open this database.",
+    "ready": "Database created",
+    "published": "First published",
+    "legacy": "Previous publication history is protected. Contact the repository team to verify this record.",
+    "public": "Publishing permanently displays the title, creator and publisher. The data and schema stay private until you change access. A DOI can be added separately.",
+    "name": "Public title",
+    "creator": "Creator or research group",
+    "publisher": "Publisher",
+    "action": "Publish record",
+    "confirm": "I have checked the public metadata and understand that publication is permanent.",
+    "noDoi": "No DOI registered",
+    "failed": "Could not publish. Check the metadata and retry.",
+    "open": "Open database",
+    "missing": "This database record could not be loaded."
   },
   "replication": {
     "transport": {

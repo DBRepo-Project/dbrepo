@@ -160,6 +160,29 @@ class DatabaseUnitTest(unittest.TestCase):
             self.assertIsInstance(response, Database)
             self.assertEqual([r.method for r in mock.request_history], ['POST', 'GET'])
 
+    def test_private_defaults_and_publication_retry(self):
+        client = RestClient(username="a", password="b")
+        metadata = dict(title="Air quality", creator="Research team", publisher="University")
+        record = dict(id="db", name="Air quality", internal_name="air_123", owned_by="a",
+                      contact=dict(username="a", id="user"), is_public=False, is_schema_public=False,
+                      publication_state="PUBLISHED", first_published_at="2026-04-04T11:00:00Z",
+                      record_url="https://example.org/pid/abc")
+        with requests_mock.Mocker() as mock:
+            mock.post('/api/v1/database', status_code=400)
+            with self.assertRaises(MalformedError):
+                client.create_database("Air quality", "container")
+            self.assertFalse(mock.last_request.json()["is_public"])
+            self.assertFalse(mock.last_request.json()["is_schema_public"])
+            mock.put('/api/v1/database/db/publish', json=record)
+            published = client.publish_database("db", **metadata)
+            self.assertEqual(mock.last_request.json(), metadata)
+            self.assertEqual(record["record_url"], published.record_url)
+            self.assertFalse(published.is_public)
+            self.assertEqual(published, client.publish_database("db", **metadata))
+            mock.put('/api/v1/database/db/publish', status_code=403)
+            with self.assertRaises(ForbiddenError):
+                client.publish_database("db", **metadata)
+
     def test_create_database_with_replica_urls_succeeds(self):
         exp = Database(
             id="6bd39359-b154-456d-b9c2-caa516a45732",

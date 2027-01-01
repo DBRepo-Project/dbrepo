@@ -1143,4 +1143,20 @@ public class DataServiceGatewayUnitTest extends BaseTest {
         });
     }
 
+
+    @Test
+    void publicationRequiresReexecutionAndMatchingRows() throws Exception {
+        final var queryId = java.util.UUID.randomUUID();
+        final var replay = ResponseEntity.ok().header("X-Id", queryId.toString())
+                .header("X-Result-Mode", "historical-re-execution").header("X-Integrity", "verified")
+                .header("X-Citation-SQL", "supported").header("X-Count", "10").header("X-Result-Hash", "v2:abc").<Void>build();
+        when(dataServiceRestTemplate.exchange(eq("/api/v1/database/" + DATABASE_1_ID + "/subset/" + queryId + "/data"),
+                eq(HttpMethod.HEAD), any(HttpEntity.class), eq(Void.class)))
+                .thenReturn(replay).thenReturn(replay).thenReturn(ResponseEntity.ok().build());
+        dataServiceGateway.verifySubset(DATABASE_1_ID, queryId, "v2:abc", 10L);
+        assertThrows(at.ac.tuwien.ifs.dbrepo.core.exception.MalformedException.class,
+                () -> dataServiceGateway.verifySubset(DATABASE_1_ID, queryId, "v2:changed", 10L));
+        assertThrows(at.ac.tuwien.ifs.dbrepo.core.exception.MalformedException.class,
+                () -> dataServiceGateway.verifySubset(DATABASE_1_ID, queryId, "v2:abc", 10L));
+    }
 }

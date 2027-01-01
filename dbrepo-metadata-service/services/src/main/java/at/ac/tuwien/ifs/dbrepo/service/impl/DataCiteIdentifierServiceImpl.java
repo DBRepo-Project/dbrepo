@@ -50,7 +50,8 @@ public class DataCiteIdentifierServiceImpl implements IdentifierService {
     @Override
     @Transactional(rollbackFor = {Exception.class})
     public Identifier publish(Identifier identifier) throws MalformedException, ExternalServiceException {
-        identifierService.validateCitationTarget(identifier.getDatabase(), identifier.getType(), identifier.getTableId(), identifier.getQueryId());
+        final Identifier existing = identifierService.preparePublication(identifier);
+        if (existing != null) return existing;
         if (identifier.getDoi() == null || identifier.getDoi().isBlank()) {
             identifier.setDoi(dataCiteGateway.create());
         }

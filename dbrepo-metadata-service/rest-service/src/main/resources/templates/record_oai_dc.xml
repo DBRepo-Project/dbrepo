@@ -13,6 +13,7 @@
                     xmlns:dc="http://purl.org/dc/elements/1.1/"
                     xsi:schemaLocation="http://www.openarchives.org/OAI/2.0/oai_dc/ http://www.openarchives.org/OAI/2.0/oai_dc.xsd">
                 <dc:identifier>[[${pid}]]</dc:identifier>
+                <dc:identifier th:if="${identifier.recordUrl != null}">[[${identifier.recordUrl}]]</dc:identifier>
                 <dc:title th:each="title: ${identifier.titles}" th:attr="'xml:lang'=${title.language}">[[${title.title}]]</dc:title>
                 <dc:publisher>[[${identifier.publisher}]]</dc:publisher>
                 <dc:description th:each="description: ${identifier.descriptions}" th:attr="'xml:lang'=${description.language}">[[${description.description}]]</dc:description>

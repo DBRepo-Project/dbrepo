@@ -265,7 +265,7 @@ export const useIdentifierService = (): any => {
         return val
       }
     }
-    return `${config.public.api.client}/pid/${data.id}`
+    return data.record_url || `${config.public.api.client}/pid/${data.id}`
   }
 
   function identifierToDisplayName(data: IdentifierDto): string | null {
@@ -282,7 +282,7 @@ export const useIdentifierService = (): any => {
       }
       return val
     }
-    return `${config.public.api.client}/pid/${data.id}`
+    return data.record_url || `${config.public.api.client}/pid/${data.id}`
   }
 
   function identifierToDisplayAcronym(data: IdentifierDto): 'DOI' | 'URI' | null {

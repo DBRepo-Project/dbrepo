@@ -63,11 +63,19 @@ class FakeSite:
                 data = []
             else:
                 status = 201
-                for site in self.peers:
-                    site.db = {"id": str(uuid.uuid4()), "name": body["name"], "internal_name": body["name"],
-                               "creation_location": primary.url, "tables": []}
-                primary.db["replica_urls"] = {site.url: site.db["id"] for site in self.peers[1:]}
+                primary.db = {"id": str(uuid.uuid4()), "name": body["name"], "internal_name": body["name"],
+                              "creation_location": primary.url, "tables": [], "publication_state": "DRAFT",
+                              "replica_urls": {}}
                 data = primary.db
+        elif path.endswith("/publish"):
+            primary.db.update(publication_state="PUBLISHED", first_published_at="2026-03-10T12:15:55Z",
+                              record_url=primary.url + "/pid/" + str(uuid.uuid4()))
+            data = primary.db
+        elif path.endswith("/replicas"):
+            status = 202
+            target = next(site for site in self.peers[1:] if site.url == body["replica_url"])
+            target.db = dict(primary.db, id=str(uuid.uuid4()), replica_urls={})
+            primary.db["replica_urls"][target.url] = target.db["id"]
         elif path.endswith("/replication-access"):
             status = 202
         elif path.endswith("/replication/journal"):

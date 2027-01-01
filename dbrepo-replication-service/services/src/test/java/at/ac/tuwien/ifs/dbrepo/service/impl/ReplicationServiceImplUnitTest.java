@@ -1,5 +1,9 @@
 package at.ac.tuwien.ifs.dbrepo.service.impl;
 
+import at.ac.tuwien.ifs.dbrepo.core.api.database.DatabaseBriefDto;
+import at.ac.tuwien.ifs.dbrepo.core.api.replication.DatabaseNotificationDto;
+import at.ac.tuwien.ifs.dbrepo.core.api.replication.DatabasePublicationDto;
+import at.ac.tuwien.ifs.dbrepo.core.entity.database.PublicationState;
 import at.ac.tuwien.ifs.dbrepo.core.api.database.DatabaseDto;
 import at.ac.tuwien.ifs.dbrepo.core.api.database.table.ReplicationSynchronisationDataDto;
 import at.ac.tuwien.ifs.dbrepo.core.api.database.table.TableDto;
@@ -383,4 +387,25 @@ public class ReplicationServiceImplUnitTest {
         assertEquals(1, replicated);
         verify(outboxService, never()).enqueue(any(), any(), any(), any(), any(), any(), any(), any(), any());
     }
+
+    @Test
+    void publicationMustSurviveTheOutboxAndBeAcknowledgedByThePeer() throws Exception {
+        var time = Instant.parse("2026-03-10T12:15:55.123456Z");
+        var id = UUID.randomUUID();
+        var url = "https://source.example/pid/" + id;
+        var incoming = DatabaseNotificationDto.builder()
+                .publication(new DatabasePublicationDto(id, time, url, null)).build();
+        var json = new ObjectMapper().findAndRegisterModules();
+        var retry = json.readValue(json.writeValueAsBytes(incoming), DatabaseNotificationDto.class);
+        var target = DatabaseBriefDto.builder().id(UUID.randomUUID()).build();
+        assertThrows(IllegalStateException.class, () -> ReplicationServiceImpl.verifyPublication(retry, target));
+        target.setPublicationState(PublicationState.PUBLISHED);
+        target.setFirstPublishedAt(time);
+        target.setRecordUrl(url);
+        ReplicationServiceImpl.verifyPublication(retry, target);
+        target.setRecordUrl("https://target.example/pid/" + id);
+        assertThrows(IllegalStateException.class, () -> ReplicationServiceImpl.verifyPublication(retry, target));
+        ReplicationServiceImpl.verifyPublication(DatabaseNotificationDto.builder().build(), target);
+    }
+
 }

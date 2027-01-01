@@ -16,6 +16,12 @@
           @click="restrictReplica" />
       </v-card-actions>
     </v-card>
+    <DatabasePublication
+      v-if="canViewSettings && database.publication_state"
+      :key="database.id"
+      :database="database"
+      :primary="!secondaryReplica"
+      @published="cacheStore.reloadDatabase()" />
     <v-window
       v-if="canViewSettings"
       v-model="tab">
@@ -170,7 +176,7 @@
         </v-card>
         <v-divider />
         <v-card
-          v-if="canModifyVisibility"
+          v-if="canModifyVisibility && database.publication_state !== 'DRAFT'"
           variant="flat"
           rounded="0"
           :title="$t('pages.database.subpages.settings.visibility.title')"
@@ -317,6 +323,7 @@
 </template>
 
 <script>
+import DatabasePublication from '@/components/database/DatabasePublication.vue'
 import DatabaseToolbar from '@/components/database/DatabaseToolbar.vue'
 import EditAccess from '@/components/dialogs/EditAccess.vue'
 import { useCacheStore } from '@/stores/cache.js'
@@ -324,6 +331,7 @@ import { isSecondaryReplica } from '@/utils'
 
 export default {
   components: {
+    DatabasePublication,
     DatabaseToolbar,
     EditAccess
   },

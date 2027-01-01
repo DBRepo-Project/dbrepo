@@ -1125,6 +1125,13 @@
       "excluded": null
     },
     {
+      "operation": "PUT /api/v1/database/{id}/publish",
+      "sources": [
+        "dbrepo-metadata-service/rest-service/src/main/java/at/ac/tuwien/ifs/dbrepo/endpoints/DatabaseEndpoint.java"
+      ],
+      "excluded": null
+    },
+    {
       "operation": "PUT /api/v1/database/{id}/replica/privacy",
       "sources": [
         "dbrepo-metadata-service/rest-service/src/main/java/at/ac/tuwien/ifs/dbrepo/endpoints/DatabaseEndpoint.java"
@@ -1302,6 +1309,9 @@
     ],
     "create_database": [
       "/api/v1/database"
+    ],
+    "publish_database": [
+      "/api/v1/database/{id}/publish"
     ],
     "update_database_replication_url": [
       "/api/v1/database/{id}/replication-url"

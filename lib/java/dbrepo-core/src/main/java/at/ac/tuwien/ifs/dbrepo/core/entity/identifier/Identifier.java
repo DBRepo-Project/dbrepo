@@ -120,8 +120,8 @@ public class Identifier implements Serializable {
     @Column
     private String resultHash;
 
-    @Column(updatable = false, columnDefinition = "TIMESTAMP default NOW()")
-    @JsonFormat(shape = JsonFormat.Shape.STRING, pattern = "yyyy-MM-dd'T'HH:mm:ss.SSSXXX", timezone = "UTC")
+    @Column(updatable = false, columnDefinition = "TIMESTAMP(6) NULL")
+    @JsonFormat(shape = JsonFormat.Shape.STRING, pattern = "yyyy-MM-dd'T'HH:mm:ss.SSSSSSXXX", timezone = "UTC")
     private Instant execution;
 
     @Column
@@ -181,6 +181,12 @@ public class Identifier implements Serializable {
         }
     }
 
+
+    /** Other citations, including fixed subsets, have their own distinct resolver URLs. */
+    public String getRecordUrl() {
+        if (database == null || type != IdentifierType.DATABASE || id == null) return null;
+        final String url = database.getRecordUrl();
+        return url != null && url.endsWith("/pid/" + id) ? url : null;
+    }
+
 }
-
-

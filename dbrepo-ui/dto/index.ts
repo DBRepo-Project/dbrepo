@@ -1,4 +1,7 @@
 interface DatabaseDto {
+  record_url?: string | null;
+  publication_state?: 'DRAFT' | 'PUBLISHED' | 'LEGACY_PUBLISHED' | 'LEGACY_REVIEW';
+  first_published_at?: string | null;
   id: string;
   name: string;
   creator: UserDto;
@@ -275,6 +278,7 @@ interface DatabaseGrantsDto {
 }
 
 interface IdentifierDto {
+  record_url?: string | null;
   id: string;
   data_unavailable_at?: string | null;
   database_id: string;
@@ -311,6 +315,7 @@ enum IdentifierStatusTypeDto {
 }
 
 interface IdentifierBriefDto {
+  record_url?: string | null;
   id: string;
   data_unavailable_at?: string | null;
   database_id: string | null;

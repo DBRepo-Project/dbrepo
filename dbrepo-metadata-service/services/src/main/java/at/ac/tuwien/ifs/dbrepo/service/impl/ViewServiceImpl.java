@@ -1,5 +1,6 @@
 package at.ac.tuwien.ifs.dbrepo.service.impl;
 
+import at.ac.tuwien.ifs.dbrepo.service.DatabasePublicationService;
 import at.ac.tuwien.ifs.dbrepo.cache.DatabaseCacheRepository;
 import at.ac.tuwien.ifs.dbrepo.cache.ViewCacheRepository;
 import at.ac.tuwien.ifs.dbrepo.core.api.database.CreateViewDto;
@@ -109,8 +110,8 @@ public class ViewServiceImpl implements ViewService {
                 .identifiers(new LinkedList<>())
                 .columns(new LinkedList<>())
                 .isInitialView(false)
-                .isSchemaPublic(data.getIsSchemaPublic())
-                .isPublic(data.getIsPublic())
+                .isSchemaPublic(database.isDraft() ? Boolean.FALSE : data.getIsSchemaPublic())
+                .isPublic(database.isDraft() ? Boolean.FALSE : data.getIsPublic())
                 .creationLocation(baseUrl)
                 .build();
         /* create in data service */
@@ -159,8 +160,8 @@ public class ViewServiceImpl implements ViewService {
                 .identifiers(new LinkedList<>())
                 .columns(new LinkedList<>())
                 .isInitialView(Boolean.TRUE.equals(data.getIsInitialView()))
-                .isSchemaPublic(database.isReplicaPrivate() ? Boolean.FALSE : data.getIsSchemaPublic())
-                .isPublic(database.isReplicaPrivate() ? Boolean.FALSE : data.getIsPublic())
+                .isSchemaPublic(database.isDraft() || database.isReplicaPrivate() ? Boolean.FALSE : data.getIsSchemaPublic())
+                .isPublic(database.isDraft() || database.isReplicaPrivate() ? Boolean.FALSE : data.getIsPublic())
                 .creationLocation(data.getCreationLocation())
                 .archivedAt(data.getArchivedAt())
                 .build();
@@ -189,6 +190,7 @@ public class ViewServiceImpl implements ViewService {
     @Transactional
     public View update(View view, ViewUpdateDto data) throws DataServiceConnectionException, DatabaseNotFoundException,
             SearchServiceException, SearchServiceConnectionException {
+        DatabasePublicationService.requirePrivateDraft(view.getDatabase(), data.getIsPublic(), data.getIsSchemaPublic());
         view.setIsPublic(data.getIsPublic());
         view.setIsSchemaPublic(data.getIsSchemaPublic());
         final Database database = databaseRepository.save(view.getDatabase());

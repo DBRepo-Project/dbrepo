@@ -12,7 +12,6 @@ import at.ac.tuwien.ifs.dbrepo.core.entity.container.Container;
 import at.ac.tuwien.ifs.dbrepo.core.entity.database.Database;
 import at.ac.tuwien.ifs.dbrepo.core.exception.*;
 import at.ac.tuwien.ifs.dbrepo.core.mapper.MetadataMapper;
-import at.ac.tuwien.ifs.dbrepo.core.replication.ReplicationPeers;
 import at.ac.tuwien.ifs.dbrepo.core.storage.UploadMetadata;
 import at.ac.tuwien.ifs.dbrepo.service.*;
 import at.ac.tuwien.ifs.dbrepo.utils.AuthUtil;
@@ -60,9 +59,8 @@ public class DatabaseEndpoint extends RestEndpoint {
     private final DatabaseService databaseService;
     private final ContainerService containerService;
     private final DashboardService dashboardService;
-    private final ReplicationService replicationService;
+    private final DatabasePublicationService publicationService;
     private final ReplicationAccessService replicationAccessService;
-    private final ReplicationPeers replicationPeers;
 
     @Value("${dbrepo.baseUrl:http://localhost}")
     private String baseUrl;
@@ -76,17 +74,16 @@ public class DatabaseEndpoint extends RestEndpoint {
     @Autowired
     public DatabaseEndpoint(UserService userService, MetadataMapper metadataMapper, StorageService storageService,
                             DatabaseService databaseService, ContainerService containerService,
-                            DashboardService dashboardService, ReplicationService replicationService,
-                            ReplicationAccessService replicationAccessService, ReplicationPeers replicationPeers) {
+                            DashboardService dashboardService, DatabasePublicationService publicationService,
+                            ReplicationAccessService replicationAccessService) {
         this.userService = userService;
         this.metadataMapper = metadataMapper;
         this.storageService = storageService;
         this.databaseService = databaseService;
         this.containerService = containerService;
         this.dashboardService = dashboardService;
-        this.replicationService = replicationService;
+        this.publicationService = publicationService;
         this.replicationAccessService = replicationAccessService;
-        this.replicationPeers = replicationPeers;
     }
 
     @RequestMapping(method = {RequestMethod.GET, RequestMethod.HEAD})
@@ -179,7 +176,7 @@ public class DatabaseEndpoint extends RestEndpoint {
     @PreAuthorize("hasAuthority('create-database')")
     @Observed(name = "dbrepo_database_create")
     @Operation(summary = "Create database",
-            description = "Creates a database in the container with id. Requires roles `create-database`.",
+            description = "Creates a private draft. Legacy visibility flags are ignored. Add replicas after publication. Requires roles `create-database`.",
             security = {@SecurityRequirement(name = "bearerAuth"), @SecurityRequirement(name = "basicAuth")})
     @ApiResponses(value = {
             @ApiResponse(responseCode = "201",
@@ -197,7 +194,7 @@ public class DatabaseEndpoint extends RestEndpoint {
                     description = "Failed to fin container/user/database in metadata database",
                     content = {@Content}),
             @ApiResponse(responseCode = "409",
-                    description = "Query store could not be created",
+                    description = "Replica targets supplied for a draft or query store creation failed",
                     content = {@Content}),
             @ApiResponse(responseCode = "423",
                     description = "Database quota exceeded",
@@ -218,13 +215,8 @@ public class DatabaseEndpoint extends RestEndpoint {
         if (data.getCreationLocation() != null) {
             throw new NotAllowedException("Only replication requests may specify a creation location");
         }
-        if (data.getReplicaUrls() != null) {
-            try {
-                data.setReplicaUrls(data.getReplicaUrls().stream()
-                        .map(replicationPeers::requireAllowedSite).distinct().toList());
-            } catch (IllegalArgumentException e) {
-                throw new NotAllowedException(e.getMessage());
-            }
+        if (hasReplicaUrls(data)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Add replicas after publishing the database");
         }
         final Container container = containerService.find(data.getCid());
         if (container.getQuota() != null && container.getDatabases().size() + 1 > container.getQuota()) {
@@ -237,11 +229,32 @@ public class DatabaseEndpoint extends RestEndpoint {
         /* find in dashboard service */
         final CreateDashboardResponseDto dashboard = dashboardService.create(database);
         database.setDashboardUid(dashboard.getUid());
-        if (replicationService != null && data.getCreationLocation() == null && hasReplicaUrls(data)) {
-            replicationService.replicateDatabase(data, database.getId(), owner);
-        }
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(filterBrief(metadataMapper.databaseToDatabaseBriefDto(database), principal));
+    }
+
+    @PutMapping("/{databaseId}/publish")
+    @Transactional(rollbackFor = Exception.class)
+    @PreAuthorize("isAuthenticated()")
+    @Operation(summary = "Publish database",
+            description = "The owner publishes public metadata once. Data and schema access remain unchanged. "
+                    + "Retries return the same evolving record. No DOI is requested.",
+            security = {@SecurityRequirement(name = "bearerAuth"), @SecurityRequirement(name = "basicAuth")})
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "Published database with canonical record URL"),
+            @ApiResponse(responseCode = "400", description = "Missing or invalid public metadata", content = @Content),
+            @ApiResponse(responseCode = "403", description = "Only the owner at the original site may publish", content = @Content),
+            @ApiResponse(responseCode = "404", description = "Unknown database", content = @Content),
+            @ApiResponse(responseCode = "409", description = "Not ready for publication", content = @Content),
+            @ApiResponse(responseCode = "502", description = "Search connection failed", content = @Content),
+            @ApiResponse(responseCode = "503", description = "Search update failed", content = @Content)
+    })
+    public ResponseEntity<DatabaseBriefDto> publish(@PathVariable("databaseId") UUID databaseId,
+                                                    @Valid @RequestBody PublishDatabaseDto metadata,
+                                                    Principal principal)
+            throws DatabaseNotFoundException, SearchServiceException, SearchServiceConnectionException {
+        final Database database = publicationService.publish(databaseId, AuthUtil.getUsername(principal), metadata);
+        return ResponseEntity.ok(filterBrief(metadataMapper.databaseToDatabaseBriefDto(database), principal));
     }
 
     @PostMapping("/replicate")
@@ -292,6 +305,7 @@ public class DatabaseEndpoint extends RestEndpoint {
         }
         final Database existing = findExistingReplicatedDatabase(notification.getCreationId());
         if (existing != null) {
+            DatabasePublicationService.verifyReplay(existing, notification.getPublication());
             return ResponseEntity.status(HttpStatus.OK)
                     .body(metadataMapper.databaseToDatabaseBriefDto(existing));
         }
@@ -305,6 +319,9 @@ public class DatabaseEndpoint extends RestEndpoint {
         Database database = databaseService.create(container, data, replicationUser(), notification.getCreationId());
         final CreateDashboardResponseDto dashboard = dashboardService.create(database);
         database.setDashboardUid(dashboard.getUid());
+        if (notification.getPublication() != null) {
+            publicationService.receive(database, notification.getPublication());
+        }
         database = replicationAccessService.initialize(database, notification.getOwner());
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(metadataMapper.databaseToDatabaseBriefDto(database));
